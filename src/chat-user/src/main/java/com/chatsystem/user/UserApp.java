@@ -12,6 +12,8 @@ public final class UserApp extends JFrame {
     final ChatPanel chat = new ChatPanel();
     final AccountPanel account = new AccountPanel(() -> showPage("Tin nhắn"), this::switchToAdminWorkspace);
     final PeoplePanel friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog);
+    private final FriendRequestsPanel requests = new FriendRequestsPanel(
+            new FriendRequestService(ChatData.CURRENT_USERNAME), ChatData.CURRENT_USERNAME);
     private final Map<String, JButton> navigation = new LinkedHashMap<>();
 
     public UserApp() {
@@ -40,7 +42,7 @@ public final class UserApp extends JFrame {
 
         content.add(chat, "Tin nhắn");
         content.add(friends, "Bạn bè");
-        content.add(new PeoplePanel("Yêu cầu kết bạn", this::openChatForTarget, chat::openCreateGroupDialog), "Yêu cầu kết bạn");
+        content.add(requests, "Yêu cầu kết bạn");
         content.add(new PeoplePanel("Tìm người", this::openChatForTarget, chat::openCreateGroupDialog), "Tìm người");
         content.add(account, "Tài khoản");
 
@@ -54,7 +56,7 @@ public final class UserApp extends JFrame {
         JPanel footer = new JPanel(new GridLayout(0, 1, 0, 7)); footer.setOpaque(false);
         JLabel who = new JLabel(ChatData.CURRENT_FULL_NAME + " · Phiên bản 1");
         who.setForeground(new Color(0xCBD5E1)); who.setFont(who.getFont().deriveFont(12f));
-        JLabel note = new JLabel("Dữ liệu mẫu · Swing UI");
+        JLabel note = new JLabel("Yêu cầu kết bạn · JDBC");
         note.setForeground(new Color(0x9CA3AF)); note.setFont(note.getFont().deriveFont(11f));
         JButton logout = new JButton("Đăng xuất");
         logout.setForeground(new Color(0xCBD5E1)); logout.setBorderPainted(false);
@@ -101,6 +103,7 @@ public final class UserApp extends JFrame {
         } else {
             cards.show(content, name);
             if (name.equals("Tin nhắn")) chat.conversationList.groupsOnly(false);
+            if (name.equals("Yêu cầu kết bạn")) requests.refresh();
         }
         String selected = switch (name) { case "Tìm người" -> "Tìm kiếm"; case "Tài khoản" -> "Cài đặt"; default -> name; };
         navigation.forEach((label, button) -> {
