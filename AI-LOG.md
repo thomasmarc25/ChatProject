@@ -2268,3 +2268,32 @@ Completion observed: 2026-11-20 21:45:51 +07:00 (Asia/Bangkok).
 - Verified SHA-256 hashes of all 41 screenshots against DOCX media: all match exactly. The report has 45 embedded images including four diagrams.
 - No application source, SQL, existing log entries or Git history was changed. No new application build or SQL execution was needed in this evidence/report correction; the already compiled current classes were used for capture. No commit or push performed.
 Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
+
+---
+
+## JDBC 3-Layer Assignment — Received Friend Requests
+
+1. **AI tool/platform:** OpenAI Codex desktop on Windows. Exact model version to be verified by the student.
+2. **Session observed:** 2026-11-25 08:49:46 UTC+07:00 (Asia/Bangkok).
+3. **Observed prompt:** hãy làm chức năng **Xử lý lời mời kết bạn đã nhận**. Bạn chỉ cần làm luồng **xem lời mời đang chờ → Đồng ý hoặc Từ chối → cập nhật danh sách** , C:\Users\Legion\Documents\javascript\ChatProject hãy sửa code trong folder gốc của project này, sau khi làm xong tạo 1 folder 2412717-BTLT-W08-01-10 bên trong folder của project, copy tất cả thứ cần nộp theo yêu cầu của riêng bài tập này vào bên trong folder,
+4. **Purpose:** Add a Swing/JDBC implementation for the received friend request workflow in the existing User application and assemble the individual submission.
+5. **AI-generated changes:** See completion record below.
+6. **Student review and independent work:** STUDENT TO COMPLETE.
+7. **Evidence:** See completion record below. Chat export is pending student capture.
+8. **Verification:** See completion record below.
+
+
+### JDBC 3-Layer Assignment Completion
+
+- Added `FriendRequestsPanel`, `FriendRequestService`, `FriendRequestDao`, and `ReceivedFriendRequest` to `src/chat-user`. Wired the User navigation in `UserApp`, corrected the demo hint in `MockLoginFrame`, and configured the PostgreSQL driver and executable JAR manifest in `pom.xml`.
+- Assembled `2412717-BTLT-W08-01-10` with the User module source, JAR and runtime libraries, schema and sample SQL, four screenshots, README, and submission ZIP. Added the second request only to the submission demo fixtures. The ZIP uses a provisional self-evaluation of 10 for the student to confirm.
+- Verified Maven packaging with Java 25 targeting Java 21. The temporary native PostgreSQL 17.12 instance used seeded data on loopback and was stopped after testing. The Swing smoke test confirmed rejection by the wrong recipient, exclusion of outgoing requests, rollback when the friendship insert failed, successful acceptance and rejection, stale-response protection, both list updates, and persistence after reopening. Initial smoke harness failures were corrected before the successful run.
+- Genuine Swing evidence is in `2412717-BTLT-W08-01-10/screenshots/` (four PNG files) and was visually inspected. Student review, independent contributions, and chat export remain for the student to record.
+
+
+### Local Git history for received friend requests
+
+- OpenAI Codex desktop on Windows reviewed the working tree on 2026-11-29 at 20:34:23 UTC+07:00. The exact model variant was unavailable.
+- Observed prompt: "Vậy ở thư mục C:\Users\Legion\Documents\javascript\ChatProject hãy tạo vài commit tương ứng mỗi bước hoặc nếu chỗ nào bạn thấy cần thiết thì hãy tạo commit cho chức năng xử lý lời mời kết bạn(chỉ tạo commit ở local, chưa cần push hay gì cả)"
+- The student requested local commits for the feature. Codex grouped the edits into the JDBC and service layer, the Swing screen, and project documentation. The root README points to the tracked SQL setup guide and names the required environment variables.
+- Codex compiled all 21 User-module Java sources with `javac --release 21` and the packaged runtime libraries before staging. The implementation entry above records the PostgreSQL checks and screenshot evidence.
