@@ -2297,3 +2297,22 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
 - Observed prompt: "Vậy ở thư mục C:\Users\Legion\Documents\javascript\ChatProject hãy tạo vài commit tương ứng mỗi bước hoặc nếu chỗ nào bạn thấy cần thiết thì hãy tạo commit cho chức năng xử lý lời mời kết bạn(chỉ tạo commit ở local, chưa cần push hay gì cả)"
 - The student requested local commits for the feature. Codex grouped the edits into the JDBC and service layer, the Swing screen, and project documentation. The root README points to the tracked SQL setup guide and names the required environment variables.
 - Codex compiled all 21 User-module Java sources with `javac --release 21` and the packaged runtime libraries before staging. The implementation entry above records the PostgreSQL checks and screenshot evidence.
+
+---
+
+## User Assignment — Unfriend
+
+1. **AI tool/platform:** OpenAI Codex desktop on Windows. Exact model version not exposed.
+2. **Session observed:** 2026-12-01 17:34:26 UTC+07:00 (Asia/Bangkok).
+3. **Observed prompt:** `hãy làm hoàn chỉnh tính năng hủy kết bạn trong folder C:\Users\Legion\Documents\javascript\ChatProject, hãy nhớ tạo commit cần thiết để có lịch sử commit (chỉ cần vài cái không nên quá nhiều)\\`
+4. **Purpose:** Implement the required unfriend workflow in the User application and verify persistence.
+5. **AI-generated changes:** See the completion record.
+6. **Student review and independent work:** STUDENT TO COMPLETE.
+7. **Evidence:** `screenshots/unfriend/01-before.png`, `screenshots/unfriend/02-confirm.png`, `screenshots/unfriend/03-after.png`, and `screenshots/unfriend/04-reopened.png`. The images render the running Swing windows. The confirmation image shows the rendered modal over its parent. Chat export is pending student capture.
+8. **Verification:** Maven 3.9.9 built the User JAR offline targeting Java 21. The first Maven invocation using the system executable was blocked by a local repository lock permission. The isolated PostgreSQL 17.12 smoke check passed after running the loopback server and client together and correcting the expected count to exclude a soft-deleted seed user.
+
+### Unfriend completion
+
+- Added `ChatDatabase`, `FriendshipDao`, and `FriendshipService`. Reused the same connection settings for `FriendRequestDao`.
+- Wired `PeoplePanel` and `UserApp` to list the demo account's friends from PostgreSQL, confirm removal, and update the UI after the database operation. Updated the standalone login hint in `MockLoginFrame` and added the demo instructions to `README.md`.
+- Ran `mvn -o -f src/chat-user/pom.xml -DskipTests package` with Maven 3.9.9 and compiled the Java sources plus a temporary smoke harness with `javac --release 21`. Tested on loopback with `script/01_schema.sql` and `script/02_seed.sql`. Both dialog choices, sorted and filtered selection, reopening, duplicate and stale removal, both directions of a friendship, and access scoping passed. Existing messages and request history remained intact. Accepting a Week 08 request still created a friendship. The temporary PostgreSQL instance was stopped.
