@@ -64,7 +64,7 @@ public final class MockLoginFrame extends JFrame {
             + "  Mở giao diện ChatSystem User<br><br>"
             + "• <b>ADMIN:</b> <code>admin</code><br>"
             + "  Mở giao diện ChatSystem Admin<br><br>"
-            + "<i>Đăng nhập minh họa. Màn hình yêu cầu kết bạn dùng PostgreSQL khi đã cấu hình.</i>"
+            + "<i>Đăng nhập minh họa. Bạn bè và yêu cầu kết bạn dùng PostgreSQL khi đã cấu hình.</i>"
             + "</div></html>"
         );
         demoInfo.setForeground(new Color(0x9CA3AF));
