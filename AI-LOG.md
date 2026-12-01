@@ -2348,7 +2348,7 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - `screenshots/18-offline-msg-demo-login.png` — Local demo login switcher (`User A @nguyenvanan` / `User B @tranthibich` / `ADMIN`, TCP `127.0.0.1:9090`).
      - `screenshots/19-offline-msg-user-a-sent.png` — User A (`Nguyễn Văn An`) after sending a private offline message to B (`Trần Thị Bích Ngọc`) with cleared composer and green server-save confirmation (`ID #12`).
      - `screenshots/20-offline-msg-user-b-received.png` — Fresh User B (`Trần Thị Bích Ngọc`) client displaying A's persisted offline message loaded from PostgreSQL over TCP + JSON.
-   - Session log exists locally in `.gemini/antigravity/brain/8a98bca0-4a35-400e-87ac-7f2b692989d0/.system_generated/logs/transcript_full.jsonl` (continuation beyond Step `1357`; not separately exported yet).
+   - **Antigravity chat transcript (matching export):** [`evidence/chat_history/antigravity_session_8a98bca0_entry_29.md#entry-29`](./evidence/chat_history/antigravity_session_8a98bca0_entry_29.md#entry-29) (Steps `1435 -> 1490–1551`, `2026-11-28 14:58:26–15:16:22 UTC+07:00`, exported directly from `.gemini/antigravity/brain/8a98bca0-4a35-400e-87ac-7f2b692989d0/.system_generated/logs/transcript_full.jsonl`).
 8. **Verification and outcomes:**
    - **Maven Builds (JDK 21.0.13, Maven 3.10.0):**
      - `mvn -f src/chat-server/pom.xml "-DskipTests" package` -> **PASS (`BUILD SUCCESS` in `7.229 s`, 5 Java files, Spring Boot fat JAR `src/chat-server/target/chat-server-1.0.0-SNAPSHOT.jar`)**.
