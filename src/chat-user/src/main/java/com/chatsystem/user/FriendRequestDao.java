@@ -1,14 +1,11 @@
 package com.chatsystem.user;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.Properties;
 
 final class FriendRequestDao {
     private static final String ELIGIBLE_REQUEST = """
@@ -46,29 +43,15 @@ final class FriendRequestDao {
             ON CONFLICT (user_low_id, user_high_id) DO NOTHING
             """;
 
-    private final String url;
-    private final Properties connectionProperties = new Properties();
-
-    FriendRequestDao() {
-        Map<String, String> environment = System.getenv();
-        url = environment.getOrDefault("CHATSYSTEM_DB_URL", "").strip();
-        connectionProperties.setProperty("user", environment.getOrDefault("CHATSYSTEM_DB_USER", "postgres"));
-        connectionProperties.setProperty("password", environment.getOrDefault("CHATSYSTEM_DB_PASSWORD", ""));
-        connectionProperties.setProperty("connectTimeout", "5");
-        connectionProperties.setProperty("socketTimeout", "10");
-    }
+    private final ChatDatabase database = new ChatDatabase();
 
     boolean isConfigured() {
-        return url.startsWith("jdbc:postgresql:");
-    }
-
-    private Connection openConnection() throws SQLException {
-        return DriverManager.getConnection(url, connectionProperties);
+        return database.isConfigured();
     }
 
     List<ReceivedFriendRequest> findPending(String recipientUsername) throws SQLException {
         List<ReceivedFriendRequest> requests = new ArrayList<>();
-        try (Connection connection = openConnection();
+        try (Connection connection = database.openConnection();
              var query = connection.prepareStatement(FIND_PENDING)) {
             query.setString(1, recipientUsername);
             try (ResultSet rows = query.executeQuery()) {
@@ -86,7 +69,7 @@ final class FriendRequestDao {
 
     boolean respond(String recipientUsername, long requestId, String newStatus, boolean createFriendship)
             throws SQLException {
-        try (Connection connection = openConnection()) {
+        try (Connection connection = database.openConnection()) {
             connection.setAutoCommit(false);
             try {
                 try (var update = connection.prepareStatement(RESPOND)) {
