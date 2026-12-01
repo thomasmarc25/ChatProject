@@ -25,8 +25,8 @@ public final class MockLoginFrame extends JFrame {
         super("ChatSystem — Chọn tài khoản demo cục bộ (A / B / Admin)");
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(940, 560);
-        setMinimumSize(new Dimension(840, 510));
+        setSize(980, 580);
+        setMinimumSize(new Dimension(920, 540));
         setResizable(false);
         setLocationRelativeTo(null);
 
@@ -58,7 +58,7 @@ public final class MockLoginFrame extends JFrame {
         sep.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
         sep.setAlignmentX(LEFT_ALIGNMENT);
 
-        JLabel demoTitle = new JLabel("Tài khoản thử nghiệm cục bộ (chưa kiểm tra mật khẩu)");
+        JLabel demoTitle = new JLabel("Tài khoản demo cục bộ (không kiểm tra MK)");
         demoTitle.setForeground(Color.WHITE);
         demoTitle.setFont(demoTitle.getFont().deriveFont(Font.BOLD, 12.5f));
         demoTitle.setAlignmentX(LEFT_ALIGNMENT);
@@ -89,7 +89,7 @@ public final class MockLoginFrame extends JFrame {
         brandStack.add(demoInfo);
         left.add(brandStack, BorderLayout.NORTH);
 
-        JLabel footerNote = new JLabel("Chế độ chọn tài khoản demo cục bộ · Swing + TCP JSON");
+        JLabel footerNote = new JLabel("Demo cục bộ · Swing + TCP JSON");
         footerNote.setForeground(new Color(0x9CA3AF));
         footerNote.setFont(footerNote.getFont().deriveFont(11f));
         left.add(footerNote, BorderLayout.SOUTH);
@@ -112,20 +112,20 @@ public final class MockLoginFrame extends JFrame {
         formHeading.setForeground(Ui.TEXT);
         formHeading.setAlignmentX(LEFT_ALIGNMENT);
 
-        JLabel formSub = new JLabel("Chọn nhanh User A hoặc User B (đã kết bạn sẵn trong PostgreSQL) để thử nhắn tin ngoại tuyến");
+        JLabel formSub = new JLabel("Chọn User A hoặc User B (đã kết bạn trong PostgreSQL) để thử nhắn tin ngoại tuyến");
         formSub.setForeground(Ui.MUTED);
         formSub.setFont(formSub.getFont().deriveFont(12.5f));
         formSub.setAlignmentX(LEFT_ALIGNMENT);
 
         usernameField.setText(ChatData.CURRENT_USERNAME);
         usernameField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        usernameField.setPreferredSize(new Dimension(420, 40));
+        usernameField.setPreferredSize(new Dimension(460, 40));
         usernameField.setAlignmentX(LEFT_ALIGNMENT);
 
         passwordField.setText("UserDemo#2026");
         passwordField.putClientProperty("JTextField.placeholderText", "Mật khẩu demo cục bộ");
         passwordField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        passwordField.setPreferredSize(new Dimension(420, 40));
+        passwordField.setPreferredSize(new Dimension(460, 40));
         passwordField.setAlignmentX(LEFT_ALIGNMENT);
 
         JLabel userLbl = new JLabel("Tên đăng nhập");
@@ -140,11 +140,11 @@ public final class MockLoginFrame extends JFrame {
         feedbackLabel.setFont(feedbackLabel.getFont().deriveFont(12f));
         feedbackLabel.setAlignmentX(LEFT_ALIGNMENT);
 
-        JPanel quickLaunchRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        JPanel quickLaunchRow = new JPanel(new GridLayout(1, 3, 8, 0));
         quickLaunchRow.setOpaque(false);
         quickLaunchRow.setAlignmentX(LEFT_ALIGNMENT);
-        JButton openUserA = Ui.button("Mở User A (@nguyenvanan)", () -> loginAs("nguyenvanan"));
-        JButton openUserB = Ui.button("Mở User B (@tranthibich)", () -> loginAs("tranthibich"));
+        JButton openUserA = Ui.button("Mở User A (An)", () -> loginAs("nguyenvanan"));
+        JButton openUserB = Ui.button("Mở User B (Ngọc)", () -> loginAs("tranthibich"));
         JButton fillAdmin = Ui.button("Điền ADMIN", () -> {
             usernameField.setText("admin");
             passwordField.setText("AdminDemo#2026");
@@ -153,6 +153,9 @@ public final class MockLoginFrame extends JFrame {
         quickLaunchRow.add(openUserA);
         quickLaunchRow.add(openUserB);
         quickLaunchRow.add(fillAdmin);
+        quickLaunchRow.setPreferredSize(new Dimension(500, 42));
+        quickLaunchRow.setMinimumSize(new Dimension(500, 42));
+        quickLaunchRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
 
         JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         actionRow.setOpaque(false);
@@ -161,6 +164,9 @@ public final class MockLoginFrame extends JFrame {
         JButton registerBtn = Ui.button("Đăng ký / Quên mật khẩu", this::openRegistrationTab);
         actionRow.add(loginBtn);
         actionRow.add(registerBtn);
+        actionRow.setPreferredSize(new Dimension(500, 46));
+        actionRow.setMinimumSize(new Dimension(500, 46));
+        actionRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
 
         usernameField.addActionListener(e -> handleLogin());
         passwordField.addActionListener(e -> handleLogin());

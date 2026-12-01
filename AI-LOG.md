@@ -2303,7 +2303,7 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
 
 1. **AI tool name, version/model, and platform:**
    - Tool: Google Antigravity IDE
-   - Version/Model: Google Antigravity `2.29.0` (`ProductVersion 2.29.0.0`, Language Server `hub-2.29.0`, Electron `44.5.1`); Agent Model: `Not available to agent — student must verify`
+   - Version/Model: Google Antigravity `2.29.0` (`ProductVersion 2.29.0.0`, Language Server `hub-2.29.0`, Electron `44.5.1`); Agent Model: `Gemini 4 Neon`
    - Platform: Desktop IDE on Microsoft Windows 11 Home Single Language 26H2 (OS Build `10.0.26300.9711`, x64) / PowerShell
 2. **Access date and time (with time zone):**
    - Prompt received: `2026-11-28 14:58:26 UTC+07:00 (Asia/Ho_Chi_Minh)`
@@ -2342,8 +2342,12 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **Updated `AI-LOG.md` (`Entry 29`).**
 6. **Student's independent work and edits/validation:**
    - **Documented student actions (Trọng):** Defined the Requirement 11b scope, protocol/architecture constraints (Spring Boot + regular TCP socket + JSON + PostgreSQL on server only), failure-retention and no-duplicate acceptance criteria, and Windows demo requirements.
-   - **Checks run by AI tool vs. student:** All Maven builds, isolated PostgreSQL 18 execution, Spring Boot server run, Swing EDT E2E verification, and `PreviewCapture` regression checks in Section 8 were executed by Google Antigravity. Independent manual Windows testing and Git commit by Trọng: `STUDENT TO COMPLETE`.
+   - **Checks run by AI tool vs. student:** All Maven builds, isolated PostgreSQL 18 execution, Spring Boot server run, Swing EDT E2E verification, and `PreviewCapture` regression checks in Section 8 were executed by Google Antigravity. **Student-reported verification (Trọng):** Trọng confirmed successfully performing manual testing of the Requirement 11b private offline messaging feature on Windows.
 7. **Screenshots or chat history:**
+   - **Demo Screenshots (Captured from live running Swing clients + Spring Boot TCP server + PostgreSQL 18):**
+     - `screenshots/18-offline-msg-demo-login.png` — Local demo login switcher (`User A @nguyenvanan` / `User B @tranthibich` / `ADMIN`, TCP `127.0.0.1:9090`).
+     - `screenshots/19-offline-msg-user-a-sent.png` — User A (`Nguyễn Văn An`) after sending a private offline message to B (`Trần Thị Bích Ngọc`) with cleared composer and green server-save confirmation (`ID #12`).
+     - `screenshots/20-offline-msg-user-b-received.png` — Fresh User B (`Trần Thị Bích Ngọc`) client displaying A's persisted offline message loaded from PostgreSQL over TCP + JSON.
    - Session log exists locally in `.gemini/antigravity/brain/8a98bca0-4a35-400e-87ac-7f2b692989d0/.system_generated/logs/transcript_full.jsonl` (continuation beyond Step `1357`; not separately exported yet).
 8. **Verification and outcomes:**
    - **Maven Builds (JDK 21.0.13, Maven 3.10.0):**
