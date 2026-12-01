@@ -2295,3 +2295,66 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
 
 - **Attributed tool & artifacts:** All Member 1 entries (`22–28`) are attributed to **OpenAI Codex desktop** with documented student inputs, commits (`ea4ebec`..`cfa7330`, `da8cc35`), UI screenshots (`screenshots/`), and Git evidence (`git/commits-phuc.png`).
 - **Remaining optional items (only if Phúc chooses to supplement before submission):** Attach exported OpenAI Codex desktop chat transcript(s) into `evidence/chat_history/` (currently honestly marked `No matching transcript was located`), or add any separate manual edit/SQL-test notes if Phúc performed additional unlogged checks beyond the committed artifacts.
+
+
+---
+
+## Entry 29 — User Requirement 11b: Private Offline Messaging (Spring Boot TCP + JSON Server & PostgreSQL)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity IDE
+   - Version/Model: Google Antigravity `2.29.0` (`ProductVersion 2.29.0.0`, Language Server `hub-2.29.0`, Electron `44.5.1`); Agent Model: `Not available to agent — student must verify`
+   - Platform: Desktop IDE on Microsoft Windows 11 Home Single Language 26H2 (OS Build `10.0.26300.9711`, x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt received: `2026-11-28 14:58:26 UTC+07:00 (Asia/Ho_Chi_Minh)`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Verbatim:**
+     ```markdown
+     Implement User requirement 11b in the current ChatSystem project: a user can send a private message to an existing friend who is offline, and the friend can read it when they next open the conversation.
+
+     Start by tracing the “Gửi” button in Phúc’s existing Swing chat UI. Inspect the current server code, account/session handling, and PostgreSQL schema for direct_messages. Reuse what exists and implement the missing parts directly.
+
+     Expected behavior:
+     1. While B is signed out, A opens their existing private conversation with B, types a message, and clicks “Gửi”.
+     2. The Swing client sends the message to the Java server using a regular TCP socket and JSON. Use Spring Boot for the server and PostgreSQL for storage. Keep database access on the server.
+     3. The server saves the message using the actual schema in this repository. The UI shows success and clears the input only after the save succeeds. If sending fails, keep the text so A can retry.
+     4. After A closes the app, B can start a fresh client, open the conversation with A, and read the saved message. Reopening the conversation must not duplicate it.
+
+     Keep Phúc’s existing chat layout. Limit this change to private offline messaging. If the current app always opens as one mock user and has no working login, provide a clearly labeled local demo option to launch as either of two existing test users. Explain exactly how to run as A and B on Windows.
+
+     Build the affected modules and test the A-to-B scenario with PostgreSQL if available. In your final chat reply, list the files changed, the exact PowerShell commands to start the server and clients, which checks actually passed, and anything I still need to verify manually. Reply in Vietnamese. Write any Markdown file content in English. Leave commits to me, but give me the commit message to push it later.
+     ```
+4. **Purpose:**
+   - Implement end-to-end private offline messaging (Requirement 11b) using a Spring Boot regular TCP socket + JSON server backed by PostgreSQL (`JdbcTemplate` on `script/01_schema.sql`), connect Phúc's existing Swing `ChatPanel` `"Gửi"` button and conversation loader to the TCP server without altering the three-column layout or introducing JDBC into Swing, and provide local demo login/CLI options to launch as two existing seeded friends (`nguyenvanan` as User A and `tranthibich` as User B).
+5. **AI-generated content:**
+   - **Created `src/chat-server/` Spring Boot 3.4.5 TCP + JSON server module (no HTTP/WebSocket, `spring.main.web-application-type=none`):**
+     - `src/chat-server/pom.xml` & `src/chat-server/src/main/resources/application.properties`
+     - `src/chat-server/src/main/java/com/chatsystem/server/ChatServerApplication.java`
+     - `src/chat-server/src/main/java/com/chatsystem/server/dto/DirectMessageDto.java`
+     - `src/chat-server/src/main/java/com/chatsystem/server/repository/DirectMessageRepository.java` (uses `JdbcTemplate` against `users`, `friendships`, `user_blocks`, `direct_messages`, and `direct_message_hidden`)
+     - `src/chat-server/src/main/java/com/chatsystem/server/service/DirectMessageService.java` (validates active unlocked users, existing friendship, non-blocked pair, non-empty content, persists into `direct_messages`, and retrieves visible conversation history in chronological order)
+     - `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java` (`ServerSocket` line-delimited UTF-8 JSON handler for `PING`, `SEND_DIRECT_MESSAGE`, and `GET_DIRECT_MESSAGES`)
+   - **Updated `src/chat-user/` Swing client (zero JDBC/PostgreSQL dependency):**
+     - `src/chat-user/pom.xml`: added `com.fasterxml.jackson.core:jackson-databind:2.18.3` for JSON protocol serialization.
+     - Created `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: regular `java.net.Socket` UTF-8 JSON client with configurable host/port (`--host`, `--port`, `-Dchatsystem.server.host/port`, `CHAT_SERVER_HOST/PORT`, default `127.0.0.1:9090`).
+     - Updated `UserSessionProfile.java`, `ChatData.java`, `ConversationListPanel.java`, `MessageListPanel.java`, `ChatPanel.java`, `UserApp.java`, and `MockLoginFrame.java` to support local demo launching as User A (`nguyenvanan`) or User B (`tranthibich`), sending private messages on a background `SwingWorker` (clearing composer only after server save succeeds and preserving text on failure), loading persisted private history from PostgreSQL via TCP + JSON, and deduplicating by persisted message ID (`db-<id>`) so reopening a conversation never duplicates messages.
+   - **Updated `AI-LOG.md` (`Entry 29`).**
+6. **Student's independent work and edits/validation:**
+   - **Documented student actions (Trọng):** Defined the Requirement 11b scope, protocol/architecture constraints (Spring Boot + regular TCP socket + JSON + PostgreSQL on server only), failure-retention and no-duplicate acceptance criteria, and Windows demo requirements.
+   - **Checks run by AI tool vs. student:** All Maven builds, isolated PostgreSQL 18 execution, Spring Boot server run, Swing EDT E2E verification, and `PreviewCapture` regression checks in Section 8 were executed by Google Antigravity. Independent manual Windows testing and Git commit by Trọng: `STUDENT TO COMPLETE`.
+7. **Screenshots or chat history:**
+   - Session log exists locally in `.gemini/antigravity/brain/8a98bca0-4a35-400e-87ac-7f2b692989d0/.system_generated/logs/transcript_full.jsonl` (continuation beyond Step `1357`; not separately exported yet).
+8. **Verification and outcomes:**
+   - **Maven Builds (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml "-DskipTests" package` -> **PASS (`BUILD SUCCESS` in `7.229 s`, 5 Java files, Spring Boot fat JAR `src/chat-server/target/chat-server-1.0.0-SNAPSHOT.jar`)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.436 s`, 18 Java files, installed to `.m2`)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.017 s`, 34 Java files)**.
+   - **Live End-to-End Verification (`task-1533` — Isolated PostgreSQL 18 on port `55447` with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP server on `127.0.0.1:19090`, real Swing `UserApp` A & B):**
+     - **PASS [Case 1]:** Sending while TCP server port `19099` was closed preserved the composer text untouched and displayed the red failure status.
+     - **PASS [Case 2]:** User A (`nguyenvanan`) sent `"Chào Bích Ngọc, cậu kiểm tra giúp mình bản báo cáo nhé! (11b-e2e)"` via real `"Gửi"` button while User B (`tranthibich`) was offline -> saved to PostgreSQL (`id=12`, `sender_id=1`, `receiver_id=2`, verified directly via `psql`), composer cleared after save, green confirmation status shown, and A closed cleanly.
+     - **PASS [Case 3a & 3b]:** Fresh User B (`tranthibich`) client loaded A's saved offline message as incoming (4 visible messages respecting `direct_message_hidden`); switching away and reopening the conversation twice produced zero duplicates (count remained 4).
+     - **PASS [Case 4]:** Non-friend direct message (`nguyenvanan` -> `caothevinh`) rejected by server with `"Hai tài khoản chưa là bạn bè nên không thể gửi tin nhắn riêng."`.
+     - Visually inspected rendered Swing captures (`a_after_send.png`, `b_after_open.png`) confirming Phúc's 3-column layout and Vietnamese rendering remain intact.
+   - **Version 1 UI Smoke Regression (`com.chatsystem.user.PreviewCapture` with server offline, `task-1533`):**
+     - **PASS (`PREVIEW_CAPTURE_EXIT_CODE: 0`)** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`.

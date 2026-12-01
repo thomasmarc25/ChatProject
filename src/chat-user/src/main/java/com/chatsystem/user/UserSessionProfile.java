@@ -1,8 +1,11 @@
 package com.chatsystem.user;
 
+import java.util.Locale;
+
 /**
  * Immutable session identity for the currently signed-in user or administrator.
- * Prevents hardcoded personal names across reused User Swing panels.
+ * Prevents hardcoded personal names across reused User Swing panels and supports
+ * local demo switching between seeded friends (e.g. {@code nguyenvanan} and {@code tranthibich}).
  */
 public record UserSessionProfile(
         String username,
@@ -23,6 +26,26 @@ public record UserSessionProfile(
             false
     );
 
+    public static final UserSessionProfile DEMO_USER_B = new UserSessionProfile(
+            "tranthibich",
+            "Trần Thị Bích Ngọc",
+            "bichngoc.tran@chatsystem.vn",
+            "45 Lê Lợi, Quận Hải Châu, Đà Nẵng",
+            "22/07/2003",
+            "Nữ",
+            false
+    );
+
+    public static final UserSessionProfile DEMO_USER_C = new UserSessionProfile(
+            "lehoangnam",
+            "Lê Hoàng Nam",
+            "hoangnam.le@chatsystem.vn",
+            "88 Cầu Giấy, Quận Cầu Giấy, Hà Nội",
+            "05/11/2001",
+            "Nam",
+            false
+    );
+
     public static final UserSessionProfile DEMO_ADMIN = new UserSessionProfile(
             "admin",
             "Quản Trị Hệ Thống",
@@ -32,6 +55,28 @@ public record UserSessionProfile(
             "Nam",
             true
     );
+
+    public static UserSessionProfile forUsername(String rawUsername) {
+        String clean = rawUsername == null ? "" : rawUsername.strip().replace("@", "").toLowerCase(Locale.ROOT);
+        return switch (clean) {
+            case "", "nguyenvanan" -> DEMO_USER;
+            case "tranthibich" -> DEMO_USER_B;
+            case "lehoangnam" -> DEMO_USER_C;
+            case "admin" -> DEMO_ADMIN;
+            default -> {
+                String resolvedName = ChatData.fullNameForUsername(clean);
+                yield new UserSessionProfile(
+                        clean,
+                        resolvedName,
+                        clean + "@chatsystem.vn",
+                        "TP. Hồ Chí Minh",
+                        "01/01/2002",
+                        "Khác",
+                        false
+                );
+            }
+        };
+    }
 
     public String displayLabel() {
         return fullName + " (@" + username + ")";

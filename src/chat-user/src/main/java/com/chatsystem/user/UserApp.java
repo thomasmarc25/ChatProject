@@ -3,19 +3,36 @@ package com.chatsystem.user;
 import javax.swing.*;
 import java.awt.*;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /** Java Swing user workspace using the team's dark-sidebar reference. */
 public final class UserApp extends JFrame {
     final CardLayout cards = new CardLayout();
     final JPanel content = new JPanel(cards);
-    final ChatPanel chat = new ChatPanel();
-    final AccountPanel account = new AccountPanel(() -> showPage("Tin nhắn"), this::switchToAdminWorkspace);
-    final PeoplePanel friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog);
+    final UserSessionProfile session;
+    final DirectMessageTcpClient tcpClient;
+    final ChatPanel chat;
+    final AccountPanel account;
+    final PeoplePanel friends;
     private final Map<String, JButton> navigation = new LinkedHashMap<>();
 
     public UserApp() {
-        super("ChatSystem User — Màn hình chat chính (" + ChatData.CURRENT_FULL_NAME + ")");
+        this(UserSessionProfile.DEMO_USER, DirectMessageTcpClient.fromEnvironment());
+    }
+
+    public UserApp(UserSessionProfile session) {
+        this(session, DirectMessageTcpClient.fromEnvironment());
+    }
+
+    public UserApp(UserSessionProfile session, DirectMessageTcpClient tcpClient) {
+        super("ChatSystem User — Màn hình chat chính (" + (session != null ? session.fullName() : ChatData.CURRENT_FULL_NAME) + ")");
+        this.session = session != null ? session : UserSessionProfile.DEMO_USER;
+        this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
+        this.chat = new ChatPanel(this.session, this.tcpClient);
+        this.account = new AccountPanel(this.session, false, () -> showPage("Tin nhắn"), this::switchToAdminWorkspace);
+        this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog);
+
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(1440, 900);
         setMinimumSize(new Dimension(1100, 700));
@@ -52,14 +69,17 @@ public final class UserApp extends JFrame {
         addNavigation(top, "Cài đặt", "settings", () -> showPage("Tài khoản"));
         sidebar.add(top, BorderLayout.NORTH);
         JPanel footer = new JPanel(new GridLayout(0, 1, 0, 7)); footer.setOpaque(false);
-        JLabel who = new JLabel(ChatData.CURRENT_FULL_NAME + " · Phiên bản 1");
+        JLabel who = new JLabel(this.session.fullName() + " (@" + this.session.username() + ")");
         who.setForeground(new Color(0xCBD5E1)); who.setFont(who.getFont().deriveFont(12f));
-        JLabel note = new JLabel("Dữ liệu mẫu · Swing UI");
+        JLabel note = new JLabel("TCP " + this.tcpClient.endpoint() + " · Demo cục bộ");
         note.setForeground(new Color(0x9CA3AF)); note.setFont(note.getFont().deriveFont(11f));
         JButton logout = new JButton("Đăng xuất");
         logout.setForeground(new Color(0xCBD5E1)); logout.setBorderPainted(false);
         logout.setContentAreaFilled(false); logout.setHorizontalAlignment(SwingConstants.LEFT);
-        logout.addActionListener(e -> { account.tabs.setSelectedIndex(0); showPage("Tài khoản"); });
+        logout.addActionListener(e -> {
+            new MockLoginFrame(this.tcpClient).setVisible(true);
+            dispose();
+        });
         footer.add(logout); footer.add(who); footer.add(note); sidebar.add(footer, BorderLayout.SOUTH);
         add(sidebar, BorderLayout.WEST); add(content);
         showPage("Tin nhắn");
@@ -112,13 +132,47 @@ public final class UserApp extends JFrame {
     }
 
     public static void main(String[] args) {
-        boolean directUser = args != null && args.length > 0 && "--direct-user".equalsIgnoreCase(args[0]);
+        boolean directUser = false;
+        String requestedUser = null;
+        String host = null;
+        int port = -1;
+
+        if (args != null) {
+            for (int i = 0; i < args.length; i++) {
+                String arg = args[i];
+                if ("--direct-user".equalsIgnoreCase(arg)) {
+                    directUser = true;
+                } else if (arg.toLowerCase(Locale.ROOT).startsWith("--user=")) {
+                    requestedUser = arg.substring("--user=".length()).strip();
+                    directUser = true;
+                } else if ("--user".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                    requestedUser = args[++i].strip();
+                    directUser = true;
+                } else if (arg.toLowerCase(Locale.ROOT).startsWith("--host=")) {
+                    host = arg.substring("--host=".length()).strip();
+                } else if (arg.toLowerCase(Locale.ROOT).startsWith("--port=")) {
+                    try {
+                        port = Integer.parseInt(arg.substring("--port=".length()).strip());
+                    } catch (NumberFormatException ignored) {
+                        port = -1;
+                    }
+                }
+            }
+        }
+
+        final boolean openDirect = directUser;
+        final String targetUsername = requestedUser;
+        final DirectMessageTcpClient client = (host != null || port > 0)
+                ? new DirectMessageTcpClient(host, port)
+                : DirectMessageTcpClient.fromEnvironment();
+
         SwingUtilities.invokeLater(() -> {
             Ui.setup();
-            if (directUser) {
-                new UserApp().setVisible(true);
+            if (openDirect) {
+                UserSessionProfile profile = UserSessionProfile.forUsername(targetUsername);
+                new UserApp(profile, client).setVisible(true);
             } else {
-                new MockLoginFrame().setVisible(true);
+                new MockLoginFrame(client).setVisible(true);
             }
         });
     }
