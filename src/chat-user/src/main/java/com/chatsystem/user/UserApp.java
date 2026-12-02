@@ -15,6 +15,7 @@ public final class UserApp extends JFrame {
     final ChatPanel chat;
     final AccountPanel account;
     final PeoplePanel friends;
+    private final FriendRequestsPanel requests;
     private final Map<String, JButton> navigation = new LinkedHashMap<>();
 
     public UserApp() {
@@ -31,7 +32,10 @@ public final class UserApp extends JFrame {
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
         this.chat = new ChatPanel(this.session, this.tcpClient);
         this.account = new AccountPanel(this.session, false, () -> showPage("Tin nhắn"), this::switchToAdminWorkspace);
-        this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog);
+        this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog,
+                new FriendshipService(this.session.username()));
+        this.requests = new FriendRequestsPanel(
+                new FriendRequestService(this.session.username()), this.session.username());
 
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(1440, 900);
@@ -57,7 +61,7 @@ public final class UserApp extends JFrame {
 
         content.add(chat, "Tin nhắn");
         content.add(friends, "Bạn bè");
-        content.add(new PeoplePanel("Yêu cầu kết bạn", this::openChatForTarget, chat::openCreateGroupDialog), "Yêu cầu kết bạn");
+        content.add(requests, "Yêu cầu kết bạn");
         content.add(new PeoplePanel("Tìm người", this::openChatForTarget, chat::openCreateGroupDialog), "Tìm người");
         content.add(account, "Tài khoản");
 
@@ -121,6 +125,8 @@ public final class UserApp extends JFrame {
         } else {
             cards.show(content, name);
             if (name.equals("Tin nhắn")) chat.conversationList.groupsOnly(false);
+            if (name.equals("Bạn bè")) friends.refreshFriends();
+            if (name.equals("Yêu cầu kết bạn")) requests.refresh();
         }
         String selected = switch (name) { case "Tìm người" -> "Tìm kiếm"; case "Tài khoản" -> "Cài đặt"; default -> name; };
         navigation.forEach((label, button) -> {

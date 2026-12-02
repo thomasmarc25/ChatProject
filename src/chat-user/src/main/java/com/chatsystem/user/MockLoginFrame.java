@@ -71,7 +71,8 @@ public final class MockLoginFrame extends JFrame {
             + "  Trần Thị Bích Ngọc (bạn của Văn An)<br><br>"
             + "• <b>Quản trị:</b> <code>admin</code><br>"
             + "  Mở giao diện ChatSystem Admin<br><br>"
-            + "<i>Máy chủ TCP: <code>" + this.tcpClient.endpoint() + "</code></i>"
+            + "<i>Máy chủ TCP: <code>" + this.tcpClient.endpoint() + "</code></i><br>"
+            + "<i>Bạn bè và lời mời kết bạn dùng PostgreSQL.</i>"
             + "</div></html>"
         );
         demoInfo.setForeground(new Color(0x9CA3AF));

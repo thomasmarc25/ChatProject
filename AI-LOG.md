@@ -2362,3 +2362,70 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Visually inspected rendered Swing captures (`a_after_send.png`, `b_after_open.png`) confirming Phúc's 3-column layout and Vietnamese rendering remain intact.
    - **Version 1 UI Smoke Regression (`com.chatsystem.user.PreviewCapture` with server offline, `task-1533`):**
      - **PASS (`PREVIEW_CAPTURE_EXIT_CODE: 0`)** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`.
+
+---
+
+## JDBC 3-Layer Assignment — Received Friend Requests
+
+1. **AI tool/platform:** OpenAI Codex desktop on Windows. Exact model version to be verified by the student.
+2. **Session observed:** 2026-11-25 08:49:46 UTC+07:00 (Asia/Bangkok).
+3. **Observed prompt:** hãy làm chức năng **Xử lý lời mời kết bạn đã nhận**. Bạn chỉ cần làm luồng **xem lời mời đang chờ → Đồng ý hoặc Từ chối → cập nhật danh sách** , C:\Users\Legion\Documents\javascript\ChatProject hãy sửa code trong folder gốc của project này, sau khi làm xong tạo 1 folder 2412717-BTLT-W08-01-10 bên trong folder của project, copy tất cả thứ cần nộp theo yêu cầu của riêng bài tập này vào bên trong folder,
+4. **Purpose:** Add a Swing/JDBC implementation for the received friend request workflow in the existing User application and assemble the individual submission.
+5. **AI-generated changes:** See completion record below.
+6. **Student review and independent work:** STUDENT TO COMPLETE.
+7. **Evidence:** See completion record below. Chat export is pending student capture.
+8. **Verification:** See completion record below.
+
+
+### JDBC 3-Layer Assignment Completion
+
+- Added `FriendRequestsPanel`, `FriendRequestService`, `FriendRequestDao`, and `ReceivedFriendRequest` to `src/chat-user`. Wired the User navigation in `UserApp`, corrected the demo hint in `MockLoginFrame`, and configured the PostgreSQL driver and executable JAR manifest in `pom.xml`.
+- Assembled `2412717-BTLT-W08-01-10` with the User module source, JAR and runtime libraries, schema and sample SQL, four screenshots, README, and submission ZIP. Added the second request only to the submission demo fixtures. The ZIP uses a provisional self-evaluation of 10 for the student to confirm.
+- Verified Maven packaging with Java 25 targeting Java 21. The temporary native PostgreSQL 17.12 instance used seeded data on loopback and was stopped after testing. The Swing smoke test confirmed rejection by the wrong recipient, exclusion of outgoing requests, rollback when the friendship insert failed, successful acceptance and rejection, stale-response protection, both list updates, and persistence after reopening. Initial smoke harness failures were corrected before the successful run.
+- Genuine Swing evidence is in `2412717-BTLT-W08-01-10/screenshots/` (four PNG files) and was visually inspected. Student review, independent contributions, and chat export remain for the student to record.
+
+
+### Local Git history for received friend requests
+
+- OpenAI Codex desktop on Windows reviewed the working tree on 2026-11-29 at 20:34:23 UTC+07:00. The exact model variant was unavailable.
+- Observed prompt: "Vậy ở thư mục C:\Users\Legion\Documents\javascript\ChatProject hãy tạo vài commit tương ứng mỗi bước hoặc nếu chỗ nào bạn thấy cần thiết thì hãy tạo commit cho chức năng xử lý lời mời kết bạn(chỉ tạo commit ở local, chưa cần push hay gì cả)"
+- The student requested local commits for the feature. Codex grouped the edits into the JDBC and service layer, the Swing screen, and project documentation. The root README points to the tracked SQL setup guide and names the required environment variables.
+- Codex compiled all 21 User-module Java sources with `javac --release 21` and the packaged runtime libraries before staging. The implementation entry above records the PostgreSQL checks and screenshot evidence.
+
+---
+
+## User Assignment — Unfriend
+
+1. **AI tool/platform:** OpenAI Codex desktop on Windows. Exact model version not exposed.
+2. **Session observed:** 2026-12-01 17:34:26 UTC+07:00 (Asia/Bangkok).
+3. **Observed prompt:** `hãy làm hoàn chỉnh tính năng hủy kết bạn trong folder C:\Users\Legion\Documents\javascript\ChatProject, hãy nhớ tạo commit cần thiết để có lịch sử commit (chỉ cần vài cái không nên quá nhiều)\\`
+4. **Purpose:** Implement the required unfriend workflow in the User application and verify persistence.
+5. **AI-generated changes:** See the completion record.
+6. **Student review and independent work:** STUDENT TO COMPLETE.
+7. **Evidence:** `screenshots/unfriend/01-before.png`, `screenshots/unfriend/02-confirm.png`, `screenshots/unfriend/03-after.png`, and `screenshots/unfriend/04-reopened.png`. The images render the running Swing windows. The confirmation image shows the rendered modal over its parent. Chat export is pending student capture.
+8. **Verification:** Maven 3.9.9 built the User JAR offline targeting Java 21. The first Maven invocation using the system executable was blocked by a local repository lock permission. The isolated PostgreSQL 17.12 smoke check passed after running the loopback server and client together and correcting the expected count to exclude a soft-deleted seed user.
+
+### Unfriend completion
+
+- Added `ChatDatabase`, `FriendshipDao`, and `FriendshipService`. Reused the same connection settings for `FriendRequestDao`.
+- Wired `PeoplePanel` and `UserApp` to list the demo account's friends from PostgreSQL, confirm removal, and update the UI after the database operation. Updated the standalone login hint in `MockLoginFrame` and added the demo instructions to `README.md`.
+- Ran `mvn -o -f src/chat-user/pom.xml -DskipTests package` with Maven 3.9.9 and compiled the Java sources plus a temporary smoke harness with `javac --release 21`. Tested on loopback with `script/01_schema.sql` and `script/02_seed.sql`. Both dialog choices, sorted and filtered selection, reopening, duplicate and stale removal, both directions of a friendship, and access scoping passed. Existing messages and request history remained intact. Accepting a Week 08 request still created a friendship. The temporary PostgreSQL instance was stopped.
+
+---
+
+## Merge preparation — User messaging and friendship workflows
+
+1. **AI tool/platform:** OpenAI Codex desktop on Windows. Exact model variant unavailable.
+2. **Session observed:** 2026-12-02 23:34:11 +07:00 (Asia/Bangkok).
+3. **Observed prompt:** hãy sửa code của folder local để tôi có thể merge lên main mà không bị confict,
+4. **Purpose:** Integrate the latest team main into the local Phúc branch and retain the working private messaging, received friend requests, and unfriend workflows.
+5. **AI-generated changes:** See completion record below.
+6. **Student review and independent work:** Student review of this merge is pending.
+7. **Evidence:** Existing screenshots and transcripts for both sides are retained.
+8. **Verification:** Maven built User, Server, and Admin targeting Java 21. A temporary smoke harness exercised the merged Swing client, the Spring Boot TCP server, and PostgreSQL 17.12 on loopback. An offline message was saved and appeared once when the recipient reopened the conversation. Friendship screens followed the selected demo account. Accepting one request, declining another, removing the newly created friendship, and seeing the same result after reopening all passed.
+
+### Merge completion
+
+- Combined the PostgreSQL and Jackson dependencies in `src/chat-user/pom.xml` and retained the standalone User JAR manifest.
+- Integrated `FriendRequestsPanel` and `FriendshipService` with the active `UserSessionProfile` in `UserApp`. Kept the existing TCP client, account switching, and demo login behavior.
+- Documented how to point the client and server at the same test database. The merge preserves the documentation and evidence from both branches.

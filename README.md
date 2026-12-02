@@ -2,7 +2,7 @@
 
 **Two-Member Course Project — Version 1 Deliverable (20% Weight):**
 1. **Member 1 (`src/chat-user/`) — User Desktop Application:**
-   - Java 21 Swing + FlatLaf `3.7.2` desktop application (`com.chatsystem.user.UserApp`) implementing the User subsystem screens (Main Chat workspace with personal/group/E2EE conversation list, message search, LLM composition assistant dialog, spam report dialog, group creation & management dialogs, Friends directory, Friend Requests, People Search, and Account login/registration/forgot-password/profile/change-password tabs) using deterministic in-memory mock data (`ChatData.java`, `MockData.java`).
+   - Java 21 Swing + FlatLaf `3.7.2` desktop application (`com.chatsystem.user.UserApp`) implementing the User subsystem screens (Main Chat workspace with personal/group/E2EE conversation list, message search, LLM composition assistant dialog, spam report dialog, group creation & management dialogs, Friends directory, Friend Requests, People Search, and Account login/registration/forgot-password/profile/change-password tabs) using deterministic in-memory mock data (`ChatData.java`, `MockData.java`) and PostgreSQL for the standalone Friends and received friend request workflows.
 2. **Member 2 (`chat-admin/` & `script/`) — Administrator Desktop Application & Shared PostgreSQL Database:**
    - Java 21 Swing + FlatLaf `3.7.2` desktop application (`com.chatsystem.admin.AdminApp`) implementing all **9 Administrator requirement groups** and 7 modal dialogs using deterministic in-memory mock data (`MockUserRepository.java`).
    - Shared PostgreSQL 15+ database contract (`script/01_schema.sql`, `script/02_seed.sql`, `script/03_admin_queries.sql`, `script/04_verify.sql`, plus reconciled User-subsystem query/verification companions `script/01_person1.sql`, `script/verify_person1.sql`, and `script/check_person1.mjs`).
@@ -119,6 +119,30 @@ psql -h 127.0.0.1 -p 5432 -U postgres -d chat_system_v1 -v ON_ERROR_STOP=1 -f sc
 
 ## 5. Honest Disclosure of Version 1 Scope
 
-Both desktop applications (`src/chat-user/` and `chat-admin/`) are **Version 1 in-memory mock-data previews**:
-- All User and Administrator screens, modal dialogs, search/filter/sort controls, date-range validators, and 12-month bar charts run in memory on the Swing EDT without requiring a running database or network server.
-- No live Spring Boot backend, TCP socket networking, authentication service, or JDBC/PostgreSQL connection is claimed or included in the Version 1 Swing UIs.
+The desktop modules retain the Version 1 sample screens. The standalone User application supports received friend requests, unfriend, and offline private messaging.
+- The standalone User request screen queries PostgreSQL and persists accept and decline decisions. Initialize a local database with `script/01_schema.sql` and `script/02_seed.sql` following the [database setup guide](script/README.md).
+- Set `CHATSYSTEM_DB_URL` (for example, `jdbc:postgresql://127.0.0.1:5432/chat_system_v1`), `CHATSYSTEM_DB_USER`, and `CHATSYSTEM_DB_PASSWORD` in the shell that launches the standalone User app. Open **Yêu cầu kết bạn** as demo user `nguyenvanan` to process the incoming request from `duongtuananh` in a freshly seeded database.
+- The standalone User **Bạn bè** screen also uses PostgreSQL to load friendships and remove a selected friend. Both friendship screens use the current demo account. The `--direct-user` option defaults to `nguyenvanan`.
+- Offline private messages use the [Spring Boot TCP server](src/chat-server/). If testing chat and friendship changes together, point the server's `CHAT_DB_URL`, `CHAT_DB_USERNAME`, and `CHAT_DB_PASSWORD` at the same PostgreSQL database used by the User application's `CHATSYSTEM_DB_*` settings. The two friendship screens can be tested with PostgreSQL while the TCP server is stopped.
+- The other User and Administrator screens run with the existing demo data.
+
+## 6. Unfriend demo (standalone User application)
+
+Initialize a PostgreSQL demo database named `chat_system_v1` with `script/01_schema.sql` and `script/02_seed.sql`. See the [database setup guide](script/README.md).
+
+From the repository root, use the same PowerShell session to set the database connection and launch the application with Maven and JDK 21 or later:
+
+```powershell
+$env:CHATSYSTEM_DB_URL = 'jdbc:postgresql://127.0.0.1:5432/chat_system_v1'
+$env:CHATSYSTEM_DB_USER = 'postgres'
+$dbPassword = Read-Host 'PostgreSQL password' -AsSecureString
+$env:CHATSYSTEM_DB_PASSWORD = [System.Net.NetworkCredential]::new('', $dbPassword).Password
+mvn -f src/chat-user/pom.xml compile exec:java "-Dexec.args=--direct-user"
+```
+
+1. Open **Bạn bè** and select `@tranthibich` from the seeded friends of `@nguyenvanan`.
+2. Click **Hủy kết bạn** and choose **Giữ kết bạn** to confirm that the row stays in the list.
+3. Repeat and choose **Hủy kết bạn** in the dialog. The application removes that friendship and shows a confirmation.
+4. Close and reopen the app with the same database configuration. Open **Bạn bè** again and check that `@tranthibich` is still absent.
+
+The live list shows **Chưa xác định** for online presence. The demo can be repeated with a freshly seeded database. [Demo screenshots](screenshots/unfriend/)

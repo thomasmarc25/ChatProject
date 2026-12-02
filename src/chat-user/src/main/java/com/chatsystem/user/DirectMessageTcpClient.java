@@ -22,7 +22,7 @@ import java.util.Map;
 
 /**
  * Regular TCP socket + UTF-8 JSON client for private offline messaging (Requirement 11b).
- * Keeps all database access on the Spring Boot server; no JDBC/PostgreSQL driver exists in the client.
+ * The Spring Boot server handles database access for private messages.
  */
 public final class DirectMessageTcpClient {
 
