@@ -4,6 +4,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -16,12 +17,15 @@ import java.util.function.Consumer;
 
 /**
  * Scrollable transcript with responsive left/right bubbles, multi-message selection,
- * in-memory hide/delete preview, and search-result jump-to-context support.
+ * in-memory hide/delete preview, search-result jump-to-context support, and
+ * deduplicated live message loading from the TCP server for private conversations.
  */
 final class MessageListPanel extends JScrollPane {
     private final Transcript transcript = new Transcript();
+    private List<ChatData.Conversation> availableConversations = ChatData.CONVERSATIONS;
     private ChatData.Conversation currentConversation = ChatData.CONVERSATIONS.get(0);
     private List<ChatData.Message> messages = List.of();
+    private final Map<String, List<ChatData.Message>> liveMessagesByConversation = new HashMap<>();
     private final Set<String> selectedMessageIds = new LinkedHashSet<>();
     private final Map<String, Set<String>> hiddenByConversation = new HashMap<>();
     private final Map<String, JComponent> renderedRowsById = new LinkedHashMap<>();
@@ -55,6 +59,12 @@ final class MessageListPanel extends JScrollPane {
         }
     }
 
+    void setAvailableConversations(List<ChatData.Conversation> conversations) {
+        if (conversations != null && !conversations.isEmpty()) {
+            this.availableConversations = conversations;
+        }
+    }
+
     void setOnSelectionChanged(Runnable listener) {
         this.onSelectionChanged = listener;
     }
@@ -65,11 +75,80 @@ final class MessageListPanel extends JScrollPane {
 
     void conversation(ChatData.Conversation conversation) {
         this.currentConversation = conversation;
-        this.messages = ChatData.messages(conversation);
+        this.messages = resolveMessages(conversation);
         this.selectedMessageIds.clear();
         this.highlightedMessageId = null;
         render();
         notifySelectionChanged();
+    }
+
+    /**
+     * Replaces the conversation's transcript with authoritative messages fetched from PostgreSQL
+     * via the TCP server, deduplicated by message ID so reopening never creates duplicates.
+     */
+    void setLiveMessages(String conversationUsername, List<ChatData.Message> fetched) {
+        if (conversationUsername == null || conversationUsername.isBlank()) {
+            return;
+        }
+        String key = conversationUsername.toLowerCase(Locale.ROOT);
+        Map<String, ChatData.Message> dedup = new LinkedHashMap<>();
+        if (fetched != null) {
+            for (ChatData.Message m : fetched) {
+                if (m != null && m.id() != null) {
+                    dedup.put(m.id(), m);
+                }
+            }
+        }
+        List<ChatData.Message> cleanList = List.copyOf(dedup.values());
+        liveMessagesByConversation.put(key, cleanList);
+        if (currentConversation != null && currentConversation.username().equalsIgnoreCase(conversationUsername)) {
+            this.messages = cleanList;
+            this.selectedMessageIds.clear();
+            this.highlightedMessageId = null;
+            render();
+            scrollToBottom();
+            notifySelectionChanged();
+        }
+    }
+
+    /**
+     * Appends one newly persisted message (deduplicated by ID) after the TCP server confirms the save.
+     */
+    void appendLiveMessage(String conversationUsername, ChatData.Message message) {
+        if (conversationUsername == null || conversationUsername.isBlank() || message == null) {
+            return;
+        }
+        String key = conversationUsername.toLowerCase(Locale.ROOT);
+        List<ChatData.Message> existing = liveMessagesByConversation.get(key);
+        Map<String, ChatData.Message> dedup = new LinkedHashMap<>();
+        if (existing != null) {
+            for (ChatData.Message m : existing) {
+                dedup.put(m.id(), m);
+            }
+        }
+        dedup.put(message.id(), message);
+        List<ChatData.Message> updated = List.copyOf(dedup.values());
+        liveMessagesByConversation.put(key, updated);
+        if (currentConversation != null && currentConversation.username().equalsIgnoreCase(conversationUsername)) {
+            this.messages = updated;
+            render();
+            scrollToBottom();
+            notifySelectionChanged();
+        }
+    }
+
+    boolean hasLiveMessages(String conversationUsername) {
+        if (conversationUsername == null) return false;
+        return liveMessagesByConversation.containsKey(conversationUsername.toLowerCase(Locale.ROOT));
+    }
+
+    List<ChatData.Message> currentMessages() {
+        return Collections.unmodifiableList(messages);
+    }
+
+    private List<ChatData.Message> resolveMessages(ChatData.Conversation conversation) {
+        List<ChatData.Message> live = liveMessagesByConversation.get(conversation.username().toLowerCase(Locale.ROOT));
+        return live != null ? live : ChatData.messages(conversation);
     }
 
     void filter(String query, boolean allHistory) {
@@ -136,6 +215,15 @@ final class MessageListPanel extends JScrollPane {
         SwingUtilities.invokeLater(() -> scrollToMessage(messageId));
     }
 
+    void scrollToBottom() {
+        SwingUtilities.invokeLater(() -> {
+            JScrollBar bar = getVerticalScrollBar();
+            if (bar != null) {
+                bar.setValue(bar.getMaximum());
+            }
+        });
+    }
+
     private void scrollToMessage(String messageId) {
         JComponent row = renderedRowsById.get(messageId);
         if (row == null) return;
@@ -170,10 +258,12 @@ final class MessageListPanel extends JScrollPane {
         int available = Math.max(280, getViewport().getWidth());
         int bubbleWidth = Math.max(150, Math.min(440, (available - 90) * 65 / 100));
         boolean searchMode = !term.isEmpty();
+        boolean isLive = currentConversation != null && hasLiveMessages(currentConversation.username());
 
         JLabel day = new JLabel(
-            global && searchMode ? "Kết quả trong toàn bộ lịch sử mẫu"
+            global && searchMode ? "Kết quả trong toàn bộ lịch sử"
                 : searchMode ? "Kết quả trong cuộc trò chuyện này"
+                : isLive ? "Lịch sử trò chuyện từ máy chủ PostgreSQL"
                 : "Hôm nay"
         );
         day.setForeground(Ui.MUTED);
@@ -185,8 +275,8 @@ final class MessageListPanel extends JScrollPane {
 
         visibleCount = 0;
         if (global) {
-            for (var c : ChatData.CONVERSATIONS) {
-                List<ChatData.Message> convMsgs = ChatData.messages(c);
+            for (var c : availableConversations) {
+                List<ChatData.Message> convMsgs = resolveMessages(c);
                 for (int i = 0; i < convMsgs.size(); i++) {
                     ChatData.Message m = convMsgs.get(i);
                     if (!isHidden(c.username(), m.id()) && matches(m)) {

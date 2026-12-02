@@ -4,6 +4,9 @@ import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -14,11 +17,21 @@ final class ConversationListPanel extends JPanel {
         public boolean getScrollableTracksViewportWidth() { return true; }
     };
     private final DefaultListModel<ChatData.Conversation> model = new DefaultListModel<>();
+    private final List<ChatData.Conversation> conversations;
     private final Consumer<ChatData.Conversation> onSelect;
     private boolean groupsOnly;
 
     ConversationListPanel(Consumer<ChatData.Conversation> onSelect) {
+        this(ChatData.CONVERSATIONS, onSelect);
+    }
+
+    ConversationListPanel(List<ChatData.Conversation> initialConversations, Consumer<ChatData.Conversation> onSelect) {
         super(new BorderLayout(0, 14));
+        this.conversations = new ArrayList<>(
+                initialConversations == null || initialConversations.isEmpty()
+                        ? ChatData.CONVERSATIONS
+                        : initialConversations
+        );
         this.onSelect = onSelect;
         setBackground(Ui.BG);
         setPreferredSize(new Dimension(295, 0));
@@ -55,6 +68,10 @@ final class ConversationListPanel extends JPanel {
         filter();
     }
 
+    List<ChatData.Conversation> conversations() {
+        return Collections.unmodifiableList(conversations);
+    }
+
     void groupsOnly(boolean value) {
         if (groupsOnly == value && model.getSize() > 0) {
             return;
@@ -62,20 +79,77 @@ final class ConversationListPanel extends JPanel {
         groupsOnly = value;
         filter();
     }
+
     void select(int index) {
+        if (index < 0 || index >= conversations.size()) {
+            return;
+        }
         groupsOnly = false;
         search.setText("");
         filter();
-        list.setSelectedValue(ChatData.CONVERSATIONS.get(index), true);
+        list.setSelectedValue(conversations.get(index), true);
     }
+
+    boolean selectByUsernameOrName(String cleanTarget) {
+        if (cleanTarget == null || cleanTarget.isBlank()) {
+            return false;
+        }
+        for (int i = 0; i < conversations.size(); i++) {
+            ChatData.Conversation c = conversations.get(i);
+            if (c.username().equalsIgnoreCase(cleanTarget)
+                    || c.name().toLowerCase(Locale.ROOT).contains(cleanTarget)) {
+                select(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Updates the latest preview snippet and timestamp for a conversation card without losing selection. */
+    void updatePreview(String conversationUsername, String preview, String time) {
+        if (conversationUsername == null || conversationUsername.isBlank()) {
+            return;
+        }
+        for (int i = 0; i < conversations.size(); i++) {
+            ChatData.Conversation c = conversations.get(i);
+            if (c.username().equalsIgnoreCase(conversationUsername)) {
+                String nextPreview = preview == null ? c.preview() : preview;
+                String nextTime = (time == null || time.isBlank()) ? c.time() : time;
+                if (nextPreview.equals(c.preview()) && nextTime.equals(c.time())) {
+                    return;
+                }
+                ChatData.Conversation updated = new ChatData.Conversation(
+                        c.username(), c.name(), c.initials(), c.color(),
+                        nextPreview, nextTime, c.online(), c.group(), c.encrypted(), c.groupMembers()
+                );
+                conversations.set(i, updated);
+                for (int m = 0; m < model.getSize(); m++) {
+                    if (model.getElementAt(m).username().equalsIgnoreCase(conversationUsername)) {
+                        model.setElementAt(updated, m);
+                        break;
+                    }
+                }
+                list.repaint();
+                return;
+            }
+        }
+    }
+
     private void filter() {
         ChatData.Conversation selected = list.getSelectedValue();
+        String selectedUsername = selected != null ? selected.username() : null;
         String term = search.getText().strip().toLowerCase(Locale.ROOT);
         model.clear();
-        for (var c : ChatData.CONVERSATIONS) {
-            if ((!groupsOnly || c.group()) && c.name().toLowerCase(Locale.ROOT).contains(term)) model.addElement(c);
+        ChatData.Conversation toReselect = null;
+        for (var c : conversations) {
+            if ((!groupsOnly || c.group()) && c.name().toLowerCase(Locale.ROOT).contains(term)) {
+                model.addElement(c);
+                if (selectedUsername != null && c.username().equalsIgnoreCase(selectedUsername)) {
+                    toReselect = c;
+                }
+            }
         }
-        if (selected != null && model.contains(selected)) list.setSelectedValue(selected, true);
+        if (toReselect != null) list.setSelectedValue(toReselect, true);
         else if (!model.isEmpty()) list.setSelectedIndex(0);
     }
 

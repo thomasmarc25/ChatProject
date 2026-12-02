@@ -119,10 +119,11 @@ psql -h 127.0.0.1 -p 5432 -U postgres -d chat_system_v1 -v ON_ERROR_STOP=1 -f sc
 
 ## 5. Honest Disclosure of Version 1 Scope
 
-The Version 1 desktop modules use in-memory sample data. The standalone User application also includes the Week 08 JDBC feature for received friend requests.
+The desktop modules retain the Version 1 sample screens. The standalone User application supports received friend requests, unfriend, and offline private messaging.
 - The standalone User request screen queries PostgreSQL and persists accept and decline decisions. Initialize a local database with `script/01_schema.sql` and `script/02_seed.sql` following the [database setup guide](script/README.md).
 - Set `CHATSYSTEM_DB_URL` (for example, `jdbc:postgresql://127.0.0.1:5432/chat_system_v1`), `CHATSYSTEM_DB_USER`, and `CHATSYSTEM_DB_PASSWORD` in the shell that launches the standalone User app. Open **Yêu cầu kết bạn** as demo user `nguyenvanan` to process the incoming request from `duongtuananh` in a freshly seeded database.
-- The standalone User **Bạn bè** screen also uses PostgreSQL to load friendships and remove a selected friend. The demo login opens the workspace for `nguyenvanan`.
+- The standalone User **Bạn bè** screen also uses PostgreSQL to load friendships and remove a selected friend. Both friendship screens use the current demo account. The `--direct-user` option defaults to `nguyenvanan`.
+- Offline private messages use the [Spring Boot TCP server](src/chat-server/). If testing chat and friendship changes together, point the server's `CHAT_DB_URL`, `CHAT_DB_USERNAME`, and `CHAT_DB_PASSWORD` at the same PostgreSQL database used by the User application's `CHATSYSTEM_DB_*` settings. The two friendship screens can be tested with PostgreSQL while the TCP server is stopped.
 - The other User and Administrator screens run with the existing demo data.
 
 ## 6. Unfriend demo (standalone User application)

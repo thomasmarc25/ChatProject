@@ -85,11 +85,43 @@ final class ChatData {
         DIRECTORY_BY_USERNAME.put("admin", "Quản Trị Hệ Thống");
     }
 
+    static String fullNameForUsername(String rawUsername) {
+        String clean = rawUsername == null ? "" : rawUsername.strip().replace("@", "").toLowerCase(Locale.ROOT);
+        return DIRECTORY_BY_USERNAME.getOrDefault(clean, clean);
+    }
+
     static String formatMemberEntry(String rawUsername, String roleLabel) {
         String clean = rawUsername == null ? "" : rawUsername.strip().replace("@", "").toLowerCase(Locale.ROOT);
         if (clean.isEmpty()) return "";
         String fullName = DIRECTORY_BY_USERNAME.getOrDefault(clean, clean);
         return fullName + " (@" + clean + ") · " + roleLabel;
+    }
+
+    /**
+     * Builds the conversation list from the perspective of {@code activeUsername}.
+     * For {@code nguyenvanan} (default) and {@code admin}, returns the exact {@link #CONVERSATIONS}
+     * order to preserve existing Version 1 fixtures and {@link PreviewCapture}.
+     * For {@code tranthibich} (demo user B) or other seeded users, replaces self with
+     * {@code nguyenvanan} so B can open her existing private conversation with A directly.
+     */
+    static List<Conversation> conversationsFor(String activeUsername) {
+        String clean = activeUsername == null ? "" : activeUsername.strip().replace("@", "").toLowerCase(Locale.ROOT);
+        if (clean.isEmpty() || CURRENT_USERNAME.equals(clean) || "admin".equals(clean)) {
+            return CONVERSATIONS;
+        }
+        Conversation anThread = new Conversation(
+                CURRENT_USERNAME, CURRENT_FULL_NAME, "A", Ui.BLUE,
+                "Nhấn để tải lịch sử trò chuyện riêng...", "", false, false, false, List.of()
+        );
+        java.util.List<Conversation> result = new java.util.ArrayList<>();
+        result.add(anThread);
+        for (Conversation c : CONVERSATIONS) {
+            if (!c.group() && c.username().equalsIgnoreCase(clean)) {
+                continue;
+            }
+            result.add(c);
+        }
+        return List.copyOf(result);
     }
 
     static final List<Conversation> CONVERSATIONS = List.of(

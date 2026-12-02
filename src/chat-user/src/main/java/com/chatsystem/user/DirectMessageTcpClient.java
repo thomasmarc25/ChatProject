@@ -1,0 +1,176 @@
+package com.chatsystem.user;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Regular TCP socket + UTF-8 JSON client for private offline messaging (Requirement 11b).
+ * The Spring Boot server handles database access for private messages.
+ */
+public final class DirectMessageTcpClient {
+
+    public static final String DEFAULT_HOST = "127.0.0.1";
+    public static final int DEFAULT_PORT = 9090;
+    private static final int CONNECT_TIMEOUT_MS = 2_500;
+    private static final int READ_TIMEOUT_MS = 5_000;
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final DateTimeFormatter TIME_ONLY = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM HH:mm");
+
+    public record DirectMessagePayload(
+            long id,
+            String senderUsername,
+            String senderFullName,
+            String receiverUsername,
+            String content,
+            String sentAt
+    ) {
+        public ChatData.Message toChatMessage(String viewerUsername) {
+            boolean outgoing = senderUsername != null && senderUsername.equalsIgnoreCase(viewerUsername);
+            return new ChatData.Message("db-" + id, content, formatDisplayTime(sentAt), outgoing);
+        }
+    }
+
+    private final String host;
+    private final int port;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    public DirectMessageTcpClient(String host, int port) {
+        this.host = (host == null || host.isBlank()) ? DEFAULT_HOST : host.strip();
+        this.port = port > 0 ? port : DEFAULT_PORT;
+    }
+
+    public static DirectMessageTcpClient fromEnvironment() {
+        String host = System.getProperty("chatsystem.server.host");
+        if (host == null || host.isBlank()) {
+            host = System.getenv("CHAT_SERVER_HOST");
+        }
+        String portRaw = System.getProperty("chatsystem.server.port");
+        if (portRaw == null || portRaw.isBlank()) {
+            portRaw = System.getenv("CHAT_SERVER_PORT");
+        }
+        int port = DEFAULT_PORT;
+        if (portRaw != null && !portRaw.isBlank()) {
+            try {
+                port = Integer.parseInt(portRaw.strip());
+            } catch (NumberFormatException ignored) {
+                port = DEFAULT_PORT;
+            }
+        }
+        return new DirectMessageTcpClient(host, port);
+    }
+
+    public String endpoint() {
+        return host + ":" + port;
+    }
+
+    public DirectMessagePayload sendDirectMessage(String senderUsername, String receiverUsername, String content)
+            throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "SEND_DIRECT_MESSAGE");
+        req.put("senderUsername", senderUsername);
+        req.put("receiverUsername", receiverUsername);
+        req.put("content", content);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối lưu tin nhắn.");
+            throw new IOException(err);
+        }
+        JsonNode msg = resp.path("message");
+        if (msg.isMissingNode() || msg.isNull()) {
+            throw new IOException("Phản hồi từ máy chủ thiếu thông tin tin nhắn đã lưu.");
+        }
+        return parsePayload(msg);
+    }
+
+    public List<DirectMessagePayload> fetchDirectMessages(String viewerUsername, String peerUsername)
+            throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "GET_DIRECT_MESSAGES");
+        req.put("username", viewerUsername);
+        req.put("peerUsername", peerUsername);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể tải lịch sử trò chuyện từ máy chủ.");
+            throw new IOException(err);
+        }
+        List<DirectMessagePayload> result = new ArrayList<>();
+        JsonNode arr = resp.path("messages");
+        if (arr.isArray()) {
+            for (JsonNode item : arr) {
+                result.add(parsePayload(item));
+            }
+        }
+        return result;
+    }
+
+    private JsonNode sendJsonRequest(Map<String, Object> payload) throws IOException {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+            socket.setSoTimeout(READ_TIMEOUT_MS);
+
+            BufferedWriter writer = new BufferedWriter(
+                    new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+
+            writer.write(objectMapper.writeValueAsString(payload));
+            writer.newLine();
+            writer.flush();
+
+            String responseLine = reader.readLine();
+            if (responseLine == null || responseLine.isBlank()) {
+                throw new IOException("Máy chủ đóng kết nối trước khi gửi phản hồi.");
+            }
+            return objectMapper.readTree(responseLine);
+        } catch (IOException ex) {
+            if (ex.getMessage() != null && !ex.getMessage().isBlank() && ex.getMessage().contains("Máy chủ")) {
+                throw ex;
+            }
+            throw new IOException("Không thể kết nối máy chủ TCP tại " + endpoint() + " (" + ex.getMessage() + ")", ex);
+        }
+    }
+
+    private static DirectMessagePayload parsePayload(JsonNode node) {
+        return new DirectMessagePayload(
+                node.path("id").asLong(),
+                node.path("senderUsername").asText(""),
+                node.path("senderFullName").asText(""),
+                node.path("receiverUsername").asText(""),
+                node.path("content").asText(""),
+                node.path("sentAt").asText("")
+        );
+    }
+
+    static String formatDisplayTime(String isoSentAt) {
+        if (isoSentAt == null || isoSentAt.isBlank()) {
+            return "";
+        }
+        try {
+            OffsetDateTime odt = OffsetDateTime.parse(isoSentAt).atZoneSameInstant(VN_ZONE).toOffsetDateTime();
+            LocalDate today = LocalDate.now(VN_ZONE);
+            return odt.toLocalDate().equals(today) ? odt.format(TIME_ONLY) : odt.format(DATE_TIME);
+        } catch (Exception ignored) {
+            return isoSentAt.length() >= 16 ? isoSentAt.substring(11, 16) : isoSentAt;
+        }
+    }
+}
