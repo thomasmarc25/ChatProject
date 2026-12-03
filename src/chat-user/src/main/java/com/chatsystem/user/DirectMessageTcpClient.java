@@ -19,12 +19,15 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Regular TCP socket + UTF-8 JSON client for private offline messaging (Requirement 11b).
  * The Spring Boot server handles database access for private messages.
  */
-public final class DirectMessageTcpClient {
+public final class DirectMessageTcpClient implements AutoCloseable {
 
     public static final String DEFAULT_HOST = "127.0.0.1";
     public static final int DEFAULT_PORT = 9090;
@@ -51,6 +54,11 @@ public final class DirectMessageTcpClient {
     private final String host;
     private final int port;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private volatile String token;
+    private Socket presenceSocket;
+    private ScheduledExecutorService heartbeat;
+
+    record Login(UserSessionProfile profile, DirectMessageTcpClient client) {}
 
     public DirectMessageTcpClient(String host, int port) {
         this.host = (host == null || host.isBlank()) ? DEFAULT_HOST : host.strip();
@@ -81,19 +89,69 @@ public final class DirectMessageTcpClient {
         return host + ":" + port;
     }
 
+    boolean authenticated() {
+        return token != null;
+    }
+
+    DirectMessageTcpClient endpointClient() {
+        return new DirectMessageTcpClient(host, port);
+    }
+
+    Login login(String username, char[] password) throws IOException {
+        DirectMessageTcpClient session = endpointClient();
+        try {
+            session.presenceSocket = session.connect(READ_TIMEOUT_MS);
+            BufferedReader reader = reader(session.presenceSocket);
+            BufferedWriter writer = writer(session.presenceSocket);
+            JsonNode response = exchange(reader, writer, Map.of("type", "LOGIN", "username", username,
+                    "password", new String(password)));
+            JsonNode account = response.path("account");
+            UserSessionProfile profile = UserSessionProfile.forUsername(account.path("username").asText());
+            session.token = response.path("token").asText();
+            session.heartbeat = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
+            session.heartbeat.scheduleWithFixedDelay(() -> {
+                try {
+                    exchange(reader, writer, Map.of("type", "HEARTBEAT"));
+                } catch (IOException ex) {
+                    session.close();
+                }
+            }, 4, 4, TimeUnit.SECONDS);
+            return new Login(new UserSessionProfile(profile.username(), account.path("fullName").asText(),
+                    profile.email(), profile.address(), profile.dateOfBirth(), profile.gender(),
+                    account.path("role").asText().equals("ADMIN")), session);
+        } catch (IOException | RuntimeException ex) {
+            session.close();
+            throw ex;
+        }
+    }
+
+    @Override
+    public synchronized void close() {
+        token = null;
+        if (heartbeat != null) heartbeat.shutdownNow();
+        if (presenceSocket != null) {
+            try {
+                presenceSocket.close();
+            } catch (IOException ignored) {
+                // Closing the TCP connection releases the server session.
+            }
+        }
+    }
+
+    JsonNode request(String type, Map<String, ?> fields) throws IOException {
+        String currentToken = token;
+        if (currentToken == null) throw new IOException("Vui lòng đăng nhập lại để kết nối máy chủ.");
+        Map<String, Object> payload = new LinkedHashMap<>(fields);
+        payload.put("type", type);
+        payload.put("token", currentToken);
+        try (Socket socket = connect(READ_TIMEOUT_MS)) {
+            return exchange(reader(socket), writer(socket), payload);
+        }
+    }
+
     public DirectMessagePayload sendDirectMessage(String senderUsername, String receiverUsername, String content)
             throws IOException {
-        Map<String, Object> req = new LinkedHashMap<>();
-        req.put("type", "SEND_DIRECT_MESSAGE");
-        req.put("senderUsername", senderUsername);
-        req.put("receiverUsername", receiverUsername);
-        req.put("content", content);
-
-        JsonNode resp = sendJsonRequest(req);
-        if (!resp.path("ok").asBoolean(false)) {
-            String err = resp.path("error").asText("Máy chủ từ chối lưu tin nhắn.");
-            throw new IOException(err);
-        }
+        JsonNode resp = request("SEND_DIRECT_MESSAGE", Map.of("receiverUsername", receiverUsername, "content", content));
         JsonNode msg = resp.path("message");
         if (msg.isMissingNode() || msg.isNull()) {
             throw new IOException("Phản hồi từ máy chủ thiếu thông tin tin nhắn đã lưu.");
@@ -103,16 +161,7 @@ public final class DirectMessageTcpClient {
 
     public List<DirectMessagePayload> fetchDirectMessages(String viewerUsername, String peerUsername)
             throws IOException {
-        Map<String, Object> req = new LinkedHashMap<>();
-        req.put("type", "GET_DIRECT_MESSAGES");
-        req.put("username", viewerUsername);
-        req.put("peerUsername", peerUsername);
-
-        JsonNode resp = sendJsonRequest(req);
-        if (!resp.path("ok").asBoolean(false)) {
-            String err = resp.path("error").asText("Không thể tải lịch sử trò chuyện từ máy chủ.");
-            throw new IOException(err);
-        }
+        JsonNode resp = request("GET_DIRECT_MESSAGES", Map.of("peerUsername", peerUsername));
         List<DirectMessagePayload> result = new ArrayList<>();
         JsonNode arr = resp.path("messages");
         if (arr.isArray()) {
@@ -123,34 +172,40 @@ public final class DirectMessageTcpClient {
         return result;
     }
 
-    private JsonNode sendJsonRequest(Map<String, Object> payload) throws IOException {
-        try (Socket socket = new Socket()) {
+    private Socket connect(int timeout) throws IOException {
+        Socket socket = new Socket();
+        try {
             socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
-            socket.setSoTimeout(READ_TIMEOUT_MS);
-
-            BufferedWriter writer = new BufferedWriter(
-                    new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
-            BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-
-            writer.write(objectMapper.writeValueAsString(payload));
-            writer.newLine();
-            writer.flush();
-
-            String responseLine = reader.readLine();
-            if (responseLine == null || responseLine.isBlank()) {
-                throw new IOException("Máy chủ đóng kết nối trước khi gửi phản hồi.");
-            }
-            return objectMapper.readTree(responseLine);
+            socket.setSoTimeout(timeout);
+            return socket;
         } catch (IOException ex) {
-            if (ex.getMessage() != null && !ex.getMessage().isBlank() && ex.getMessage().contains("Máy chủ")) {
-                throw ex;
-            }
-            throw new IOException("Không thể kết nối máy chủ TCP tại " + endpoint() + " (" + ex.getMessage() + ")", ex);
+            socket.close();
+            throw new IOException("Không thể kết nối máy chủ TCP tại " + endpoint(), ex);
         }
     }
 
-    private static DirectMessagePayload parsePayload(JsonNode node) {
+    private static BufferedReader reader(Socket socket) throws IOException {
+        return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+    }
+
+    private static BufferedWriter writer(Socket socket) throws IOException {
+        return new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+    }
+
+    private JsonNode exchange(BufferedReader reader, BufferedWriter writer, Map<String, ?> payload) throws IOException {
+        writer.write(objectMapper.writeValueAsString(payload));
+        writer.newLine();
+        writer.flush();
+        String line = reader.readLine();
+        if (line == null || line.isBlank()) throw new IOException("Máy chủ đóng kết nối trước khi gửi phản hồi.");
+        JsonNode response = objectMapper.readTree(line);
+        if (!response.path("ok").asBoolean()) {
+            throw new IOException(response.path("error").asText("Máy chủ từ chối yêu cầu."));
+        }
+        return response;
+    }
+
+    static DirectMessagePayload parsePayload(JsonNode node) {
         return new DirectMessagePayload(
                 node.path("id").asLong(),
                 node.path("senderUsername").asText(""),

@@ -2,6 +2,8 @@ package com.chatsystem.server.tcp;
 
 import com.chatsystem.server.dto.DirectMessageDto;
 import com.chatsystem.server.service.DirectMessageService;
+import com.chatsystem.server.service.SocialService;
+import com.chatsystem.server.service.TcpSessions;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -27,9 +29,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Line-delimited JSON TCP socket server (no WebSocket, no HTTP).
- * Supports sending private direct messages (persisted to PostgreSQL even when the
- * recipient is offline) and loading private conversation history.
+ * Line-delimited JSON TCP server for authenticated chat and social commands.
  */
 @Component
 public class TcpSocketServer implements SmartLifecycle {
@@ -37,6 +37,8 @@ public class TcpSocketServer implements SmartLifecycle {
     private static final Logger log = LoggerFactory.getLogger(TcpSocketServer.class);
 
     private final DirectMessageService directMessageService;
+    private final SocialService social;
+    private final TcpSessions sessions;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
@@ -49,12 +51,16 @@ public class TcpSocketServer implements SmartLifecycle {
 
     public TcpSocketServer(
             DirectMessageService directMessageService,
+            SocialService social,
+            TcpSessions sessions,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
             @Value("${chat.tcp.enabled:true}") boolean enabled
     ) {
         this.directMessageService = directMessageService;
+        this.social = social;
+        this.sessions = sessions;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
@@ -101,34 +107,82 @@ public class TcpSocketServer implements SmartLifecycle {
     }
 
     private void handleClient(Socket socket) {
+        String presenceToken = null;
         try (socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
              BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
             socket.setSoTimeout(15_000);
             String line;
-            while ((line = reader.readLine()) != null) {
+            while ((line = readRequest(reader)) != null) {
                 if (line.isBlank()) {
                     continue;
                 }
-                Map<String, Object> response = processJsonLine(line);
+                Map<String, Object> response;
+                JsonNode root = objectMapper.readTree(line);
+                String type = root.path("type").asText("");
+                if (type.equals("LOGIN") && presenceToken == null) {
+                    try {
+                        presenceToken = sessions.login(root.path("username").asText(""), root.path("password").asText(""));
+                        response = okResponse("LOGIN_RESULT");
+                        response.put("token", presenceToken);
+                        response.put("account", sessions.require(presenceToken));
+                    } catch (IllegalArgumentException | IllegalStateException ex) {
+                        response = errorResponse("LOGIN_RESULT", ex.getMessage());
+                    }
+                } else if (type.equals("HEARTBEAT") && presenceToken != null) {
+                    try {
+                        sessions.require(presenceToken);
+                        response = okResponse("HEARTBEAT_RESULT");
+                    } catch (IllegalStateException ex) {
+                        sessions.logout(presenceToken);
+                        response = errorResponse("HEARTBEAT_RESULT", ex.getMessage());
+                    }
+                } else {
+                    response = processRequest(root);
+                }
                 writer.write(objectMapper.writeValueAsString(response));
                 writer.newLine();
                 writer.flush();
             }
         } catch (IOException ex) {
             log.debug("Client connection closed: {}", ex.getMessage());
+        } finally {
+            sessions.logout(presenceToken);
         }
     }
 
-    Map<String, Object> processJsonLine(String line) {
-        String type = "";
+    private Map<String, Object> processRequest(JsonNode root) {
+        String type = root.path("type").asText("");
         try {
-            JsonNode root = objectMapper.readTree(line);
-            type = root.path("type").asText("");
+            if (type.equals("PING")) return okResponse("PONG");
+            TcpSessions.Account actor = sessions.require(root.path("token").asText(""));
+            Map<String, Object> response = okResponse(resultTypeFor(type));
+            String peer = root.path("peerUsername").asText("");
             return switch (type) {
-                case "PING" -> okResponse("PONG");
-                case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root);
-                case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root);
+                case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, actor.username());
+                case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, actor.username());
+                case "LIST_FRIENDS" -> with(response, "people", social.friends(actor.id()));
+                case "LIST_DIRECT_PEERS" -> with(response, "people", social.directPeers(actor.id()));
+                case "OPEN_DIRECT" -> with(response, "person", social.directPeer(actor.id(), peer));
+                case "SEARCH_PEOPLE" -> with(response, "people", social.search(actor.id(), root.path("query").asText("")));
+                case "LIST_FRIEND_REQUESTS" -> with(response, "requests", social.incoming(actor.id()));
+                case "SEND_FRIEND_REQUEST" -> {
+                    social.invite(actor.id(), peer);
+                    yield response;
+                }
+                case "RESPOND_FRIEND_REQUEST" -> {
+                    String decision = root.path("decision").asText("");
+                    if (!decision.equals("ACCEPTED") && !decision.equals("REJECTED")) {
+                        throw new IllegalArgumentException("Phản hồi lời mời không hợp lệ.");
+                    }
+                    yield with(response, "changed", social.respond(actor.id(), root.path("requestId").asLong(),
+                            decision.equals("ACCEPTED")));
+                }
+                case "UNFRIEND" -> with(response, "changed", social.unfriend(actor.id(), peer));
+                case "BLOCK_USER" -> {
+                    social.block(actor.id(), peer);
+                    yield response;
+                }
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
             };
         } catch (IllegalArgumentException | IllegalStateException ex) {
@@ -137,35 +191,44 @@ public class TcpSocketServer implements SmartLifecycle {
         } catch (Exception ex) {
             log.error("Unexpected error while handling TCP request type='{}'", type, ex);
             String resultType = resultTypeFor(type);
-            return errorResponse(resultType, "Lỗi máy chủ khi xử lý yêu cầu: " + ex.getMessage());
+            return errorResponse(resultType, "Lỗi máy chủ khi xử lý yêu cầu.");
         }
     }
 
-    private Map<String, Object> handleSendDirectMessage(JsonNode root) {
-        String senderUsername = root.path("senderUsername").asText("");
+    private static String readRequest(BufferedReader reader) throws IOException {
+        StringBuilder line = new StringBuilder();
+        int next;
+        while ((next = reader.read()) != -1 && next != '\n') {
+            if (line.length() >= 1_048_576) throw new IOException("TCP request exceeds size limit");
+            line.append((char) next);
+        }
+        return next == -1 && line.isEmpty() ? null : line.toString();
+    }
+
+    private Map<String, Object> handleSendDirectMessage(JsonNode root, String sender) {
         String receiverUsername = root.path("receiverUsername").asText("");
         String content = root.path("content").asText("");
-        DirectMessageDto saved = directMessageService.sendDirectMessage(senderUsername, receiverUsername, content);
+        DirectMessageDto saved = directMessageService.sendDirectMessage(sender, receiverUsername, content);
         Map<String, Object> resp = okResponse("SEND_DIRECT_MESSAGE_RESULT");
         resp.put("message", saved);
         return resp;
     }
 
-    private Map<String, Object> handleGetDirectMessages(JsonNode root) {
-        String username = root.path("username").asText("");
+    private Map<String, Object> handleGetDirectMessages(JsonNode root, String viewer) {
         String peerUsername = root.path("peerUsername").asText("");
-        List<DirectMessageDto> messages = directMessageService.getDirectMessages(username, peerUsername);
+        List<DirectMessageDto> messages = directMessageService.getDirectMessages(viewer, peerUsername);
         Map<String, Object> resp = okResponse("GET_DIRECT_MESSAGES_RESULT");
         resp.put("messages", messages);
         return resp;
     }
 
     private static String resultTypeFor(String requestType) {
-        return switch (requestType) {
-            case "SEND_DIRECT_MESSAGE" -> "SEND_DIRECT_MESSAGE_RESULT";
-            case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
-            default -> "ERROR";
-        };
+        return requestType.isBlank() ? "ERROR" : requestType + "_RESULT";
+    }
+
+    private static Map<String, Object> with(Map<String, Object> response, String key, Object value) {
+        response.put(key, value);
+        return response;
     }
 
     private static Map<String, Object> okResponse(String type) {

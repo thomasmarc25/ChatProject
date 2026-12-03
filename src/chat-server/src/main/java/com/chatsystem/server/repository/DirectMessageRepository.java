@@ -68,6 +68,12 @@ public class DirectMessageRepository {
         return Boolean.TRUE.equals(exists);
     }
 
+
+    public void lockPair(long first, long second) {
+        jdbcTemplate.queryForList("SELECT id FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE",
+                Long.class, first, second);
+    }
+
     public boolean isBlockedEitherWay(long userIdA, long userIdB) {
         Boolean exists = jdbcTemplate.queryForObject(
                 """

@@ -48,6 +48,7 @@ public class DirectMessageService {
         if (receiver.locked()) {
             throw new IllegalStateException("Tài khoản người nhận @" + receiver.username() + " đang bị khóa.");
         }
+        repository.lockPair(sender.id(), receiver.id());
         if (repository.isBlockedEitherWay(sender.id(), receiver.id())) {
             throw new IllegalStateException("Không thể nhắn tin do tồn tại trạng thái chặn giữa hai tài khoản.");
         }

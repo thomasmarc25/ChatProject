@@ -28,7 +28,7 @@ final class ConversationListPanel extends JPanel {
     ConversationListPanel(List<ChatData.Conversation> initialConversations, Consumer<ChatData.Conversation> onSelect) {
         super(new BorderLayout(0, 14));
         this.conversations = new ArrayList<>(
-                initialConversations == null || initialConversations.isEmpty()
+                initialConversations == null
                         ? ChatData.CONVERSATIONS
                         : initialConversations
         );
@@ -70,6 +70,31 @@ final class ConversationListPanel extends JPanel {
 
     List<ChatData.Conversation> conversations() {
         return Collections.unmodifiableList(conversations);
+    }
+
+    void addConversations(List<ChatData.Conversation> added) {
+        boolean changed = false;
+        for (var conversation : added) {
+            if (conversations.stream().noneMatch(existing -> existing.username().equalsIgnoreCase(conversation.username()))) {
+                conversations.add(conversation);
+                changed = true;
+            }
+        }
+        if (changed) filter();
+    }
+
+    void open(ChatData.Conversation conversation) {
+        addConversations(List.of(conversation));
+        groupsOnly = false;
+        search.setText("");
+        filter();
+        for (int row = 0; row < model.size(); row++) {
+            if (model.get(row).username().equalsIgnoreCase(conversation.username())) {
+                list.setSelectedIndex(row);
+                list.ensureIndexIsVisible(row);
+                return;
+            }
+        }
     }
 
     void groupsOnly(boolean value) {
