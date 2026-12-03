@@ -4,6 +4,7 @@ import com.chatsystem.server.dto.DirectMessageDto;
 import com.chatsystem.server.service.DirectMessageService;
 import com.chatsystem.server.service.SocialService;
 import com.chatsystem.server.service.TcpSessions;
+import com.chatsystem.server.service.CompositionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -22,8 +23,10 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -39,6 +42,7 @@ public class TcpSocketServer implements SmartLifecycle {
     private final DirectMessageService directMessageService;
     private final SocialService social;
     private final TcpSessions sessions;
+    private final CompositionService composition;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
@@ -53,6 +57,7 @@ public class TcpSocketServer implements SmartLifecycle {
             DirectMessageService directMessageService,
             SocialService social,
             TcpSessions sessions,
+            CompositionService composition,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
@@ -61,6 +66,7 @@ public class TcpSocketServer implements SmartLifecycle {
         this.directMessageService = directMessageService;
         this.social = social;
         this.sessions = sessions;
+        this.composition = composition;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
@@ -159,8 +165,20 @@ public class TcpSocketServer implements SmartLifecycle {
             Map<String, Object> response = okResponse(resultTypeFor(type));
             String peer = root.path("peerUsername").asText("");
             return switch (type) {
-                case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, actor.username());
-                case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, actor.username());
+                case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, actor.id());
+                case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, actor.id());
+                case "COMPOSE_SUGGESTION" -> with(response, "suggestion",
+                        composition.suggest(root.path("content").asText(""), root.path("mode").asText("")));
+                case "SEARCH_DIRECT_MESSAGES" -> with(response, "hits", directMessageService.search(actor.id(), peer,
+                        root.path("query").asText(""), root.path("allHistory").asBoolean()));
+                case "HIDE_DIRECT_MESSAGES" -> {
+                    List<Long> ids = new ArrayList<>();
+                    for (JsonNode id : root.path("messageIds")) {
+                        ids.add(id.isIntegralNumber() && id.canConvertToLong() ? id.longValue() : 0);
+                    }
+                    yield with(response, "hidden", directMessageService.hide(actor.id(), peer,
+                            root.path("allHistory").asBoolean(), ids));
+                }
                 case "LIST_FRIENDS" -> with(response, "people", social.friends(actor.id()));
                 case "LIST_DIRECT_PEERS" -> with(response, "people", social.directPeers(actor.id()));
                 case "OPEN_DIRECT" -> with(response, "person", social.directPeer(actor.id(), peer));
@@ -205,18 +223,23 @@ public class TcpSocketServer implements SmartLifecycle {
         return next == -1 && line.isEmpty() ? null : line.toString();
     }
 
-    private Map<String, Object> handleSendDirectMessage(JsonNode root, String sender) {
+    private static UUID requiredRequestId(JsonNode root) {
+        return UUID.fromString(root.path("requestId").asText(""));
+    }
+
+    private Map<String, Object> handleSendDirectMessage(JsonNode root, long senderId) {
         String receiverUsername = root.path("receiverUsername").asText("");
         String content = root.path("content").asText("");
-        DirectMessageDto saved = directMessageService.sendDirectMessage(sender, receiverUsername, content);
+        UUID requestId = root.hasNonNull("requestId") ? requiredRequestId(root) : null;
+        DirectMessageDto saved = directMessageService.sendDirectMessage(senderId, receiverUsername, content, requestId);
         Map<String, Object> resp = okResponse("SEND_DIRECT_MESSAGE_RESULT");
         resp.put("message", saved);
         return resp;
     }
 
-    private Map<String, Object> handleGetDirectMessages(JsonNode root, String viewer) {
+    private Map<String, Object> handleGetDirectMessages(JsonNode root, long viewerId) {
         String peerUsername = root.path("peerUsername").asText("");
-        List<DirectMessageDto> messages = directMessageService.getDirectMessages(viewer, peerUsername);
+        List<DirectMessageDto> messages = directMessageService.getDirectMessages(viewerId, peerUsername);
         Map<String, Object> resp = okResponse("GET_DIRECT_MESSAGES_RESULT");
         resp.put("messages", messages);
         return resp;

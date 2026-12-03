@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -144,14 +145,16 @@ public final class DirectMessageTcpClient implements AutoCloseable {
         Map<String, Object> payload = new LinkedHashMap<>(fields);
         payload.put("type", type);
         payload.put("token", currentToken);
-        try (Socket socket = connect(READ_TIMEOUT_MS)) {
+        int timeout = type.equals("COMPOSE_SUGGESTION") ? 24_000 : READ_TIMEOUT_MS;
+        try (Socket socket = connect(timeout)) {
             return exchange(reader(socket), writer(socket), payload);
         }
     }
 
-    public DirectMessagePayload sendDirectMessage(String senderUsername, String receiverUsername, String content)
+    public DirectMessagePayload sendDirectMessage(String receiverUsername, String content, UUID requestId)
             throws IOException {
-        JsonNode resp = request("SEND_DIRECT_MESSAGE", Map.of("receiverUsername", receiverUsername, "content", content));
+        JsonNode resp = request("SEND_DIRECT_MESSAGE", Map.of("receiverUsername", receiverUsername, "content", content,
+                "requestId", requestId.toString()));
         JsonNode msg = resp.path("message");
         if (msg.isMissingNode() || msg.isNull()) {
             throw new IOException("Phản hồi từ máy chủ thiếu thông tin tin nhắn đã lưu.");
@@ -159,7 +162,7 @@ public final class DirectMessageTcpClient implements AutoCloseable {
         return parsePayload(msg);
     }
 
-    public List<DirectMessagePayload> fetchDirectMessages(String viewerUsername, String peerUsername)
+    public List<DirectMessagePayload> fetchDirectMessages(String peerUsername)
             throws IOException {
         JsonNode resp = request("GET_DIRECT_MESSAGES", Map.of("peerUsername", peerUsername));
         List<DirectMessagePayload> result = new ArrayList<>();

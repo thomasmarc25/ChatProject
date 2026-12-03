@@ -21,6 +21,8 @@ import java.util.function.Consumer;
  * deduplicated live message loading from the TCP server for private conversations.
  */
 final class MessageListPanel extends JScrollPane {
+    record SearchHit(String peer, String name, ChatData.Message message) {}
+
     private final Transcript transcript = new Transcript();
     private List<ChatData.Conversation> availableConversations = ChatData.CONVERSATIONS;
     private ChatData.Conversation currentConversation = ChatData.CONVERSATIONS.get(0);
@@ -33,6 +35,8 @@ final class MessageListPanel extends JScrollPane {
     private String highlightedMessageId;
     private int visibleCount, lastWidth;
     private boolean global;
+    private boolean liveOnly;
+    private List<SearchHit> serverHits;
     private Runnable onSelectionChanged;
     private Consumer<ChatData.MessageTarget> onJumpToMessage;
 
@@ -69,6 +73,10 @@ final class MessageListPanel extends JScrollPane {
         this.onSelectionChanged = listener;
     }
 
+    void setLiveOnly(boolean liveOnly) {
+        this.liveOnly = liveOnly;
+    }
+
     void setOnJumpToMessage(Consumer<ChatData.MessageTarget> listener) {
         this.onJumpToMessage = listener;
     }
@@ -78,6 +86,7 @@ final class MessageListPanel extends JScrollPane {
         this.messages = resolveMessages(conversation);
         this.selectedMessageIds.clear();
         this.highlightedMessageId = null;
+        this.serverHits = null;
         render();
         notifySelectionChanged();
     }
@@ -100,13 +109,15 @@ final class MessageListPanel extends JScrollPane {
             }
         }
         List<ChatData.Message> cleanList = List.copyOf(dedup.values());
-        liveMessagesByConversation.put(key, cleanList);
+        List<ChatData.Message> previous = liveMessagesByConversation.put(key, cleanList);
         if (currentConversation != null && currentConversation.username().equalsIgnoreCase(conversationUsername)) {
+            if (previous != null && messages.equals(cleanList)) return;
             this.messages = cleanList;
-            this.selectedMessageIds.clear();
-            this.highlightedMessageId = null;
+            List<String> ids = cleanList.stream().map(ChatData.Message::id).toList();
+            this.selectedMessageIds.retainAll(ids);
             render();
-            scrollToBottom();
+            if (highlightedMessageId == null) scrollToBottom();
+            else SwingUtilities.invokeLater(() -> scrollToMessage(highlightedMessageId));
             notifySelectionChanged();
         }
     }
@@ -148,16 +159,28 @@ final class MessageListPanel extends JScrollPane {
 
     private List<ChatData.Message> resolveMessages(ChatData.Conversation conversation) {
         List<ChatData.Message> live = liveMessagesByConversation.get(conversation.username().toLowerCase(Locale.ROOT));
-        return live != null ? live : ChatData.messages(conversation);
+        return live != null ? live : liveOnly ? List.of() : ChatData.messages(conversation);
     }
 
     void filter(String query, boolean allHistory) {
+        serverHits = null;
         term = query.strip().toLowerCase(Locale.ROOT);
         global = allHistory;
         selectedMessageIds.clear();
         highlightedMessageId = null;
         render();
         notifySelectionChanged();
+    }
+
+    void serverResults(List<SearchHit> hits, String query, boolean allHistory) {
+        filter(query, allHistory);
+        serverHits = List.copyOf(hits);
+        render();
+        scrollTop();
+    }
+
+    private void scrollTop() {
+        SwingUtilities.invokeLater(() -> getVerticalScrollBar().setValue(0));
     }
 
     int visibleCount() { return visibleCount; }
@@ -274,7 +297,13 @@ final class MessageListPanel extends JScrollPane {
         append(dateRow);
 
         visibleCount = 0;
-        if (global) {
+        if (serverHits != null) {
+            for (SearchHit hit : serverHits) {
+                addBubble(hit.message(), new ChatData.MessageTarget(hit.peer(), hit.message().id(), 0),
+                        bubbleWidth, hit.name(), true);
+                visibleCount++;
+            }
+        } else if (global) {
             for (var c : availableConversations) {
                 List<ChatData.Message> convMsgs = resolveMessages(c);
                 for (int i = 0; i < convMsgs.size(); i++) {
