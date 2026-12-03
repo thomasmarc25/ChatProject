@@ -1,6 +1,9 @@
 package com.chatsystem.server.tcp;
 
 import com.chatsystem.server.dto.DirectMessageDto;
+import com.chatsystem.server.dto.RegisteredUserDto;
+import com.chatsystem.server.service.AccountRegistrationService;
+import com.chatsystem.server.service.AccountRegistrationService.RegistrationException;
 import com.chatsystem.server.service.DirectMessageService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,6 +40,7 @@ public class TcpSocketServer implements SmartLifecycle {
     private static final Logger log = LoggerFactory.getLogger(TcpSocketServer.class);
 
     private final DirectMessageService directMessageService;
+    private final AccountRegistrationService accountRegistrationService;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
@@ -49,12 +53,14 @@ public class TcpSocketServer implements SmartLifecycle {
 
     public TcpSocketServer(
             DirectMessageService directMessageService,
+            AccountRegistrationService accountRegistrationService,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
             @Value("${chat.tcp.enabled:true}") boolean enabled
     ) {
         this.directMessageService = directMessageService;
+        this.accountRegistrationService = accountRegistrationService;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
@@ -127,10 +133,15 @@ public class TcpSocketServer implements SmartLifecycle {
             type = root.path("type").asText("");
             return switch (type) {
                 case "PING" -> okResponse("PONG");
+                case "REGISTER" -> handleRegister(root);
                 case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root);
                 case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root);
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
             };
+        } catch (RegistrationException ex) {
+            Map<String, Object> resp = errorResponse(resultTypeFor(type), ex.getMessage());
+            resp.put("errorCode", ex.errorCode());
+            return resp;
         } catch (IllegalArgumentException | IllegalStateException ex) {
             String resultType = resultTypeFor(type);
             return errorResponse(resultType, ex.getMessage());
@@ -139,6 +150,39 @@ public class TcpSocketServer implements SmartLifecycle {
             String resultType = resultTypeFor(type);
             return errorResponse(resultType, "Lỗi máy chủ khi xử lý yêu cầu: " + ex.getMessage());
         }
+    }
+
+    private Map<String, Object> handleRegister(JsonNode root) {
+        String username = root.path("username").asText("");
+        String fullName = root.path("fullName").asText("");
+        String email = root.path("email").asText("");
+        String password = root.path("password").asText("");
+        String confirmPassword = root.has("confirmPassword") && !root.get("confirmPassword").isNull()
+                ? root.get("confirmPassword").asText("")
+                : null;
+        String address = root.has("address") && !root.get("address").isNull()
+                ? root.get("address").asText("")
+                : null;
+        String dateOfBirth = root.has("dateOfBirth") && !root.get("dateOfBirth").isNull()
+                ? root.get("dateOfBirth").asText("")
+                : null;
+        String gender = root.has("gender") && !root.get("gender").isNull()
+                ? root.get("gender").asText("")
+                : null;
+
+        RegisteredUserDto created = accountRegistrationService.register(
+                username,
+                fullName,
+                email,
+                password,
+                confirmPassword,
+                address,
+                dateOfBirth,
+                gender
+        );
+        Map<String, Object> resp = okResponse("REGISTER_RESULT");
+        resp.put("user", created);
+        return resp;
     }
 
     private Map<String, Object> handleSendDirectMessage(JsonNode root) {
@@ -162,6 +206,7 @@ public class TcpSocketServer implements SmartLifecycle {
 
     private static String resultTypeFor(String requestType) {
         return switch (requestType) {
+            case "REGISTER" -> "REGISTER_RESULT";
             case "SEND_DIRECT_MESSAGE" -> "SEND_DIRECT_MESSAGE_RESULT";
             case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
             default -> "ERROR";

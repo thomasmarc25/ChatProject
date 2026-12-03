@@ -2429,3 +2429,57 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
 - Combined the PostgreSQL and Jackson dependencies in `src/chat-user/pom.xml` and retained the standalone User JAR manifest.
 - Integrated `FriendRequestsPanel` and `FriendshipService` with the active `UserSessionProfile` in `UserApp`. Kept the existing TCP client, account switching, and demo login behavior.
 - Documented how to point the client and server at the same test database. The merge preserves the documentation and evidence from both branches.
+
+---
+
+## Entry 30 — Real Account Registration via Swing, TCP JSON Server, and PostgreSQL (Prompt 01)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Session start (branch inspection message): `2026-12-03 11:39:47 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Prompt 01 received: `2026-12-03 11:43:47 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-03 11:45:29 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as chat prompts sent to the agent in the Antigravity session.
+   - **Prompt 01 (2026-12-03 11:43:47 +07:00) — Verbatim:**
+     ```text
+     Implement real account registration from the existing Swing registration form through the TCP server into PostgreSQL. Validate the fields required by the current schema, store a password hash, and handle duplicate usernames and emails with clear Vietnamese feedback. Verify that registering one new user creates exactly one record and submitting the same details again creates none.
+     ```
+4. **Purpose:**
+   - Connect the existing Swing registration tab in `AccountPanel` (`src/chat-user/`) to PostgreSQL (`users` table in `script/01_schema.sql`) exclusively through the Spring Boot TCP socket + JSON server (`src/chat-server/`), validating schema-required fields, storing PBKDF2-HMAC-SHA256 password hashes matching the seed format, handling duplicate usernames and emails with clear Vietnamese feedback, and verifying persistence and duplicate rejection end-to-end.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/security/PasswordHasher.java`: PBKDF2-HMAC-SHA256 (`310,000` iterations, 256-bit derived key, 16-byte `SecureRandom` salt) using the `{pbkdf2@sha256$<iterations>$<base64(salt)>$<base64(hash)>}` format matching `script/02_seed.sql`, with constant-time verification (`MessageDigest.isEqual`).
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/dto/RegisteredUserDto.java`: public response DTO for newly registered users (never exposes `password_hash`).
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/repository/UserAccountRepository.java`: `JdbcTemplate` queries against `users` (`existsByUsernameIgnoreCase`, `existsByEmailIgnoreCase`, `insertUser` forcing `role = 'USER'` and `is_locked = FALSE` with typed nullable `DATE`/`VARCHAR` parameters).
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/service/AccountRegistrationService.java`: transactional registration service validating all `users` schema requirements (`username`, `full_name`, `email`, `password`/`confirmPassword`, `gender`, optional `date_of_birth` and `address`), checking case-insensitive duplicate usernames/emails, translating `DataIntegrityViolationException` (`uq_users_username_lower`, `uq_users_email_lower`), and returning clear Vietnamese error messages with `errorCode`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: added `REGISTER` -> `REGISTER_RESULT` TCP JSON request/response handling while preserving `PING`, `SEND_DIRECT_MESSAGE`, and `GET_DIRECT_MESSAGES`.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/security/PasswordHasherTest.java`: JUnit 5 tests verifying random-salt hashing, password matching, and compatibility with seeded hashes in `script/02_seed.sql`.
+   - **User Swing client (`src/chat-user/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `RegisteredAccountPayload` and `registerAccount(...)` sending `REGISTER` over the existing TCP JSON socket.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/AccountPanel.java`: wired the existing `"Đăng ký"` tab to real registration via `SwingWorker` + `DirectMessageTcpClient.registerAccount(...)`, adding client-side validation, optional `Giới tính` / `Ngày sinh` / `Địa chỉ` fields, inline Vietnamese success/error status feedback, field reset on success, and field preservation on error while preserving existing constructors and all 5 tabs.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java`: passed the active `DirectMessageTcpClient` into `AccountPanel`.
+   - **Updated `AI-LOG.md` (`Entry 30`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and perform Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch preview `06-account-1.png` was visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `13.619 s`, 9 main Java files + 1 test file; `PasswordHasherTest`: 2/2 passed, 0 failures, 0 errors)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.401 s`, 25 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `6.296 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55449` seeded with `script/01_schema.sql` + `script/02_seed.sql` [26 users], Spring Boot TCP server on `127.0.0.1:19091`, real Swing `UserApp` -> `AccountPanel` `"Đăng ký"` tab):**
+     - **PASS [Case 1]:** Submitting empty registration form rejected client-side with red Vietnamese error (`"Vui lòng nhập tên đăng nhập."`).
+     - **PASS [Case 2]:** Submitting new user `regtest01` (`Nguyễn Thị Kiểm Thử`, `regtest01@chatsystem.vn`, `Nữ`, `15/08/2003`, `100 Lý Tự Trọng, Quận 1, TP.HCM`, password `TestPass#2026`) via real `"Tạo tài khoản"` button -> green confirmation (`ID #27`), fields cleared, PostgreSQL `users` count increased from `26` to `27` (1 row for `regtest01`, `gender=FEMALE`, `date_of_birth=2003-08-15`, `role=USER`, `is_locked=false`, `password_hash` stored as `{pbkdf2@sha256$310000$...}` without plaintext).
+     - **PASS [Case 3]:** Submitting exact same details again -> red Vietnamese duplicate username error (`"Tên đăng nhập 'regtest01' đã tồn tại..."`), entered inputs preserved, PostgreSQL `users` count remained `27` (`regtest01` row count remained `1`).
+     - **PASS [Case 4a & 4b]:** Case-insensitive duplicate username (`REGTEST01`) rejected with `"đã tồn tại"`, and case-insensitive duplicate email (`REGTEST01@CHATSYSTEM.VN`) with a new username (`regtest02`) rejected with `"đã được đăng ký"`; `users` count remained `27`.
+     - **PASS [Case 5]:** Direct TCP server-side validation (bypassing Swing client) rejected blank username, malformed email, short password, and invalid gender with Vietnamese messages; `users` count remained `27`.
+     - **PASS [Case 6]:** Existing offline direct messaging (`nguyenvanan` -> `tranthibich`) and history retrieval still passed (`DM ID #12`).
+     - Note: Temporary PostgreSQL 18 cluster and Spring Boot test process were stopped and cleaned up after verification. (The first PowerShell harness run hung on `pg_ctl | Out-Null` stdout inheritance and was cancelled; the second run passed all 6 cases and `psql` checks, with a minor script assertion typo checking `|t` instead of `|true` on PostgreSQL's `||` text boolean output.)
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`):**
+     - **PASS (`PREVIEW_EXIT=0`)** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected rendered `"Đăng ký"` tab (`06-account-1.png`).
+   - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL instance and optional screenshot capture for submission evidence.

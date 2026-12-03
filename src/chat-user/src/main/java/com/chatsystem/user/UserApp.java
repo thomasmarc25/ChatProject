@@ -31,7 +31,7 @@ public final class UserApp extends JFrame {
         this.session = session != null ? session : UserSessionProfile.DEMO_USER;
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
         this.chat = new ChatPanel(this.session, this.tcpClient);
-        this.account = new AccountPanel(this.session, false, () -> showPage("Tin nhắn"), this::switchToAdminWorkspace);
+        this.account = new AccountPanel(this.session, false, this.tcpClient, () -> showPage("Tin nhắn"), this::switchToAdminWorkspace);
         this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog,
                 new FriendshipService(this.session.username()));
         this.requests = new FriendRequestsPanel(

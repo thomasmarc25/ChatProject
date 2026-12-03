@@ -48,6 +48,19 @@ public final class DirectMessageTcpClient {
         }
     }
 
+    public record RegisteredAccountPayload(
+            long id,
+            String username,
+            String fullName,
+            String email,
+            String address,
+            String dateOfBirth,
+            String gender,
+            String role,
+            String createdAt
+    ) {
+    }
+
     private final String host;
     private final int port;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -79,6 +92,55 @@ public final class DirectMessageTcpClient {
 
     public String endpoint() {
         return host + ":" + port;
+    }
+
+    public RegisteredAccountPayload registerAccount(
+            String username,
+            String fullName,
+            String email,
+            String password,
+            String confirmPassword,
+            String address,
+            String dateOfBirth,
+            String gender
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "REGISTER");
+        req.put("username", username);
+        req.put("fullName", fullName);
+        req.put("email", email);
+        req.put("password", password);
+        req.put("confirmPassword", confirmPassword);
+        if (address != null && !address.isBlank()) {
+            req.put("address", address);
+        }
+        if (dateOfBirth != null && !dateOfBirth.isBlank()) {
+            req.put("dateOfBirth", dateOfBirth);
+        }
+        if (gender != null && !gender.isBlank()) {
+            req.put("gender", gender);
+        }
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối yêu cầu đăng ký tài khoản.");
+            throw new IOException(err);
+        }
+        JsonNode user = resp.path("user");
+        if (user.isMissingNode() || user.isNull()) {
+            throw new IOException("Phản hồi từ máy chủ thiếu thông tin tài khoản vừa tạo.");
+        }
+        return new RegisteredAccountPayload(
+                user.path("id").asLong(),
+                user.path("username").asText(""),
+                user.path("fullName").asText(""),
+                user.path("email").asText(""),
+                user.path("address").isNull() ? null : user.path("address").asText(null),
+                user.path("dateOfBirth").isNull() ? null : user.path("dateOfBirth").asText(null),
+                user.path("gender").asText("OTHER"),
+                user.path("role").asText("USER"),
+                user.path("createdAt").asText("")
+        );
     }
 
     public DirectMessagePayload sendDirectMessage(String senderUsername, String receiverUsername, String content)
