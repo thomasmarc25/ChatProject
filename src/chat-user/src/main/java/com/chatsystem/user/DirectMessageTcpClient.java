@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.security.GeneralSecurityException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -58,6 +59,7 @@ public final class DirectMessageTcpClient implements AutoCloseable {
     private volatile String token;
     private Socket presenceSocket;
     private ScheduledExecutorService heartbeat;
+    private GroupChatClient groups;
 
     record Login(UserSessionProfile profile, DirectMessageTcpClient client) {}
 
@@ -117,6 +119,14 @@ public final class DirectMessageTcpClient implements AutoCloseable {
                     session.close();
                 }
             }, 4, 4, TimeUnit.SECONDS);
+            session.groups = new GroupChatClient(session, account.path("id").asLong());
+            if (!account.path("role").asText().equals("ADMIN")) {
+                try {
+                    session.groups.register(profile.username(), password);
+                } catch (IOException | GeneralSecurityException ex) {
+                    // Plain chat is available even when this device's encrypted key store cannot be opened.
+                }
+            }
             return new Login(new UserSessionProfile(profile.username(), account.path("fullName").asText(),
                     profile.email(), profile.address(), profile.dateOfBirth(), profile.gender(),
                     account.path("role").asText().equals("ADMIN")), session);
@@ -124,6 +134,10 @@ public final class DirectMessageTcpClient implements AutoCloseable {
             session.close();
             throw ex;
         }
+    }
+
+    GroupChatClient groups() {
+        return groups;
     }
 
     @Override

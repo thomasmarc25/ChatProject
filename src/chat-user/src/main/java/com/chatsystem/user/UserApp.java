@@ -32,6 +32,7 @@ public final class UserApp extends JFrame {
         this.session = session != null ? session : UserSessionProfile.DEMO_USER;
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
         this.chat = new ChatPanel(this.session, this.tcpClient);
+        this.chat.setOnGroupOpened(() -> showPage("Tin nhắn"));
         this.account = new AccountPanel(this.session, false, () -> showPage("Tin nhắn"), this::switchToAdminWorkspace);
         boolean authenticated = this.tcpClient.authenticated();
         var personalClient = authenticated ? this.tcpClient : null;

@@ -2,6 +2,11 @@
 
 This directory contains the unified SQL scripts for the **Chat System** shared PostgreSQL database (used by both the User Application in `src/chat-user/` and the Administrator Application in `chat-admin/`).
 
+Apply [`05_version2_client_requests.sql`](05_version2_client_requests.sql) after the base schema
+for Version 2. This migration adds nullable request IDs and their indexes to support safe retries.
+Apply the same file to an existing database with `psql -v ON_ERROR_STOP=1`. Existing rows retain
+their IDs, payloads and relationships. See the [Version 2 demo](../docs/version2-user-guide.md).
+
 ---
 
 ## 1. Prerequisites & Authoritative Contract

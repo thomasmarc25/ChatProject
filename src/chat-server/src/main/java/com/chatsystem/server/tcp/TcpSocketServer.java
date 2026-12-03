@@ -5,6 +5,7 @@ import com.chatsystem.server.service.DirectMessageService;
 import com.chatsystem.server.service.SocialService;
 import com.chatsystem.server.service.TcpSessions;
 import com.chatsystem.server.service.CompositionService;
+import com.chatsystem.server.service.GroupsService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -24,6 +25,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -43,6 +45,7 @@ public class TcpSocketServer implements SmartLifecycle {
     private final SocialService social;
     private final TcpSessions sessions;
     private final CompositionService composition;
+    private final GroupsService groups;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
@@ -58,6 +61,7 @@ public class TcpSocketServer implements SmartLifecycle {
             SocialService social,
             TcpSessions sessions,
             CompositionService composition,
+            GroupsService groups,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
@@ -67,6 +71,7 @@ public class TcpSocketServer implements SmartLifecycle {
         this.social = social;
         this.sessions = sessions;
         this.composition = composition;
+        this.groups = groups;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
@@ -164,6 +169,7 @@ public class TcpSocketServer implements SmartLifecycle {
             TcpSessions.Account actor = sessions.require(root.path("token").asText(""));
             Map<String, Object> response = okResponse(resultTypeFor(type));
             String peer = root.path("peerUsername").asText("");
+            long groupId = root.path("groupId").asLong();
             return switch (type) {
                 case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, actor.id());
                 case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, actor.id());
@@ -201,6 +207,28 @@ public class TcpSocketServer implements SmartLifecycle {
                     social.block(actor.id(), peer);
                     yield response;
                 }
+                case "LIST_GROUPS" -> with(response, "groups", groups.list(actor.id()));
+                case "CREATE_GROUP" -> with(response, "groupId", groups.create(actor.id(), root.path("name").asText(""),
+                        usernames(root), requiredRequestId(root)));
+                case "RENAME_GROUP" -> {
+                    groups.rename(actor.id(), groupId, root.path("name").asText(""));
+                    yield response;
+                }
+                case "PROMOTE_GROUP_MEMBER" -> {
+                    groups.promote(actor.id(), groupId, peer);
+                    yield response;
+                }
+                case "REGISTER_GROUP_PUBLIC_KEY" -> with(response, "publicKeyId",
+                        groups.registerKey(actor.id(), root.path("publicKey").asText("")));
+                case "GROUP_KEY_PLAN" -> with(response, "plan",
+                        groups.plan(actor.id(), groupId, root.path("action").asText(""), usernames(root)));
+                case "CHANGE_GROUP_MEMBERSHIP" -> with(response, "group", groups.changeMembership(actor.id(), groupId,
+                        root.path("action").asText(""), usernames(root), root.path("expectedVersion").asInt(-1), envelopes(root)));
+                case "GET_GROUP_HISTORY" -> with(response, "snapshot",
+                        groups.history(actor.id(), groupId, root.path("publicKeyId").asLong()));
+                case "SEND_GROUP_MESSAGE" -> with(response, "messageId", groups.send(actor.id(), groupId,
+                        requiredRequestId(root), root.path("content").asText(null), binary(root.path("ciphertext")),
+                        binary(root.path("nonce")), root.hasNonNull("keyVersion") ? root.path("keyVersion").asInt() : null));
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
             };
         } catch (IllegalArgumentException | IllegalStateException ex) {
@@ -221,6 +249,24 @@ public class TcpSocketServer implements SmartLifecycle {
             line.append((char) next);
         }
         return next == -1 && line.isEmpty() ? null : line.toString();
+    }
+
+    private static List<String> usernames(JsonNode root) {
+        List<String> names = new ArrayList<>();
+        for (JsonNode value : root.path("usernames")) names.add(value.asText(""));
+        return names;
+    }
+
+    private static List<GroupsService.WrappedKey> envelopes(JsonNode root) {
+        List<GroupsService.WrappedKey> envelopes = new ArrayList<>();
+        for (JsonNode row : root.path("envelopes")) {
+            envelopes.add(new GroupsService.WrappedKey(row.path("publicKeyId").asLong(), binary(row.path("wrappedKey"))));
+        }
+        return envelopes;
+    }
+
+    private static byte[] binary(JsonNode value) {
+        return value.isMissingNode() || value.isNull() ? null : Base64.getDecoder().decode(value.asText());
     }
 
     private static UUID requiredRequestId(JsonNode root) {

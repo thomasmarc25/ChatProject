@@ -83,6 +83,13 @@ final class ConversationListPanel extends JPanel {
         if (changed) filter();
     }
 
+    void replaceGroups(List<ChatData.Conversation> updated) {
+        if (conversations.stream().filter(ChatData.Conversation::group).toList().equals(updated)) return;
+        conversations.removeIf(ChatData.Conversation::group);
+        conversations.addAll(updated);
+        filter();
+    }
+
     void open(ChatData.Conversation conversation) {
         addConversations(List.of(conversation));
         groupsOnly = false;
@@ -199,7 +206,8 @@ final class ConversationListPanel extends JPanel {
             setBackground(selected ? Ui.SOFT_BLUE : Color.WHITE);
             avatar.setIcon(new AvatarIcon(value.initials(), value.color(), 44));
             name.setText(value.name()); preview.setText(value.preview()); time.setText(value.time());
-            status.setText(value.online() ? "● Online" : "● Offline");
+            status.setText(value.group() ? (value.encrypted() ? "E2EE" : "")
+                    : value.online() ? "● Online" : "● Offline");
             status.setForeground(value.online() ? Ui.SUCCESS : Ui.MUTED);
             return this;
         }
