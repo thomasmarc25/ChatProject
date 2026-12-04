@@ -27,6 +27,7 @@ public final class UserWorkspaceHost extends JPanel {
     private static final String CARD_ACCOUNT = "Tài khoản";
 
     private final CardLayout cards = new CardLayout();
+    private final DirectMessageTcpClient tcpClient;
     private final ChatPanel chat;
     private final PeoplePanel friends;
     private final PeoplePanel requests;
@@ -40,17 +41,29 @@ public final class UserWorkspaceHost extends JPanel {
             Consumer<String> onNavigationChanged,
             Runnable onSwitchToAdmin
     ) {
+        this(session, signedInSettingsOnly, DirectMessageTcpClient.fromEnvironment().withoutSession(), onNavigationChanged, onSwitchToAdmin);
+    }
+
+    public UserWorkspaceHost(
+            UserSessionProfile session,
+            boolean signedInSettingsOnly,
+            DirectMessageTcpClient tcpClient,
+            Consumer<String> onNavigationChanged,
+            Runnable onSwitchToAdmin
+    ) {
         setLayout(cards);
         setBackground(Ui.BG);
+        this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment().withoutSession();
         this.onNavigationChanged = onNavigationChanged;
 
-        this.chat = new ChatPanel(session);
+        this.chat = new ChatPanel(session, this.tcpClient);
         this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog);
         this.requests = new PeoplePanel("Yêu cầu kết bạn", this::openChatForTarget, chat::openCreateGroupDialog);
         this.people = new PeoplePanel("Tìm người", this::openChatForTarget, chat::openCreateGroupDialog);
         this.account = new AccountPanel(
                 session,
                 signedInSettingsOnly,
+                this.tcpClient,
                 () -> showPersonalPage(PAGE_MESSAGES),
                 onSwitchToAdmin != null ? onSwitchToAdmin : () -> {}
         );
@@ -60,6 +73,10 @@ public final class UserWorkspaceHost extends JPanel {
         add(requests, CARD_REQUESTS);
         add(people, CARD_PEOPLE);
         add(account, CARD_ACCOUNT);
+    }
+
+    public DirectMessageTcpClient getTcpClient() {
+        return tcpClient;
     }
 
     /**

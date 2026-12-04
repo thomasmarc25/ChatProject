@@ -2540,3 +2540,56 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `login_screen.png` confirming clean FlatLaf layout and Vietnamese rendering.
    - **Pending Student Checks:** Stop the old Prompt 01 server process (PID `36108`), run `mvn -f src/chat-server/pom.xml package` to refresh `chat-server-1.0.0-SNAPSHOT.jar`, and run manual Windows login verification against Trọng's local PostgreSQL database.
+
+---
+
+## Entry 32 — Role-Based Routing and Server-Side Admin Authorization (Prompt 03)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 03 received: `2026-12-04 08:21:54 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-04 08:22:09 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 03 (2026-12-04 08:21:54 +07:00) — Verbatim:**
+     ```text
+     Implement role-based routing after login. Open the existing User or Admin interface according to the role returned by the server. Enforce the same role check on administrative TCP operations as they are added. Verify that an ordinary user cannot perform an Admin operation and that an administrator reaches the existing Admin window. Preserve the integrated chat UI.
+     ```
+4. **Purpose:**
+   - Implement server-returned role-based routing after real login (`USER` -> `UserApp`, `ADMIN` -> `AdminMainFrame` with real authenticated `UserSessionProfile` and `DirectMessageTcpClient` passed into the integrated `UserWorkspaceHost` chat UI), enforce centralized server-side `ADMIN` role checks on all `ADMIN_*` TCP operations via `AuthService.requireAdminUser(...)`, make `AdminApp` launch through the real login screen by default while preserving `--preview`, and verify both ordinary-user denial and administrator routing end-to-end.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AuthService.java`: added `requireAdminUser(String sessionToken)` verifying an active, unlocked server-side session whose live PostgreSQL role is `ADMIN` and throwing `AuthException("FORBIDDEN", "Bạn không có quyền quản trị viên để thực hiện thao tác này.")` otherwise.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: routed all `ADMIN_*` TCP requests centrally through `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)` before dispatch, added `ADMIN_VERIFY_ACCESS` -> `ADMIN_ACCESS_RESULT`, and mapped `ADMIN_*` error result types.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/AuthServiceRoleTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: JUnit 5 tests verifying `UNAUTHENTICATED` / `FORBIDDEN` enforcement for missing tokens and `USER` sessions on `ADMIN_VERIFY_ACCESS` and future `ADMIN_*` operations, and success for `ADMIN` sessions.
+   - **User Swing client (`src/chat-user/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `verifyAdminAccess()` (`ADMIN_VERIFY_ACCESS`).
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserWorkspaceHost.java`: added 5-arg constructor accepting `DirectMessageTcpClient` and passed it to `ChatPanel` and `AccountPanel` (preserving the 4-arg constructor and integrated chat UI).
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/MockLoginFrame.java`: routed strictly by server-returned role (`ADMIN` -> `AdminMainFrame(profile, authenticatedClient)` via reflection with authenticated session + admin check; `USER` -> `UserApp(profile, authenticatedClient)`), exposed `getOpenedUserApp()` / `getOpenedAdminFrame()`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java`: updated `handleAuthenticatedSwitch(...)` and `switchToAdminWorkspace()` to pass `UserSessionProfile` and `DirectMessageTcpClient` into `MockLoginFrame.launchAdminWorkspace(...)`.
+   - **Admin Swing client (`src/chat-admin/`):**
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: added `AdminMainFrame(UserSessionProfile, DirectMessageTcpClient)` rejecting non-admin profiles, forwarding the authenticated session and TCP client to `HeaderPanel`, `SidebarPanel`, and the integrated `UserWorkspaceHost` chat UI, and keeping the no-arg preview constructor.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/components/HeaderPanel.java`: added `HeaderPanel(UserSessionProfile, boolean authenticated)` showing the real signed-in admin identity and authenticated/preview status badge.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/components/SidebarPanel.java`: added `SidebarPanel(UserSessionProfile, DirectMessageTcpClient)` displaying the signed-in admin and endpoint/auth status, and calling `tcpClient.logout()` before returning to `MockLoginFrame` on logout.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/AdminApp.java`: routed normal launch through real login (`MockLoginFrame`, supporting `--host=`/`--port=`) while keeping `--preview` for unauthenticated UI preview.
+   - **Updated `AI-LOG.md` (`Entry 32`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_routed_users.png` and `admin_routed_chat.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `24.485 s`, 11 main Java files + 4 test files; 6/6 JUnit tests passed: `AuthSessionManagerTest` 2/2, `PasswordHasherTest` 2/2, `AuthServiceRoleTest` 1/1, `TcpAdminAuthorizationTest` 1/1)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `14.557 s`, 25 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `15.844 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55451` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP server JAR on `127.0.0.1:19093`, unified `chat-admin` + `chat-user` classpath):**
+     - **PASS [Case 1]:** Logging in as ordinary `USER` (`nguyenvanan` / `UserDemo#2026`) routed exclusively to `UserApp` (not `AdminMainFrame`), server rejected both `ADMIN_VERIFY_ACCESS` and a raw future `ADMIN_DELETE_USER` command with `errorCode=FORBIDDEN` (`"Bạn không có quyền quản trị viên để thực hiện thao tác này."`), `AdminMainFrame` rejected non-admin session construction, and authenticated offline DM regression passed (`DM #12`).
+     - **PASS [Case 2]:** Logging in as `ADMIN` (`admin` / `AdminDemo#2026`) routed exclusively to `AdminMainFrame` with authenticated session (`adminFrame.getTcpClient().isAuthenticated() = true`), server `ADMIN_VERIFY_ACCESS` succeeded returning `admin` (`ADMIN`), and integrated chat UI (`Cá nhân -> Tin nhắn` via `UserWorkspaceHost`) shared the authenticated TCP client and preserved message drafts across navigation.
+     - **PASS [Case 3]:** Unauthenticated preview `AdminMainFrame` (`sessionToken = null`) was rejected on `ADMIN_VERIFY_ACCESS` with `"Phiên đăng nhập chưa được xác thực..."`.
+     - Temporary PostgreSQL 18 cluster and Spring Boot test process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_routed_users.png` and `admin_routed_chat.png`.
+   - **Pending Student Checks:** Manual interactive verification on Trọng's own local PostgreSQL instance (USER routing + ADMIN routing + integrated chat UI + logout) and optional screenshot capture.

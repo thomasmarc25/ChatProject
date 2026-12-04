@@ -147,6 +147,9 @@ public class TcpSocketServer implements SmartLifecycle {
         try {
             JsonNode root = objectMapper.readTree(line);
             type = root.path("type").asText("");
+            if (type.startsWith("ADMIN_")) {
+                return handleAdminRequest(type, root, context);
+            }
             return switch (type) {
                 case "PING" -> okResponse("PONG");
                 case "REGISTER" -> handleRegister(root);
@@ -235,6 +238,23 @@ public class TcpSocketServer implements SmartLifecycle {
         return resp;
     }
 
+    /**
+     * Centralized gate for all administrative TCP operations ({@code ADMIN_*}).
+     * Always enforces an active, unlocked server-side session with role {@code ADMIN}
+     * before dispatching any administrative command.
+     */
+    private Map<String, Object> handleAdminRequest(String type, JsonNode root, ConnectionContext context) {
+        RegisteredUserDto actingAdmin = authService.requireAdminUser(resolveSessionToken(root, context));
+        return switch (type) {
+            case "ADMIN_VERIFY_ACCESS" -> {
+                Map<String, Object> resp = okResponse("ADMIN_ACCESS_RESULT");
+                resp.put("user", actingAdmin);
+                yield resp;
+            }
+            default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
+        };
+    }
+
     private Map<String, Object> handleSendDirectMessage(JsonNode root, ConnectionContext context) {
         RegisteredUserDto actingUser = authService.requireAuthenticatedUser(resolveSessionToken(root, context));
         String requestedSender = root.path("senderUsername").asText("").strip().replace("@", "");
@@ -273,6 +293,12 @@ public class TcpSocketServer implements SmartLifecycle {
     }
 
     private static String resultTypeFor(String requestType) {
+        if ("ADMIN_VERIFY_ACCESS".equals(requestType)) {
+            return "ADMIN_ACCESS_RESULT";
+        }
+        if (requestType != null && requestType.startsWith("ADMIN_")) {
+            return requestType + "_RESULT";
+        }
         return switch (requestType) {
             case "REGISTER" -> "REGISTER_RESULT";
             case "LOGIN" -> "LOGIN_RESULT";

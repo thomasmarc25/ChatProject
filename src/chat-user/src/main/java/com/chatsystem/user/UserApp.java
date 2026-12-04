@@ -105,7 +105,7 @@ public final class UserApp extends JFrame {
         DirectMessageTcpClient authenticatedClient = this.tcpClient.withSessionToken(payload.sessionToken());
         UserSessionProfile newProfile = UserSessionProfile.fromAuthenticatedPayload(payload);
         if ("ADMIN".equalsIgnoreCase(payload.role())) {
-            if (MockLoginFrame.launchAdminWorkspace(this)) {
+            if (MockLoginFrame.launchAdminWorkspace(this, newProfile, authenticatedClient) != null) {
                 dispose();
             }
             return;
@@ -135,7 +135,7 @@ public final class UserApp extends JFrame {
     }
 
     private void switchToAdminWorkspace() {
-        if (MockLoginFrame.launchAdminWorkspace(this)) {
+        if (MockLoginFrame.launchAdminWorkspace(this, this.session, this.tcpClient) != null) {
             dispose();
         }
     }

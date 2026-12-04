@@ -21,6 +21,7 @@ public final class MockLoginFrame extends JFrame {
     final JButton registerBtn;
     private final DirectMessageTcpClient tcpClient;
     volatile UserApp openedUserApp;
+    volatile JFrame openedAdminFrame;
 
     public MockLoginFrame() {
         this(DirectMessageTcpClient.fromEnvironment());
@@ -240,7 +241,9 @@ public final class MockLoginFrame extends JFrame {
         UserSessionProfile profile = UserSessionProfile.fromAuthenticatedPayload(payload);
 
         if ("ADMIN".equalsIgnoreCase(payload.role())) {
-            if (launchAdminWorkspace(this)) {
+            JFrame adminFrame = launchAdminWorkspace(this, profile, authenticatedClient);
+            if (adminFrame != null) {
+                this.openedAdminFrame = adminFrame;
                 dispose();
             } else {
                 setFeedback("Xác thực ADMIN thành công (@" + payload.username() + "), nhưng phân hệ Admin chưa có trên classpath.", Ui.WARNING);
@@ -248,10 +251,23 @@ public final class MockLoginFrame extends JFrame {
             return;
         }
 
-        UserApp userApp = new UserApp(profile, authenticatedClient);
-        this.openedUserApp = userApp;
-        userApp.setVisible(true);
-        dispose();
+        if ("USER".equalsIgnoreCase(payload.role())) {
+            UserApp userApp = new UserApp(profile, authenticatedClient);
+            this.openedUserApp = userApp;
+            userApp.setVisible(true);
+            dispose();
+            return;
+        }
+
+        setFeedback("Vai trò tài khoản không được hỗ trợ: " + payload.role(), Ui.DANGER);
+    }
+
+    public UserApp getOpenedUserApp() {
+        return openedUserApp;
+    }
+
+    public JFrame getOpenedAdminFrame() {
+        return openedAdminFrame;
     }
 
     private void openRegistrationDialog() {
@@ -287,32 +303,49 @@ public final class MockLoginFrame extends JFrame {
     /**
      * Launches {@code com.chatsystem.admin.ui.AdminMainFrame} via reflection when {@code chat-admin}
      * is present on the runtime classpath (no compile-time Maven dependency).
+     * Requires an authenticated {@code ADMIN} profile and server-issued session token.
      */
-    static boolean launchAdminWorkspace(Component owner) {
+    static JFrame launchAdminWorkspace(
+            Component owner,
+            UserSessionProfile profile,
+            DirectMessageTcpClient authenticatedClient
+    ) {
+        if (profile == null || !profile.adminRole() || authenticatedClient == null || !authenticatedClient.isAuthenticated()) {
+            JOptionPane.showMessageDialog(
+                owner,
+                "Bạn không có quyền quản trị viên hoặc chưa đăng nhập bằng tài khoản ADMIN.",
+                "Từ chối truy cập Quản trị",
+                JOptionPane.WARNING_MESSAGE
+            );
+            return null;
+        }
         try {
             Class<?> themeClass = Class.forName("com.chatsystem.admin.theme.AppTheme");
             themeClass.getMethod("setupLookAndFeel").invoke(null);
             Class<?> frameClass = Class.forName("com.chatsystem.admin.ui.AdminMainFrame");
-            JFrame adminFrame = (JFrame) frameClass.getConstructor().newInstance();
+            JFrame adminFrame = (JFrame) frameClass
+                    .getConstructor(UserSessionProfile.class, DirectMessageTcpClient.class)
+                    .newInstance(profile, authenticatedClient);
             adminFrame.setVisible(true);
-            return true;
+            return adminFrame;
         } catch (ClassNotFoundException ex) {
             JOptionPane.showMessageDialog(
                 owner,
                 "Không tìm thấy phân hệ Admin trên classpath hiện tại.\n"
-                    + "Hãy chạy lệnh khởi chạy hợp nhất (gồm cả chat-user và chat-admin) hoặc chạy riêng chat-admin.",
+                    + "Hãy chạy phân hệ hợp nhất (mvn -f src/chat-admin/pom.xml exec:java hoặc classpath gồm cả chat-user và chat-admin).",
                 "Phân hệ Admin chưa được nạp",
                 JOptionPane.WARNING_MESSAGE
             );
-            return false;
+            return null;
         } catch (Exception ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
             JOptionPane.showMessageDialog(
                 owner,
-                "Không thể mở giao diện Admin: " + ex.getMessage(),
+                "Không thể mở giao diện Admin: " + cause.getMessage(),
                 "Lỗi khởi chạy Admin",
                 JOptionPane.ERROR_MESSAGE
             );
-            return false;
+            return null;
         }
     }
 }

@@ -219,6 +219,23 @@ public final class DirectMessageTcpClient {
         return parseRegisteredUser(user);
     }
 
+    public RegisteredAccountPayload verifyAdminAccess() throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_VERIFY_ACCESS");
+        attachSessionToken(req);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Bạn không có quyền quản trị viên để thực hiện thao tác này.");
+            throw new IOException(err);
+        }
+        JsonNode user = resp.path("user");
+        if (user.isMissingNode() || user.isNull()) {
+            throw new IOException("Phản hồi xác thực quyền quản trị thiếu thông tin tài khoản.");
+        }
+        return parseRegisteredUser(user);
+    }
+
     public void logout() throws IOException {
         String token = this.sessionToken;
         this.sessionToken = null;

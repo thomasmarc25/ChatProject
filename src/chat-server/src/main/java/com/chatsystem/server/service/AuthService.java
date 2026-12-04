@@ -116,6 +116,18 @@ public class AuthService {
         return liveUser.toPublicDto();
     }
 
+    @Transactional(readOnly = true)
+    public RegisteredUserDto requireAdminUser(String sessionToken) {
+        RegisteredUserDto actingUser = requireAuthenticatedUser(sessionToken);
+        if (!"ADMIN".equalsIgnoreCase(actingUser.role())) {
+            throw new AuthException(
+                    "FORBIDDEN",
+                    "Bạn không có quyền quản trị viên để thực hiện thao tác này."
+            );
+        }
+        return actingUser;
+    }
+
     public boolean logout(String sessionToken) {
         return sessionManager.invalidate(sessionToken);
     }
