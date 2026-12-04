@@ -31,7 +31,14 @@ public final class UserApp extends JFrame {
         this.session = session != null ? session : UserSessionProfile.DEMO_USER;
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
         this.chat = new ChatPanel(this.session, this.tcpClient);
-        this.account = new AccountPanel(this.session, false, this.tcpClient, () -> showPage("Tin nhắn"), this::switchToAdminWorkspace);
+        this.account = new AccountPanel(
+                this.session,
+                false,
+                this.tcpClient,
+                this::handleAuthenticatedSwitch,
+                () -> showPage("Tin nhắn"),
+                this::switchToAdminWorkspace
+        );
         this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog,
                 new FriendshipService(this.session.username()));
         this.requests = new FriendRequestsPanel(
@@ -75,15 +82,14 @@ public final class UserApp extends JFrame {
         JPanel footer = new JPanel(new GridLayout(0, 1, 0, 7)); footer.setOpaque(false);
         JLabel who = new JLabel(this.session.fullName() + " (@" + this.session.username() + ")");
         who.setForeground(new Color(0xCBD5E1)); who.setFont(who.getFont().deriveFont(12f));
-        JLabel note = new JLabel("TCP " + this.tcpClient.endpoint() + " · Demo cục bộ");
+        JLabel note = new JLabel(this.tcpClient.isAuthenticated()
+                ? "TCP " + this.tcpClient.endpoint() + " · Đã xác thực"
+                : "TCP " + this.tcpClient.endpoint() + " · Xem trước (chưa xác thực)");
         note.setForeground(new Color(0x9CA3AF)); note.setFont(note.getFont().deriveFont(11f));
         JButton logout = new JButton("Đăng xuất");
         logout.setForeground(new Color(0xCBD5E1)); logout.setBorderPainted(false);
         logout.setContentAreaFilled(false); logout.setHorizontalAlignment(SwingConstants.LEFT);
-        logout.addActionListener(e -> {
-            new MockLoginFrame(this.tcpClient).setVisible(true);
-            dispose();
-        });
+        logout.addActionListener(e -> performLogout());
         footer.add(logout); footer.add(who); footer.add(note); sidebar.add(footer, BorderLayout.SOUTH);
         add(sidebar, BorderLayout.WEST); add(content);
         showPage("Tin nhắn");
@@ -93,6 +99,39 @@ public final class UserApp extends JFrame {
         chat.conversationList.groupsOnly(false);
         chat.selectConversationByTarget(target);
         showPage("Tin nhắn");
+    }
+
+    private void handleAuthenticatedSwitch(DirectMessageTcpClient.AuthenticatedAccountPayload payload) {
+        DirectMessageTcpClient authenticatedClient = this.tcpClient.withSessionToken(payload.sessionToken());
+        UserSessionProfile newProfile = UserSessionProfile.fromAuthenticatedPayload(payload);
+        if ("ADMIN".equalsIgnoreCase(payload.role())) {
+            if (MockLoginFrame.launchAdminWorkspace(this)) {
+                dispose();
+            }
+            return;
+        }
+        new UserApp(newProfile, authenticatedClient).setVisible(true);
+        dispose();
+    }
+
+    private void performLogout() {
+        DirectMessageTcpClient currentClient = this.tcpClient;
+        DirectMessageTcpClient cleanClient = currentClient.withoutSession();
+        if (currentClient.isAuthenticated()) {
+            new SwingWorker<Void, Void>() {
+                @Override
+                protected Void doInBackground() {
+                    try {
+                        currentClient.logout();
+                    } catch (Exception ignored) {
+                        // Best-effort server session cleanup when server is unreachable
+                    }
+                    return null;
+                }
+            }.execute();
+        }
+        new MockLoginFrame(cleanClient).setVisible(true);
+        dispose();
     }
 
     private void switchToAdminWorkspace() {

@@ -10,6 +10,7 @@ import java.time.format.ResolverStyle;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 final class AccountPanel extends JPanel {
@@ -25,6 +26,13 @@ final class AccountPanel extends JPanel {
 
     final JTabbedPane tabs = new JTabbedPane();
     private final DirectMessageTcpClient tcpClient;
+    private final Consumer<DirectMessageTcpClient.AuthenticatedAccountPayload> onAuthenticatedLogin;
+
+    // Login form controls (package-private for UI verification)
+    JTextField loginUsernameField;
+    JPasswordField loginPasswordField;
+    JLabel loginStatusLabel;
+    JButton loginSubmitBtn;
 
     // Registration form controls (package-private for UI verification)
     JTextField regUsernameField;
@@ -39,11 +47,11 @@ final class AccountPanel extends JPanel {
     JButton regSubmitBtn;
 
     AccountPanel(Runnable openChat, Runnable openAdmin) {
-        this(UserSessionProfile.DEMO_USER, false, DirectMessageTcpClient.fromEnvironment(), openChat, openAdmin);
+        this(UserSessionProfile.DEMO_USER, false, DirectMessageTcpClient.fromEnvironment(), null, openChat, openAdmin);
     }
 
     AccountPanel(UserSessionProfile session, boolean signedInSettingsOnly, Runnable openChat, Runnable openAdmin) {
-        this(session, signedInSettingsOnly, DirectMessageTcpClient.fromEnvironment(), openChat, openAdmin);
+        this(session, signedInSettingsOnly, DirectMessageTcpClient.fromEnvironment(), null, openChat, openAdmin);
     }
 
     AccountPanel(
@@ -53,8 +61,20 @@ final class AccountPanel extends JPanel {
             Runnable openChat,
             Runnable openAdmin
     ) {
+        this(session, signedInSettingsOnly, tcpClient, null, openChat, openAdmin);
+    }
+
+    AccountPanel(
+            UserSessionProfile session,
+            boolean signedInSettingsOnly,
+            DirectMessageTcpClient tcpClient,
+            Consumer<DirectMessageTcpClient.AuthenticatedAccountPayload> onAuthenticatedLogin,
+            Runnable openChat,
+            Runnable openAdmin
+    ) {
         super(new BorderLayout());
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
+        this.onAuthenticatedLogin = onAuthenticatedLogin;
         UserSessionProfile activeSession = session != null ? session : UserSessionProfile.DEMO_USER;
         String subtitle = signedInSettingsOnly
                 ? "Hồ sơ cá nhân & bảo mật tài khoản của " + activeSession.displayLabel() + " · Bản xem trước giao diện"
@@ -62,8 +82,8 @@ final class AccountPanel extends JPanel {
         JPanel page = Ui.page(signedInSettingsOnly ? "Cài đặt tài khoản" : "Tài khoản của bạn", subtitle);
 
         if (!signedInSettingsOnly) {
-            tabs.addTab("Đăng nhập", login(openChat, openAdmin));
-            tabs.addTab("Đăng ký", registerPanel());
+            tabs.addTab("Đăng nhập", loginPanel(openChat, openAdmin));
+            tabs.addTab("Đăng ký", registerPanel(null));
             tabs.addTab("Quên mật khẩu", forgotPassword());
         }
 
@@ -87,7 +107,26 @@ final class AccountPanel extends JPanel {
         add(page);
     }
 
-    private JComponent registerPanel() {
+    /**
+     * Builds a standalone registration panel reusing this exact Swing form without opening
+     * an unauthenticated {@link UserApp} workspace.
+     */
+    static JComponent createStandaloneRegistrationPanel(
+            DirectMessageTcpClient client,
+            Consumer<DirectMessageTcpClient.RegisteredAccountPayload> onRegistered
+    ) {
+        AccountPanel holder = new AccountPanel(
+                UserSessionProfile.DEMO_USER,
+                true,
+                client,
+                null,
+                () -> {},
+                () -> {}
+        );
+        return holder.registerPanel(onRegistered);
+    }
+
+    private JComponent registerPanel(Consumer<DirectMessageTcpClient.RegisteredAccountPayload> onRegistered) {
         JPanel p = Ui.form();
 
         regUsernameField = Ui.input("Tên đăng nhập");
@@ -120,7 +159,7 @@ final class AccountPanel extends JPanel {
         );
         regStatusLabel.setForeground(Ui.MUTED);
 
-        regSubmitBtn = Ui.primaryButton("Tạo tài khoản", this::submitRegistration);
+        regSubmitBtn = Ui.primaryButton("Tạo tài khoản", () -> submitRegistration(onRegistered));
 
         Ui.field(p, 0, "Tên đăng nhập *", regUsernameField);
         Ui.field(p, 1, "Họ và tên *", regFullNameField);
@@ -141,6 +180,10 @@ final class AccountPanel extends JPanel {
     }
 
     void submitRegistration() {
+        submitRegistration(null);
+    }
+
+    void submitRegistration(Consumer<DirectMessageTcpClient.RegisteredAccountPayload> onRegistered) {
         String username = regUsernameField.getText().strip();
         String fullName = regFullNameField.getText().strip();
         String email = regEmailField.getText().strip();
@@ -193,6 +236,9 @@ final class AccountPanel extends JPanel {
                             Ui.SUCCESS
                     );
                     clearRegistrationFields();
+                    if (onRegistered != null) {
+                        onRegistered.accept(created);
+                    }
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                     setRegStatus("Yêu cầu đăng ký bị gián đoạn.", Ui.DANGER);
@@ -222,6 +268,11 @@ final class AccountPanel extends JPanel {
     private void setRegStatus(String message, Color color) {
         regStatusLabel.setForeground(color);
         regStatusLabel.setText("<html>" + escapeHtml(message) + "</html>");
+    }
+
+    private void setLoginStatus(String message, Color color) {
+        loginStatusLabel.setForeground(color);
+        loginStatusLabel.setText("<html>" + escapeHtml(message) + "</html>");
     }
 
     private static String validateRegistrationInput(
@@ -321,31 +372,80 @@ final class AccountPanel extends JPanel {
         return p;
     }
 
-    private JPanel login(Runnable openChat, Runnable openAdmin) {
+    private JPanel loginPanel(Runnable openChat, Runnable openAdmin) {
         JPanel p = Ui.form();
-        JTextField userField = Ui.input("Tên đăng nhập (nguyenvanan hoặc admin)");
-        userField.setText(ChatData.CURRENT_USERNAME);
-        JPasswordField passField = new JPasswordField(22);
-        passField.setText("UserDemo#2026");
-        Ui.field(p, 0, "Tên đăng nhập", userField);
-        Ui.field(p, 1, "Mật khẩu", passField);
-        JLabel hint = new JLabel("Mẫu USER: nguyenvanan  ·  Mẫu ADMIN: admin (mở giao diện Quản trị)");
-        hint.setForeground(Ui.MUTED);
-        Ui.field(p, 2, "Tài khoản mẫu", hint);
-        JButton loginBtn = Ui.primaryButton("Đăng nhập", () -> {
-            String u = userField.getText().strip().toLowerCase(Locale.ROOT);
-            if ("admin".equals(u)) {
-                openAdmin.run();
-            } else {
-                openChat.run();
-            }
-        });
-        Ui.field(p, 3, "", loginBtn);
-        Ui.field(p, 4, "Khám phá nhanh", Ui.row(
-            Ui.button("Vào User (@nguyenvanan)", openChat),
-            Ui.button("Chuyển sang Admin (@admin)", openAdmin)
-        ));
+        loginUsernameField = Ui.input("Nhập tên đăng nhập đã đăng ký");
+        loginPasswordField = new JPasswordField(22);
+        loginPasswordField.setName("Mật khẩu");
+        loginPasswordField.putClientProperty("JTextField.placeholderText", "Nhập mật khẩu");
+
+        loginStatusLabel = new JLabel(
+                "<html>Xác thực tài khoản trực tiếp qua máy chủ TCP (" + tcpClient.endpoint() + ").</html>"
+        );
+        loginStatusLabel.setForeground(Ui.MUTED);
+
+        loginSubmitBtn = Ui.primaryButton("Đăng nhập", () -> submitLogin(openChat, openAdmin));
+        loginUsernameField.addActionListener(e -> submitLogin(openChat, openAdmin));
+        loginPasswordField.addActionListener(e -> submitLogin(openChat, openAdmin));
+
+        Ui.field(p, 0, "Tên đăng nhập *", loginUsernameField);
+        Ui.field(p, 1, "Mật khẩu *", loginPasswordField);
+        Ui.field(p, 2, "Trạng thái", loginStatusLabel);
+        Ui.field(p, 3, "", Ui.row(loginSubmitBtn));
         return p;
+    }
+
+    void submitLogin(Runnable openChat, Runnable openAdmin) {
+        String username = loginUsernameField.getText().strip().replace("@", "");
+        char[] passChars = loginPasswordField.getPassword();
+        String password = new String(passChars);
+        Arrays.fill(passChars, '\0');
+
+        if (username.isEmpty()) {
+            setLoginStatus("Vui lòng nhập tên đăng nhập.", Ui.DANGER);
+            return;
+        }
+        if (password.isEmpty()) {
+            setLoginStatus("Vui lòng nhập mật khẩu.", Ui.DANGER);
+            return;
+        }
+
+        loginSubmitBtn.setEnabled(false);
+        setLoginStatus("Đang xác thực với máy chủ TCP (" + tcpClient.endpoint() + ")...", Ui.MUTED);
+
+        new SwingWorker<DirectMessageTcpClient.AuthenticatedAccountPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.AuthenticatedAccountPayload doInBackground() throws Exception {
+                return tcpClient.login(username, password);
+            }
+
+            @Override
+            protected void done() {
+                loginSubmitBtn.setEnabled(true);
+                try {
+                    DirectMessageTcpClient.AuthenticatedAccountPayload payload = get();
+                    loginPasswordField.setText("");
+                    setLoginStatus("Đăng nhập thành công: @" + payload.username() + " (" + payload.fullName() + ").", Ui.SUCCESS);
+                    if (onAuthenticatedLogin != null) {
+                        onAuthenticatedLogin.accept(payload);
+                    } else if ("ADMIN".equalsIgnoreCase(payload.role())) {
+                        openAdmin.run();
+                    } else {
+                        openChat.run();
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setLoginStatus("Yêu cầu đăng nhập bị gián đoạn.", Ui.DANGER);
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = cause.getMessage();
+                    if (msg == null || msg.isBlank()) {
+                        msg = "Không thể đăng nhập. Vui lòng thử lại.";
+                    }
+                    setLoginStatus(msg, Ui.DANGER);
+                }
+            }
+        }.execute();
     }
 
     private JPanel fields(String[] labels, String[] values, String action) {

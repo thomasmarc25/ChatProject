@@ -1,5 +1,7 @@
 package com.chatsystem.user;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 /**
@@ -76,6 +78,35 @@ public record UserSessionProfile(
                 );
             }
         };
+    }
+
+    public static UserSessionProfile fromAuthenticatedPayload(DirectMessageTcpClient.AuthenticatedAccountPayload payload) {
+        if (payload == null) {
+            throw new IllegalArgumentException("Authenticated payload is required");
+        }
+        String formattedDob = "";
+        if (payload.dateOfBirth() != null && !payload.dateOfBirth().isBlank()) {
+            try {
+                formattedDob = LocalDate.parse(payload.dateOfBirth().strip())
+                        .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+            } catch (Exception ignored) {
+                formattedDob = payload.dateOfBirth().strip();
+            }
+        }
+        String genderLabel = switch (payload.gender() == null ? "OTHER" : payload.gender().strip().toUpperCase(Locale.ROOT)) {
+            case "MALE" -> "Nam";
+            case "FEMALE" -> "Nữ";
+            default -> "Khác";
+        };
+        return new UserSessionProfile(
+                payload.username(),
+                payload.fullName(),
+                payload.email(),
+                payload.address() != null ? payload.address() : "",
+                formattedDob,
+                genderLabel,
+                "ADMIN".equalsIgnoreCase(payload.role())
+        );
     }
 
     public String displayLabel() {

@@ -21,8 +21,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Regular TCP socket + UTF-8 JSON client for private offline messaging (Requirement 11b).
- * The Spring Boot server handles database access for private messages.
+ * Regular TCP socket + UTF-8 JSON client communicating with the Spring Boot server.
+ * Carries an opaque server-issued {@code sessionToken} after real login; unauthenticated
+ * preview/demo instances carry {@code null} and cannot invoke protected server operations.
  */
 public final class DirectMessageTcpClient {
 
@@ -61,13 +62,33 @@ public final class DirectMessageTcpClient {
     ) {
     }
 
+    public record AuthenticatedAccountPayload(
+            String sessionToken,
+            long id,
+            String username,
+            String fullName,
+            String email,
+            String address,
+            String dateOfBirth,
+            String gender,
+            String role,
+            String createdAt
+    ) {
+    }
+
     private final String host;
     private final int port;
+    private volatile String sessionToken;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public DirectMessageTcpClient(String host, int port) {
+        this(host, port, null);
+    }
+
+    public DirectMessageTcpClient(String host, int port, String sessionToken) {
         this.host = (host == null || host.isBlank()) ? DEFAULT_HOST : host.strip();
         this.port = port > 0 ? port : DEFAULT_PORT;
+        this.sessionToken = (sessionToken == null || sessionToken.isBlank()) ? null : sessionToken.strip();
     }
 
     public static DirectMessageTcpClient fromEnvironment() {
@@ -88,6 +109,23 @@ public final class DirectMessageTcpClient {
             }
         }
         return new DirectMessageTcpClient(host, port);
+    }
+
+    public DirectMessageTcpClient withSessionToken(String token) {
+        return new DirectMessageTcpClient(this.host, this.port, token);
+    }
+
+    public DirectMessageTcpClient withoutSession() {
+        return new DirectMessageTcpClient(this.host, this.port, null);
+    }
+
+    public boolean isAuthenticated() {
+        String token = this.sessionToken;
+        return token != null && !token.isBlank();
+    }
+
+    public String sessionToken() {
+        return this.sessionToken;
     }
 
     public String endpoint() {
@@ -130,23 +168,74 @@ public final class DirectMessageTcpClient {
         if (user.isMissingNode() || user.isNull()) {
             throw new IOException("Phản hồi từ máy chủ thiếu thông tin tài khoản vừa tạo.");
         }
-        return new RegisteredAccountPayload(
-                user.path("id").asLong(),
-                user.path("username").asText(""),
-                user.path("fullName").asText(""),
-                user.path("email").asText(""),
-                user.path("address").isNull() ? null : user.path("address").asText(null),
-                user.path("dateOfBirth").isNull() ? null : user.path("dateOfBirth").asText(null),
-                user.path("gender").asText("OTHER"),
-                user.path("role").asText("USER"),
-                user.path("createdAt").asText("")
+        return parseRegisteredUser(user);
+    }
+
+    public AuthenticatedAccountPayload login(String username, String password) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "LOGIN");
+        req.put("username", username);
+        req.put("password", password);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Đăng nhập thất bại.");
+            throw new IOException(err);
+        }
+        String token = resp.path("sessionToken").asText("");
+        JsonNode user = resp.path("user");
+        if (token.isBlank() || user.isMissingNode() || user.isNull()) {
+            throw new IOException("Phản hồi đăng nhập từ máy chủ không đầy đủ.");
+        }
+        RegisteredAccountPayload parsed = parseRegisteredUser(user);
+        return new AuthenticatedAccountPayload(
+                token,
+                parsed.id(),
+                parsed.username(),
+                parsed.fullName(),
+                parsed.email(),
+                parsed.address(),
+                parsed.dateOfBirth(),
+                parsed.gender(),
+                parsed.role(),
+                parsed.createdAt()
         );
+    }
+
+    public RegisteredAccountPayload validateSession() throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "VALIDATE_SESSION");
+        attachSessionToken(req);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Phiên đăng nhập chưa được xác thực.");
+            throw new IOException(err);
+        }
+        JsonNode user = resp.path("user");
+        if (user.isMissingNode() || user.isNull()) {
+            throw new IOException("Phản hồi kiểm tra phiên thiếu thông tin người dùng.");
+        }
+        return parseRegisteredUser(user);
+    }
+
+    public void logout() throws IOException {
+        String token = this.sessionToken;
+        this.sessionToken = null;
+        if (token == null || token.isBlank()) {
+            return;
+        }
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "LOGOUT");
+        req.put("sessionToken", token);
+        sendJsonRequest(req);
     }
 
     public DirectMessagePayload sendDirectMessage(String senderUsername, String receiverUsername, String content)
             throws IOException {
         Map<String, Object> req = new LinkedHashMap<>();
         req.put("type", "SEND_DIRECT_MESSAGE");
+        attachSessionToken(req);
         req.put("senderUsername", senderUsername);
         req.put("receiverUsername", receiverUsername);
         req.put("content", content);
@@ -167,6 +256,7 @@ public final class DirectMessageTcpClient {
             throws IOException {
         Map<String, Object> req = new LinkedHashMap<>();
         req.put("type", "GET_DIRECT_MESSAGES");
+        attachSessionToken(req);
         req.put("username", viewerUsername);
         req.put("peerUsername", peerUsername);
 
@@ -183,6 +273,13 @@ public final class DirectMessageTcpClient {
             }
         }
         return result;
+    }
+
+    private void attachSessionToken(Map<String, Object> req) {
+        String token = this.sessionToken;
+        if (token != null && !token.isBlank()) {
+            req.put("sessionToken", token);
+        }
     }
 
     private JsonNode sendJsonRequest(Map<String, Object> payload) throws IOException {
@@ -210,6 +307,20 @@ public final class DirectMessageTcpClient {
             }
             throw new IOException("Không thể kết nối máy chủ TCP tại " + endpoint() + " (" + ex.getMessage() + ")", ex);
         }
+    }
+
+    private static RegisteredAccountPayload parseRegisteredUser(JsonNode user) {
+        return new RegisteredAccountPayload(
+                user.path("id").asLong(),
+                user.path("username").asText(""),
+                user.path("fullName").asText(""),
+                user.path("email").asText(""),
+                user.path("address").isNull() ? null : user.path("address").asText(null),
+                user.path("dateOfBirth").isNull() ? null : user.path("dateOfBirth").asText(null),
+                user.path("gender").asText("OTHER"),
+                user.path("role").asText("USER"),
+                user.path("createdAt").asText("")
+        );
     }
 
     private static DirectMessagePayload parsePayload(JsonNode node) {

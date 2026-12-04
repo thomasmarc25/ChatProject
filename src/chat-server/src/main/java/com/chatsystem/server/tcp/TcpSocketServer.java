@@ -4,6 +4,9 @@ import com.chatsystem.server.dto.DirectMessageDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.service.AccountRegistrationService;
 import com.chatsystem.server.service.AccountRegistrationService.RegistrationException;
+import com.chatsystem.server.service.AuthService;
+import com.chatsystem.server.service.AuthService.AuthException;
+import com.chatsystem.server.service.AuthService.LoginResult;
 import com.chatsystem.server.service.DirectMessageService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,16 +34,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Line-delimited JSON TCP socket server (no WebSocket, no HTTP).
- * Supports sending private direct messages (persisted to PostgreSQL even when the
- * recipient is offline) and loading private conversation history.
+ * Supports public health checks ({@code PING}), account registration ({@code REGISTER}),
+ * real username/password authentication ({@code LOGIN}, {@code LOGOUT}, {@code VALIDATE_SESSION}),
+ * and authenticated private direct messaging ({@code SEND_DIRECT_MESSAGE}, {@code GET_DIRECT_MESSAGES}).
  */
 @Component
 public class TcpSocketServer implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(TcpSocketServer.class);
 
+    private static final class ConnectionContext {
+        String sessionToken;
+    }
+
     private final DirectMessageService directMessageService;
     private final AccountRegistrationService accountRegistrationService;
+    private final AuthService authService;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
@@ -54,6 +63,7 @@ public class TcpSocketServer implements SmartLifecycle {
     public TcpSocketServer(
             DirectMessageService directMessageService,
             AccountRegistrationService accountRegistrationService,
+            AuthService authService,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
@@ -61,6 +71,7 @@ public class TcpSocketServer implements SmartLifecycle {
     ) {
         this.directMessageService = directMessageService;
         this.accountRegistrationService = accountRegistrationService;
+        this.authService = authService;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
@@ -107,6 +118,7 @@ public class TcpSocketServer implements SmartLifecycle {
     }
 
     private void handleClient(Socket socket) {
+        ConnectionContext context = new ConnectionContext();
         try (socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
              BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
@@ -116,7 +128,7 @@ public class TcpSocketServer implements SmartLifecycle {
                 if (line.isBlank()) {
                     continue;
                 }
-                Map<String, Object> response = processJsonLine(line);
+                Map<String, Object> response = processJsonLine(line, context);
                 writer.write(objectMapper.writeValueAsString(response));
                 writer.newLine();
                 writer.flush();
@@ -127,6 +139,10 @@ public class TcpSocketServer implements SmartLifecycle {
     }
 
     Map<String, Object> processJsonLine(String line) {
+        return processJsonLine(line, new ConnectionContext());
+    }
+
+    Map<String, Object> processJsonLine(String line, ConnectionContext context) {
         String type = "";
         try {
             JsonNode root = objectMapper.readTree(line);
@@ -134,11 +150,18 @@ public class TcpSocketServer implements SmartLifecycle {
             return switch (type) {
                 case "PING" -> okResponse("PONG");
                 case "REGISTER" -> handleRegister(root);
-                case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root);
-                case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root);
+                case "LOGIN" -> handleLogin(root, context);
+                case "LOGOUT" -> handleLogout(root, context);
+                case "VALIDATE_SESSION" -> handleValidateSession(root, context);
+                case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, context);
+                case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, context);
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
             };
         } catch (RegistrationException ex) {
+            Map<String, Object> resp = errorResponse(resultTypeFor(type), ex.getMessage());
+            resp.put("errorCode", ex.errorCode());
+            return resp;
+        } catch (AuthException ex) {
             Map<String, Object> resp = errorResponse(resultTypeFor(type), ex.getMessage());
             resp.put("errorCode", ex.errorCode());
             return resp;
@@ -185,28 +208,76 @@ public class TcpSocketServer implements SmartLifecycle {
         return resp;
     }
 
-    private Map<String, Object> handleSendDirectMessage(JsonNode root) {
-        String senderUsername = root.path("senderUsername").asText("");
+    private Map<String, Object> handleLogin(JsonNode root, ConnectionContext context) {
+        String username = root.path("username").asText("");
+        String password = root.path("password").asText("");
+        LoginResult result = authService.login(username, password);
+        context.sessionToken = result.sessionToken();
+
+        Map<String, Object> resp = okResponse("LOGIN_RESULT");
+        resp.put("sessionToken", result.sessionToken());
+        resp.put("user", result.user());
+        return resp;
+    }
+
+    private Map<String, Object> handleLogout(JsonNode root, ConnectionContext context) {
+        String token = resolveSessionToken(root, context);
+        authService.logout(token);
+        context.sessionToken = null;
+        return okResponse("LOGOUT_RESULT");
+    }
+
+    private Map<String, Object> handleValidateSession(JsonNode root, ConnectionContext context) {
+        String token = resolveSessionToken(root, context);
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(token);
+        Map<String, Object> resp = okResponse("SESSION_RESULT");
+        resp.put("user", actingUser);
+        return resp;
+    }
+
+    private Map<String, Object> handleSendDirectMessage(JsonNode root, ConnectionContext context) {
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(resolveSessionToken(root, context));
+        String requestedSender = root.path("senderUsername").asText("").strip().replace("@", "");
+        if (!requestedSender.isEmpty() && !requestedSender.equalsIgnoreCase(actingUser.username())) {
+            throw new AuthException("FORBIDDEN", "Không được phép gửi tin nhắn dưới danh nghĩa tài khoản khác.");
+        }
         String receiverUsername = root.path("receiverUsername").asText("");
         String content = root.path("content").asText("");
-        DirectMessageDto saved = directMessageService.sendDirectMessage(senderUsername, receiverUsername, content);
+        DirectMessageDto saved = directMessageService.sendDirectMessage(actingUser.username(), receiverUsername, content);
         Map<String, Object> resp = okResponse("SEND_DIRECT_MESSAGE_RESULT");
         resp.put("message", saved);
         return resp;
     }
 
-    private Map<String, Object> handleGetDirectMessages(JsonNode root) {
-        String username = root.path("username").asText("");
+    private Map<String, Object> handleGetDirectMessages(JsonNode root, ConnectionContext context) {
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(resolveSessionToken(root, context));
+        String requestedViewer = root.path("username").asText("").strip().replace("@", "");
+        if (!requestedViewer.isEmpty() && !requestedViewer.equalsIgnoreCase(actingUser.username())) {
+            throw new AuthException("FORBIDDEN", "Không được phép xem lịch sử trò chuyện của tài khoản khác.");
+        }
         String peerUsername = root.path("peerUsername").asText("");
-        List<DirectMessageDto> messages = directMessageService.getDirectMessages(username, peerUsername);
+        List<DirectMessageDto> messages = directMessageService.getDirectMessages(actingUser.username(), peerUsername);
         Map<String, Object> resp = okResponse("GET_DIRECT_MESSAGES_RESULT");
         resp.put("messages", messages);
         return resp;
     }
 
+    private static String resolveSessionToken(JsonNode root, ConnectionContext context) {
+        if (root.has("sessionToken") && !root.get("sessionToken").isNull()) {
+            String fromPayload = root.get("sessionToken").asText("");
+            if (!fromPayload.isBlank()) {
+                return fromPayload.strip();
+            }
+        }
+        return context != null ? context.sessionToken : null;
+    }
+
     private static String resultTypeFor(String requestType) {
         return switch (requestType) {
             case "REGISTER" -> "REGISTER_RESULT";
+            case "LOGIN" -> "LOGIN_RESULT";
+            case "LOGOUT" -> "LOGOUT_RESULT";
+            case "VALIDATE_SESSION" -> "SESSION_RESULT";
             case "SEND_DIRECT_MESSAGE" -> "SEND_DIRECT_MESSAGE_RESULT";
             case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
             default -> "ERROR";

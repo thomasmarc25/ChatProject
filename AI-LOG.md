@@ -2483,3 +2483,60 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`):**
      - **PASS (`PREVIEW_EXIT=0`)** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected rendered `"Đăng ký"` tab (`06-account-1.png`).
    - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL instance and optional screenshot capture for submission evidence.
+
+---
+
+## Entry 31 — Real Username/Password Login and Server-Side Authenticated Session (Prompt 02)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 02 received: `2026-12-03 23:20:07 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-03 23:20:49 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 02 (2026-12-03 23:20:07 +07:00) — Verbatim:**
+     ```text
+     Implement real username/password login through the existing Swing login form and TCP server. Verify the stored password hash, check the account lock flag, and establish a server-side authenticated session. Use the account created in Prompt 01. Verify successful login, incorrect password, and locked account. Make real login the normal launch path and prevent demo account selection from granting an authenticated session.
+     ```
+4. **Purpose:**
+   - Implement real username/password authentication over the existing Spring Boot TCP Socket + JSON server against PostgreSQL `users` (verifying PBKDF2-HMAC-SHA256 `password_hash`, `deleted_at IS NULL`, and `is_locked`), establish server-side authenticated sessions (`sessionToken` + session registry) used to identify the acting user on protected TCP actions, wire the existing Swing login forms (`MockLoginFrame` and `AccountPanel`) as the normal launch path, and prevent demo account selection from granting an authenticated session.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/UserAccountRepository.java`: added internal `AuthUserRecord` (never serialized directly) and `findActiveByUsernameIgnoreCase(...)` / `findActiveById(...)` querying PostgreSQL `users` with `deleted_at IS NULL`.
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/security/AuthSessionManager.java`: thread-safe server-side session registry issuing 256-bit `SecureRandom` URL-safe opaque `sessionToken` values, supporting lookup, activity touch, single-token logout invalidation, and per-user revocation.
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/service/AuthService.java`: validates credentials against stored PBKDF2-HMAC-SHA256 `password_hash`, checks `deleted_at IS NULL` and `is_locked`, establishes server-side authenticated sessions, re-validates live user lock/deletion status on `requireAuthenticatedUser(...)`, and handles `logout(...)` with Vietnamese error messages and `errorCode`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: added `LOGIN` -> `LOGIN_RESULT`, `LOGOUT` -> `LOGOUT_RESULT`, and `VALIDATE_SESSION` -> `SESSION_RESULT` (supporting both payload `sessionToken` and per-socket session context), and enforced server-side session authentication + anti-impersonation checks on `SEND_DIRECT_MESSAGE` and `GET_DIRECT_MESSAGES` so acting user identity always comes from the server-side authenticated session.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/security/AuthSessionManagerTest.java`: JUnit 5 tests for session creation, lookup, single/per-user invalidation, and rejection of null/blank/forged tokens.
+   - **User Swing client (`src/chat-user/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AuthenticatedAccountPayload`, `sessionToken` state (`withSessionToken`, `withoutSession`, `isAuthenticated`, `sessionToken`), `login(...)`, `validateSession()`, `logout()`, and attached `sessionToken` on `sendDirectMessage(...)` / `fetchDirectMessages(...)`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserSessionProfile.java`: added `fromAuthenticatedPayload(...)` mapping real server user fields (`dateOfBirth`, `gender`, `role`) while preserving the existing 7-component record signature for `chat-admin`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/MockLoginFrame.java`: converted the normal launch window into real username/password authentication over TCP (`SwingWorker` -> `tcpClient.login(...)`), removed passwordless demo quick-login buttons and prefilled demo credentials, routed authenticated `USER`/`ADMIN` roles appropriately, and wired `"Đăng ký tài khoản"` to a modal registration dialog reusing `AccountPanel.createStandaloneRegistrationPanel(...)` without opening an unauthenticated `UserApp`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/AccountPanel.java`: wired tab `"Đăng nhập"` to real TCP login (removing passwordless `"Vào User"` / `"Chuyển sang Admin"` bypass buttons) and exposed `createStandaloneRegistrationPanel(...)` while keeping all existing constructors and 5 tabs intact.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java`: wired authenticated login switch callback from `AccountPanel`, wired `"Đăng xuất"` to invalidate the server session via `tcpClient.logout()` and return to `MockLoginFrame`, and updated footer indicator (`Đã xác thực` vs `Xem trước (chưa xác thực)`).
+   - **Updated `AI-LOG.md` (`Entry 31`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to stop his previously running Prompt 01 server JAR, rebuild `chat-server` JAR (`mvn -f src/chat-server/pom.xml package`), perform manual Windows testing against his local PostgreSQL database, confirm IDE version, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch capture `login_screen.png` was visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - Initial `mvn -f src/chat-server/pom.xml clean package` hit a Windows file lock on `src/chat-server/target/chat-server-1.0.0-SNAPSHOT.jar` because Trọng's running server process (PID `36108` from Prompt 01 manual testing) was left running; did not terminate user process.
+     - `mvn -f src/chat-server/pom.xml test` -> **PASS (`BUILD SUCCESS` in `5.972 s`, 11 main Java files + 2 test files; `PasswordHasherTest` 2/2 + `AuthSessionManagerTest` 2/2 = 4/4 passed, 0 failures, 0 errors)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.659 s`, 25 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.616 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55450` seeded with `script/01_schema.sql` + `script/02_seed.sql`, freshly compiled `com.chatsystem.server.ChatServerApplication` TCP server on `127.0.0.1:19092`, real Swing `MockLoginFrame` & `UserApp`):**
+     - **SETUP:** Registered new test account `@logintest01` (`Lê Kiểm Thử Đăng Nhập`, `logintest01@chatsystem.vn`, `LoginPass#2026`) via Prompt 01's `REGISTER` flow (`ID #27`).
+     - **PASS [Case 0]:** Normal launch (`MockLoginFrame`) opened with blank username and password fields (no demo prefill or passwordless quick-login buttons).
+     - **PASS [Case 1]:** Submitting `@logintest01` with wrong password (`WrongPass#999`) rejected with Vietnamese message `"Tên đăng nhập hoặc mật khẩu không chính xác."`; `UserApp` did not open.
+     - **PASS [Case 2]:** Submitting locked seeded account `@phamminhchau` (`is_locked = TRUE`) with valid password (`UserDemo#2026`) rejected with `"Tài khoản @phamminhchau hiện đang bị khóa. Vui lòng liên hệ quản trị viên."`; `UserApp` did not open.
+     - **PASS [Case 3]:** Submitting `@logintest01` with `LoginPass#2026` succeeded, opened authenticated `UserApp` (`session.username = logintest01`, `tcpClient.isAuthenticated() = true`), and server `VALIDATE_SESSION` confirmed the live server-side session.
+     - **PASS [Case 4]:** Unauthenticated/demo `UserApp` (`sessionToken = null`) was rejected by the server on `VALIDATE_SESSION`, `SEND_DIRECT_MESSAGE`, and `GET_DIRECT_MESSAGES` with `"Phiên đăng nhập chưa được xác thực..."`.
+     - **PASS [Case 5]:** Authenticated offline direct messaging (`nguyenvanan` -> `tranthibich`, `DM ID #12`) and recipient history retrieval succeeded; spoofing another `senderUsername` with `nguyenvanan`'s token was rejected with `"Không được phép gửi tin nhắn dưới danh nghĩa tài khoản khác."`.
+     - **PASS [Case 6]:** Calling `logout()` invalidated the server-side session token; subsequent `VALIDATE_SESSION` with the revoked token failed with `"không hợp lệ hoặc đã hết hạn"`.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `login_screen.png` confirming clean FlatLaf layout and Vietnamese rendering.
+   - **Pending Student Checks:** Stop the old Prompt 01 server process (PID `36108`), run `mvn -f src/chat-server/pom.xml package` to refresh `chat-server-1.0.0-SNAPSHOT.jar`, and run manual Windows login verification against Trọng's local PostgreSQL database.

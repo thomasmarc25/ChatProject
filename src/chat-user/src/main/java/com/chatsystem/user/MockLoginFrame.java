@@ -2,31 +2,36 @@ package com.chatsystem.user;
 
 import javax.swing.*;
 import java.awt.*;
-import java.util.Locale;
+import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
 
 /**
- * Local demo login entry window styled with {@link Ui} tokens.
- * Allows launching directly as either of two seeded test friends ({@code nguyenvanan} as User A,
- * {@code tranthibich} as User B) for testing offline private messaging over TCP + JSON, or as
- * {@code admin} to open {@code AdminMainFrame} via reflection with zero circular Maven dependencies.
+ * Primary Swing login entry window styled with {@link Ui} tokens.
+ * Authenticates username and password through the Spring Boot TCP socket + JSON server
+ * against PostgreSQL {@code users}, establishes a server-side session token, and opens
+ * either {@link UserApp} (for {@code USER}) or {@code AdminMainFrame} (for {@code ADMIN}).
+ * Demo account selection cannot bypass authentication or obtain a server session.
  */
 public final class MockLoginFrame extends JFrame {
 
-    final JTextField usernameField = Ui.input("Tên đăng nhập (VD: nguyenvanan, tranthibich hoặc admin)");
+    final JTextField usernameField = Ui.input("Nhập tên đăng nhập đã đăng ký");
     final JPasswordField passwordField = new JPasswordField(22);
     final JLabel feedbackLabel = new JLabel(" ");
+    final JButton loginBtn;
+    final JButton registerBtn;
     private final DirectMessageTcpClient tcpClient;
+    volatile UserApp openedUserApp;
 
     public MockLoginFrame() {
         this(DirectMessageTcpClient.fromEnvironment());
     }
 
     public MockLoginFrame(DirectMessageTcpClient tcpClient) {
-        super("ChatSystem — Chọn tài khoản demo cục bộ (A / B / Admin)");
-        this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
+        super("ChatSystem — Đăng nhập");
+        this.tcpClient = (tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment()).withoutSession();
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(980, 580);
-        setMinimumSize(new Dimension(920, 540));
+        setSize(960, 560);
+        setMinimumSize(new Dimension(900, 520));
         setResizable(false);
         setLocationRelativeTo(null);
 
@@ -48,7 +53,9 @@ public final class MockLoginFrame extends JFrame {
         title.setFont(title.getFont().deriveFont(Font.BOLD, 26));
         title.setAlignmentX(LEFT_ALIGNMENT);
 
-        JLabel subtitle = new JLabel("<html><div style='width:215px;'>Ứng dụng Desktop Java Swing — Nhắn tin riêng ngoại tuyến qua TCP Socket + JSON và PostgreSQL.</div></html>");
+        JLabel subtitle = new JLabel(
+                "<html><div style='width:220px;'>Ứng dụng Desktop Java Swing — Xác thực tài khoản và nhắn tin qua máy chủ TCP Socket + JSON và PostgreSQL.</div></html>"
+        );
         subtitle.setForeground(new Color(0xCBD5E1));
         subtitle.setFont(subtitle.getFont().deriveFont(13f));
         subtitle.setAlignmentX(LEFT_ALIGNMENT);
@@ -58,26 +65,22 @@ public final class MockLoginFrame extends JFrame {
         sep.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
         sep.setAlignmentX(LEFT_ALIGNMENT);
 
-        JLabel demoTitle = new JLabel("Tài khoản demo cục bộ (không kiểm tra MK)");
-        demoTitle.setForeground(Color.WHITE);
-        demoTitle.setFont(demoTitle.getFont().deriveFont(Font.BOLD, 12.5f));
-        demoTitle.setAlignmentX(LEFT_ALIGNMENT);
+        JLabel authTitle = new JLabel("Xác thực phiên làm việc");
+        authTitle.setForeground(Color.WHITE);
+        authTitle.setFont(authTitle.getFont().deriveFont(Font.BOLD, 12.5f));
+        authTitle.setAlignmentX(LEFT_ALIGNMENT);
 
-        JLabel demoInfo = new JLabel(
-            "<html><div style='width:220px; line-height:1.45;'>"
-            + "• <b>Người dùng A:</b> <code>nguyenvanan</code><br>"
-            + "  Nguyễn Văn An (bạn của Bích Ngọc)<br><br>"
-            + "• <b>Người dùng B:</b> <code>tranthibich</code><br>"
-            + "  Trần Thị Bích Ngọc (bạn của Văn An)<br><br>"
-            + "• <b>Quản trị:</b> <code>admin</code><br>"
-            + "  Mở giao diện ChatSystem Admin<br><br>"
-            + "<i>Máy chủ TCP: <code>" + this.tcpClient.endpoint() + "</code></i><br>"
-            + "<i>Bạn bè và lời mời kết bạn dùng PostgreSQL.</i>"
+        JLabel authInfo = new JLabel(
+            "<html><div style='width:220px; line-height:1.5;'>"
+            + "• Nhập tên đăng nhập và mật khẩu đã đăng ký trong PostgreSQL.<br><br>"
+            + "• Máy chủ kiểm tra mã băm mật khẩu (PBKDF2) và trạng thái khóa tài khoản trước khi cấp phiên đăng nhập.<br><br>"
+            + "• Chưa có tài khoản? Nhấn <b>Đăng ký tài khoản</b> để tạo tài khoản mới.<br><br>"
+            + "<i>Máy chủ TCP: <code>" + this.tcpClient.endpoint() + "</code></i>"
             + "</div></html>"
         );
-        demoInfo.setForeground(new Color(0x9CA3AF));
-        demoInfo.setFont(demoInfo.getFont().deriveFont(12f));
-        demoInfo.setAlignmentX(LEFT_ALIGNMENT);
+        authInfo.setForeground(new Color(0x9CA3AF));
+        authInfo.setFont(authInfo.getFont().deriveFont(12f));
+        authInfo.setAlignmentX(LEFT_ALIGNMENT);
 
         brandStack.add(title);
         brandStack.add(Box.createVerticalStrut(10));
@@ -85,12 +88,12 @@ public final class MockLoginFrame extends JFrame {
         brandStack.add(Box.createVerticalStrut(20));
         brandStack.add(sep);
         brandStack.add(Box.createVerticalStrut(18));
-        brandStack.add(demoTitle);
+        brandStack.add(authTitle);
         brandStack.add(Box.createVerticalStrut(10));
-        brandStack.add(demoInfo);
+        brandStack.add(authInfo);
         left.add(brandStack, BorderLayout.NORTH);
 
-        JLabel footerNote = new JLabel("Demo cục bộ · Swing + TCP JSON");
+        JLabel footerNote = new JLabel("Swing + Spring Boot TCP JSON + PostgreSQL");
         footerNote.setForeground(new Color(0x9CA3AF));
         footerNote.setFont(footerNote.getFont().deriveFont(11f));
         left.add(footerNote, BorderLayout.SOUTH);
@@ -105,26 +108,26 @@ public final class MockLoginFrame extends JFrame {
         card.setBackground(Color.WHITE);
         card.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(Ui.BORDER, 1, true),
-            BorderFactory.createEmptyBorder(24, 28, 22, 28)
+            BorderFactory.createEmptyBorder(26, 28, 24, 28)
         ));
 
-        JLabel formHeading = new JLabel("Chọn tài khoản demo cục bộ");
+        JLabel formHeading = new JLabel("Đăng nhập hệ thống");
         formHeading.setFont(formHeading.getFont().deriveFont(Font.BOLD, 22));
         formHeading.setForeground(Ui.TEXT);
         formHeading.setAlignmentX(LEFT_ALIGNMENT);
 
-        JLabel formSub = new JLabel("Chọn User A hoặc User B (đã kết bạn trong PostgreSQL) để thử nhắn tin ngoại tuyến");
+        JLabel formSub = new JLabel("Đăng nhập bằng tên đăng nhập và mật khẩu để bắt đầu phiên đã xác thực");
         formSub.setForeground(Ui.MUTED);
         formSub.setFont(formSub.getFont().deriveFont(12.5f));
         formSub.setAlignmentX(LEFT_ALIGNMENT);
 
-        usernameField.setText(ChatData.CURRENT_USERNAME);
+        usernameField.setText("");
         usernameField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
         usernameField.setPreferredSize(new Dimension(460, 40));
         usernameField.setAlignmentX(LEFT_ALIGNMENT);
 
-        passwordField.setText("UserDemo#2026");
-        passwordField.putClientProperty("JTextField.placeholderText", "Mật khẩu demo cục bộ");
+        passwordField.setText("");
+        passwordField.putClientProperty("JTextField.placeholderText", "Nhập mật khẩu tài khoản");
         passwordField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
         passwordField.setPreferredSize(new Dimension(460, 40));
         passwordField.setAlignmentX(LEFT_ALIGNMENT);
@@ -133,7 +136,7 @@ public final class MockLoginFrame extends JFrame {
         userLbl.setFont(userLbl.getFont().deriveFont(Font.BOLD, 13f));
         userLbl.setAlignmentX(LEFT_ALIGNMENT);
 
-        JLabel passLbl = new JLabel("Mật khẩu (demo cục bộ)");
+        JLabel passLbl = new JLabel("Mật khẩu");
         passLbl.setFont(passLbl.getFont().deriveFont(Font.BOLD, 13f));
         passLbl.setAlignmentX(LEFT_ALIGNMENT);
 
@@ -141,28 +144,11 @@ public final class MockLoginFrame extends JFrame {
         feedbackLabel.setFont(feedbackLabel.getFont().deriveFont(12f));
         feedbackLabel.setAlignmentX(LEFT_ALIGNMENT);
 
-        JPanel quickLaunchRow = new JPanel(new GridLayout(1, 3, 8, 0));
-        quickLaunchRow.setOpaque(false);
-        quickLaunchRow.setAlignmentX(LEFT_ALIGNMENT);
-        JButton openUserA = Ui.button("Mở User A (An)", () -> loginAs("nguyenvanan"));
-        JButton openUserB = Ui.button("Mở User B (Ngọc)", () -> loginAs("tranthibich"));
-        JButton fillAdmin = Ui.button("Điền ADMIN", () -> {
-            usernameField.setText("admin");
-            passwordField.setText("AdminDemo#2026");
-            feedbackLabel.setText(" ");
-        });
-        quickLaunchRow.add(openUserA);
-        quickLaunchRow.add(openUserB);
-        quickLaunchRow.add(fillAdmin);
-        quickLaunchRow.setPreferredSize(new Dimension(500, 42));
-        quickLaunchRow.setMinimumSize(new Dimension(500, 42));
-        quickLaunchRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
-
         JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         actionRow.setOpaque(false);
         actionRow.setAlignmentX(LEFT_ALIGNMENT);
-        JButton loginBtn = Ui.primaryButton("Đăng nhập", this::handleLogin);
-        JButton registerBtn = Ui.button("Đăng ký / Quên mật khẩu", this::openRegistrationTab);
+        loginBtn = Ui.primaryButton("Đăng nhập", this::handleLogin);
+        registerBtn = Ui.button("Đăng ký tài khoản", this::openRegistrationDialog);
         actionRow.add(loginBtn);
         actionRow.add(registerBtn);
         actionRow.setPreferredSize(new Dimension(500, 46));
@@ -175,19 +161,17 @@ public final class MockLoginFrame extends JFrame {
         card.add(formHeading);
         card.add(Box.createVerticalStrut(4));
         card.add(formSub);
-        card.add(Box.createVerticalStrut(18));
+        card.add(Box.createVerticalStrut(20));
         card.add(userLbl);
         card.add(Box.createVerticalStrut(6));
         card.add(usernameField);
-        card.add(Box.createVerticalStrut(12));
+        card.add(Box.createVerticalStrut(14));
         card.add(passLbl);
         card.add(Box.createVerticalStrut(6));
         card.add(passwordField);
-        card.add(Box.createVerticalStrut(8));
+        card.add(Box.createVerticalStrut(10));
         card.add(feedbackLabel);
-        card.add(Box.createVerticalStrut(8));
-        card.add(quickLaunchRow);
-        card.add(Box.createVerticalStrut(14));
+        card.add(Box.createVerticalStrut(16));
         card.add(actionRow);
 
         GridBagConstraints gbc = new GridBagConstraints();
@@ -201,41 +185,103 @@ public final class MockLoginFrame extends JFrame {
         getRootPane().setDefaultButton(loginBtn);
     }
 
-    /**
-     * Local demo routing based on username:
-     * {@code admin} opens {@code AdminMainFrame}; other non-empty usernames open {@link UserApp}
-     * with that user's session profile (e.g. {@code nguyenvanan} as A, {@code tranthibich} as B).
-     */
-    boolean loginAs(String rawUsername) {
-        String username = rawUsername == null ? "" : rawUsername.strip().replace("@", "").toLowerCase(Locale.ROOT);
+    void handleLogin() {
+        String username = usernameField.getText() == null ? "" : usernameField.getText().strip().replace("@", "");
+        char[] passChars = passwordField.getPassword();
+        String password = new String(passChars);
+        Arrays.fill(passChars, '\0');
+
         if (username.isEmpty()) {
-            feedbackLabel.setText("Vui lòng nhập tên đăng nhập mẫu (VD: nguyenvanan, tranthibich hoặc admin).");
-            return false;
+            setFeedback("Vui lòng nhập tên đăng nhập.", Ui.DANGER);
+            usernameField.requestFocusInWindow();
+            return;
         }
-        if ("admin".equals(username)) {
+        if (password.isEmpty()) {
+            setFeedback("Vui lòng nhập mật khẩu.", Ui.DANGER);
+            passwordField.requestFocusInWindow();
+            return;
+        }
+
+        loginBtn.setEnabled(false);
+        registerBtn.setEnabled(false);
+        setFeedback("Đang xác thực với máy chủ TCP (" + tcpClient.endpoint() + ")...", Ui.MUTED);
+
+        new SwingWorker<DirectMessageTcpClient.AuthenticatedAccountPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.AuthenticatedAccountPayload doInBackground() throws Exception {
+                return tcpClient.login(username, password);
+            }
+
+            @Override
+            protected void done() {
+                loginBtn.setEnabled(true);
+                registerBtn.setEnabled(true);
+                try {
+                    DirectMessageTcpClient.AuthenticatedAccountPayload payload = get();
+                    passwordField.setText("");
+                    openAuthenticatedWorkspace(payload);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setFeedback("Yêu cầu đăng nhập bị gián đoạn.", Ui.DANGER);
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = cause.getMessage();
+                    if (msg == null || msg.isBlank()) {
+                        msg = "Không thể đăng nhập. Vui lòng thử lại.";
+                    }
+                    setFeedback(msg, Ui.DANGER);
+                }
+            }
+        }.execute();
+    }
+
+    private void openAuthenticatedWorkspace(DirectMessageTcpClient.AuthenticatedAccountPayload payload) {
+        DirectMessageTcpClient authenticatedClient = tcpClient.withSessionToken(payload.sessionToken());
+        UserSessionProfile profile = UserSessionProfile.fromAuthenticatedPayload(payload);
+
+        if ("ADMIN".equalsIgnoreCase(payload.role())) {
             if (launchAdminWorkspace(this)) {
                 dispose();
-                return true;
+            } else {
+                setFeedback("Xác thực ADMIN thành công (@" + payload.username() + "), nhưng phân hệ Admin chưa có trên classpath.", Ui.WARNING);
             }
-            return false;
+            return;
         }
-        UserSessionProfile profile = UserSessionProfile.forUsername(username);
-        UserApp userApp = new UserApp(profile, tcpClient);
+
+        UserApp userApp = new UserApp(profile, authenticatedClient);
+        this.openedUserApp = userApp;
         userApp.setVisible(true);
         dispose();
-        return true;
     }
 
-    private void handleLogin() {
-        loginAs(usernameField.getText());
+    private void openRegistrationDialog() {
+        JDialog dialog = new JDialog(this, "ChatSystem — Đăng ký tài khoản mới", Dialog.ModalityType.APPLICATION_MODAL);
+        JComponent regForm = AccountPanel.createStandaloneRegistrationPanel(tcpClient, created -> {
+            usernameField.setText(created.username());
+            passwordField.setText("");
+            setFeedback("Đăng ký thành công @" + created.username() + ". Nhập mật khẩu để đăng nhập.", Ui.SUCCESS);
+        });
+        JPanel wrapper = new JPanel(new BorderLayout(0, 8));
+        wrapper.setBackground(Color.WHITE);
+        wrapper.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
+        wrapper.add(regForm, BorderLayout.CENTER);
+        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 4));
+        bottom.setBackground(Color.WHITE);
+        bottom.add(Ui.button("Quay lại đăng nhập", dialog::dispose));
+        wrapper.add(bottom, BorderLayout.SOUTH);
+
+        dialog.setContentPane(wrapper);
+        dialog.setSize(680, 620);
+        dialog.setMinimumSize(new Dimension(620, 560));
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
     }
 
-    private void openRegistrationTab() {
-        UserApp userApp = new UserApp(UserSessionProfile.DEMO_USER, tcpClient);
-        userApp.account.tabs.setSelectedIndex(1);
-        userApp.showPage("Tài khoản");
-        userApp.setVisible(true);
-        dispose();
+    private void setFeedback(String message, Color color) {
+        feedbackLabel.setForeground(color);
+        feedbackLabel.setText("<html><div style='width:440px;'>"
+                + message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                + "</div></html>");
     }
 
     /**
