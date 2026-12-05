@@ -65,6 +65,11 @@ final class AccountPanel extends JPanel {
     JLabel changePasswordStatusLabel;
     JButton changePasswordSubmitBtn;
 
+    // Forgot-password form controls (package-private for UI verification)
+    JTextField forgotEmailField;
+    JLabel forgotStatusLabel;
+    JButton forgotSubmitBtn;
+
     AccountPanel(Runnable openChat, Runnable openAdmin) {
         this(UserSessionProfile.DEMO_USER, false, DirectMessageTcpClient.fromEnvironment(), null, openChat, openAdmin);
     }
@@ -103,7 +108,7 @@ final class AccountPanel extends JPanel {
         if (!signedInSettingsOnly) {
             tabs.addTab("Đăng nhập", loginPanel(openChat, openAdmin));
             tabs.addTab("Đăng ký", registerPanel(null));
-            tabs.addTab("Quên mật khẩu", forgotPassword());
+            tabs.addTab("Quên mật khẩu", forgotPasswordPanel(null));
         }
 
         tabs.addTab("Thông tin cá nhân", profilePanel(activeSession));
@@ -675,28 +680,91 @@ final class AccountPanel extends JPanel {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
-    private JPanel forgotPassword() {
+    static JComponent createStandaloneForgotPasswordPanel(
+            DirectMessageTcpClient client,
+            Consumer<String> onSent
+    ) {
+        AccountPanel holder = new AccountPanel(
+                UserSessionProfile.DEMO_USER,
+                true,
+                client,
+                null,
+                () -> {},
+                () -> {}
+        );
+        return holder.forgotPasswordPanel(onSent);
+    }
+
+    private JPanel forgotPasswordPanel(Consumer<String> onSent) {
         JPanel p = Ui.form();
-        JTextField emailField = Ui.input("Nhập địa chỉ email đã đăng ký");
-        Ui.field(p, 0, "Email khôi phục", emailField);
+        forgotEmailField = Ui.input("Nhập địa chỉ email đã đăng ký");
+        Ui.field(p, 0, "Email khôi phục *", forgotEmailField);
+
         JLabel hint = new JLabel(
-            "<html>Hệ thống sẽ tạo mật khẩu mới ngẫu nhiên và gửi đến địa chỉ email đã đăng ký của bạn.</html>"
+            "<html><div style='width:330px;'>Máy chủ sẽ tạo mật khẩu ngẫu nhiên và gửi đến địa chỉ email đã đăng ký. "
+                + "Nếu gửi email thất bại, mật khẩu hiện tại của bạn vẫn giữ nguyên.</div></html>"
         );
         hint.setForeground(Ui.MUTED);
         Ui.field(p, 1, "Lưu ý", hint);
-        JButton sendBtn = Ui.primaryButton("Gửi mật khẩu mới qua email", () -> {
-            String email = emailField.getText().strip();
-            String target = email.isEmpty() ? "email đã đăng ký" : "email " + email;
-            JOptionPane.showMessageDialog(
-                this,
-                "Mô phỏng Phiên bản 1 (giao diện mẫu): Hệ thống sẽ tạo mật khẩu mới ngẫu nhiên và gửi tới "
-                    + target + ".\nChưa kết nối máy chủ gửi email thật ở phiên bản này.",
-                "Phiên bản 1 — Mô phỏng khôi phục mật khẩu",
-                JOptionPane.INFORMATION_MESSAGE
-            );
-        });
-        Ui.field(p, 2, "", sendBtn);
+
+        forgotStatusLabel = new JLabel(
+                "<html><div style='width:330px;'>Gửi yêu cầu khôi phục mật khẩu qua máy chủ TCP ("
+                        + escapeHtml(tcpClient.endpoint()) + ").</div></html>"
+        );
+        forgotStatusLabel.setForeground(Ui.MUTED);
+        Ui.field(p, 2, "Trạng thái", forgotStatusLabel);
+
+        forgotSubmitBtn = Ui.primaryButton("Gửi mật khẩu mới qua email", () -> submitForgotPassword(onSent));
+        forgotSubmitBtn.setPreferredSize(new Dimension(Math.max(220, forgotSubmitBtn.getPreferredSize().width + 20), 40));
+        forgotEmailField.addActionListener(e -> submitForgotPassword(onSent));
+        Ui.field(p, 3, "", Ui.row(forgotSubmitBtn));
         return p;
+    }
+
+    void submitForgotPassword(Consumer<String> onSent) {
+        String email = forgotEmailField.getText() == null ? "" : forgotEmailField.getText().strip();
+        if (email.isEmpty()) {
+            setForgotStatus("Vui lòng nhập địa chỉ email đã đăng ký.", Ui.DANGER);
+            return;
+        }
+        if (email.length() > 254 || !EMAIL_PATTERN.matcher(email).matches()) {
+            setForgotStatus("Địa chỉ email không hợp lệ.", Ui.DANGER);
+            return;
+        }
+
+        forgotSubmitBtn.setEnabled(false);
+        setForgotStatus("Đang tạo mật khẩu mới và gửi email qua máy chủ TCP (" + tcpClient.endpoint() + ")...", Ui.MUTED);
+
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return tcpClient.forgotPassword(email);
+            }
+
+            @Override
+            protected void done() {
+                forgotSubmitBtn.setEnabled(true);
+                try {
+                    String msg = get();
+                    setForgotStatus(msg, Ui.SUCCESS);
+                    if (onSent != null) {
+                        onSent.accept(email);
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setForgotStatus("Yêu cầu khôi phục mật khẩu bị gián đoạn.", Ui.DANGER);
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = cause.getMessage();
+                    setForgotStatus((msg == null || msg.isBlank()) ? "Không thể khôi phục mật khẩu. Vui lòng thử lại." : msg, Ui.DANGER);
+                }
+            }
+        }.execute();
+    }
+
+    private void setForgotStatus(String message, Color color) {
+        forgotStatusLabel.setForeground(color);
+        forgotStatusLabel.setText("<html><div style='width:330px;'>" + escapeHtml(message) + "</div></html>");
     }
 
     private JPanel loginPanel(Runnable openChat, Runnable openAdmin) {

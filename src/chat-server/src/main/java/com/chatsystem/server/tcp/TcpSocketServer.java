@@ -10,6 +10,8 @@ import com.chatsystem.server.service.AuthService;
 import com.chatsystem.server.service.AuthService.AuthException;
 import com.chatsystem.server.service.AuthService.LoginResult;
 import com.chatsystem.server.service.DirectMessageService;
+import com.chatsystem.server.service.ForgotPasswordService;
+import com.chatsystem.server.service.ForgotPasswordService.ForgotPasswordException;
 import com.chatsystem.server.service.PresenceService;
 import com.chatsystem.server.service.UserProfileService;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
@@ -67,6 +69,7 @@ public class TcpSocketServer implements SmartLifecycle {
     private final AuthService authService;
     private final PresenceService presenceService;
     private final UserProfileService userProfileService;
+    private final ForgotPasswordService forgotPasswordService;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
@@ -85,6 +88,7 @@ public class TcpSocketServer implements SmartLifecycle {
             AuthService authService,
             PresenceService presenceService,
             UserProfileService userProfileService,
+            ForgotPasswordService forgotPasswordService,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
@@ -96,6 +100,7 @@ public class TcpSocketServer implements SmartLifecycle {
         this.authService = authService;
         this.presenceService = presenceService;
         this.userProfileService = userProfileService;
+        this.forgotPasswordService = forgotPasswordService;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
@@ -190,6 +195,7 @@ public class TcpSocketServer implements SmartLifecycle {
                 case "PING" -> okResponse("PONG");
                 case "REGISTER" -> handleRegister(root);
                 case "LOGIN" -> handleLogin(root, context);
+                case "FORGOT_PASSWORD" -> handleForgotPassword(root);
                 case "LOGOUT" -> handleLogout(root, context);
                 case "VALIDATE_SESSION" -> handleValidateSession(root, context);
                 case "RECORD_APP_OPEN" -> handleRecordAppOpen(root, context);
@@ -209,6 +215,10 @@ public class TcpSocketServer implements SmartLifecycle {
             resp.put("errorCode", ex.errorCode());
             return resp;
         } catch (ProfileException ex) {
+            Map<String, Object> resp = errorResponse(resultTypeFor(type), ex.getMessage());
+            resp.put("errorCode", ex.errorCode());
+            return resp;
+        } catch (ForgotPasswordException ex) {
             Map<String, Object> resp = errorResponse(resultTypeFor(type), ex.getMessage());
             resp.put("errorCode", ex.errorCode());
             return resp;
@@ -434,6 +444,14 @@ public class TcpSocketServer implements SmartLifecycle {
         return resp;
     }
 
+    private Map<String, Object> handleForgotPassword(JsonNode root) {
+        String email = root.path("email").asText("");
+        forgotPasswordService.resetPasswordByEmail(email);
+        Map<String, Object> resp = okResponse("FORGOT_PASSWORD_RESULT");
+        resp.put("message", "Đã tạo mật khẩu mới và gửi đến địa chỉ email đã đăng ký. Vui lòng kiểm tra hộp thư của bạn.");
+        return resp;
+    }
+
     private static void rejectCrossUserTargeting(JsonNode root, RegisteredUserDto actingUser) {
         if (root.has("userId") && !root.get("userId").isNull()) {
             long requestedId = root.get("userId").asLong(-1L);
@@ -537,6 +555,7 @@ public class TcpSocketServer implements SmartLifecycle {
         return switch (requestType) {
             case "REGISTER" -> "REGISTER_RESULT";
             case "LOGIN" -> "LOGIN_RESULT";
+            case "FORGOT_PASSWORD" -> "FORGOT_PASSWORD_RESULT";
             case "LOGOUT" -> "LOGOUT_RESULT";
             case "VALIDATE_SESSION" -> "SESSION_RESULT";
             case "RECORD_APP_OPEN" -> "RECORD_APP_OPEN_RESULT";

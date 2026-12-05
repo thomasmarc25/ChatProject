@@ -557,6 +557,23 @@ public final class DirectMessageTcpClient {
         }
     }
 
+    /**
+     * Triggers server-side random password generation and SMTP delivery to the registered email.
+     * Uses a longer socket read timeout (15s) to accommodate external SMTP handshakes.
+     */
+    public String forgotPassword(String email) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "FORGOT_PASSWORD");
+        req.put("email", email);
+
+        JsonNode resp = sendJsonRequest(req, 15_000);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể khôi phục mật khẩu.");
+            throw new IOException(err);
+        }
+        return resp.path("message").asText("Đã tạo mật khẩu mới và gửi đến địa chỉ email đã đăng ký.");
+    }
+
     public DirectMessagePayload sendDirectMessage(String senderUsername, String receiverUsername, String content)
             throws IOException {
         Map<String, Object> req = new LinkedHashMap<>();
@@ -609,9 +626,13 @@ public final class DirectMessageTcpClient {
     }
 
     private JsonNode sendJsonRequest(Map<String, Object> payload) throws IOException {
+        return sendJsonRequest(payload, READ_TIMEOUT_MS);
+    }
+
+    private JsonNode sendJsonRequest(Map<String, Object> payload, int readTimeoutMs) throws IOException {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
-            socket.setSoTimeout(READ_TIMEOUT_MS);
+            socket.setSoTimeout(readTimeoutMs > 0 ? readTimeoutMs : READ_TIMEOUT_MS);
 
             BufferedWriter writer = new BufferedWriter(
                     new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));

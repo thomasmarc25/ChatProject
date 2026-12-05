@@ -19,6 +19,7 @@ public final class MockLoginFrame extends JFrame {
     final JLabel feedbackLabel = new JLabel(" ");
     final JButton loginBtn;
     final JButton registerBtn;
+    final JButton forgotBtn;
     private final DirectMessageTcpClient tcpClient;
     volatile UserApp openedUserApp;
     volatile JFrame openedAdminFrame;
@@ -150,8 +151,10 @@ public final class MockLoginFrame extends JFrame {
         actionRow.setAlignmentX(LEFT_ALIGNMENT);
         loginBtn = Ui.primaryButton("Đăng nhập", this::handleLogin);
         registerBtn = Ui.button("Đăng ký tài khoản", this::openRegistrationDialog);
+        forgotBtn = Ui.button("Quên mật khẩu", this::openForgotPasswordDialog);
         actionRow.add(loginBtn);
         actionRow.add(registerBtn);
+        actionRow.add(forgotBtn);
         actionRow.setPreferredSize(new Dimension(500, 46));
         actionRow.setMinimumSize(new Dimension(500, 46));
         actionRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
@@ -205,6 +208,7 @@ public final class MockLoginFrame extends JFrame {
 
         loginBtn.setEnabled(false);
         registerBtn.setEnabled(false);
+        forgotBtn.setEnabled(false);
         setFeedback("Đang xác thực với máy chủ TCP (" + tcpClient.endpoint() + ")...", Ui.MUTED);
 
         new SwingWorker<DirectMessageTcpClient.AuthenticatedAccountPayload, Void>() {
@@ -217,6 +221,7 @@ public final class MockLoginFrame extends JFrame {
             protected void done() {
                 loginBtn.setEnabled(true);
                 registerBtn.setEnabled(true);
+                forgotBtn.setEnabled(true);
                 try {
                     DirectMessageTcpClient.AuthenticatedAccountPayload payload = get();
                     passwordField.setText("");
@@ -289,6 +294,28 @@ public final class MockLoginFrame extends JFrame {
         dialog.setContentPane(wrapper);
         dialog.setSize(680, 620);
         dialog.setMinimumSize(new Dimension(620, 560));
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void openForgotPasswordDialog() {
+        JDialog dialog = new JDialog(this, "ChatSystem — Quên mật khẩu", Dialog.ModalityType.APPLICATION_MODAL);
+        JComponent forgotForm = AccountPanel.createStandaloneForgotPasswordPanel(tcpClient, sentEmail -> {
+            passwordField.setText("");
+            setFeedback("Đã gửi mật khẩu mới đến " + sentEmail + ". Vui lòng kiểm tra hộp thư để đăng nhập.", Ui.SUCCESS);
+        });
+        JPanel wrapper = new JPanel(new BorderLayout(0, 8));
+        wrapper.setBackground(Color.WHITE);
+        wrapper.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
+        wrapper.add(forgotForm, BorderLayout.CENTER);
+        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 4));
+        bottom.setBackground(Color.WHITE);
+        bottom.add(Ui.button("Quay lại đăng nhập", dialog::dispose));
+        wrapper.add(bottom, BorderLayout.SOUTH);
+
+        dialog.setContentPane(wrapper);
+        dialog.setSize(680, 420);
+        dialog.setMinimumSize(new Dimension(620, 380));
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
     }

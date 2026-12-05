@@ -253,6 +253,30 @@ public class UserAccountRepository {
         return rows.stream().findFirst();
     }
 
+    public Optional<AuthUserRecord> findActiveByEmailIgnoreCase(String email) {
+        List<AuthUserRecord> rows = jdbcTemplate.query(
+                """
+                SELECT id,
+                       username,
+                       password_hash,
+                       full_name,
+                       email,
+                       address,
+                       date_of_birth,
+                       gender,
+                       role,
+                       is_locked,
+                       created_at
+                FROM users
+                WHERE LOWER(email) = LOWER(?)
+                  AND deleted_at IS NULL
+                """,
+                UserAccountRepository::mapAuthUser,
+                email
+        );
+        return rows.stream().findFirst();
+    }
+
     public Optional<AuthUserRecord> findActiveById(long userId) {
         List<AuthUserRecord> rows = jdbcTemplate.query(
                 """

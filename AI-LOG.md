@@ -2835,3 +2835,56 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `change_password_success.png`.
    - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL database using a dedicated test account (wrong current password -> unchanged, valid change -> old password rejected, new password succeeds).
+
+---
+
+## Entry 38 — Forgot-Password Flow with Server Random Password Generation and Runtime SMTP Delivery (Prompt 09)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 09 received: `2026-12-05 23:40:18 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-05 23:40:33 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 09 (2026-12-05 23:40:18 +07:00) — Verbatim:**
+     ```text
+     Implement the assignment's forgot-password flow from the existing Swing form. Generate a random password on the server and deliver it to the account's registered email. Read SMTP settings from runtime configuration. Handle mail failures without locking the user out and keep passwords out of logs. Verify the successful flow with a test mailbox if available, and explicitly report whether a real email was received.
+     ```
+4. **Purpose:**
+   - Implement server-side forgot-password recovery (`FORGOT_PASSWORD` -> `FORGOT_PASSWORD_RESULT`) wired to the existing Swing `"Quên mật khẩu"` form (and accessible directly from `MockLoginFrame`), generating a random password via `SecureRandom`, delivering it via runtime-configured SMTP (`spring-boot-starter-mail`), rolling back the PostgreSQL `password_hash` update on any mail failure so the user is never locked out, keeping passwords out of logs and TCP responses, and verifying with a local loopback SMTP test mailbox.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/pom.xml`: added `org.springframework.boot:spring-boot-starter-mail`.
+     - Updated `src/chat-server/src/main/resources/application.properties`: added runtime environment-driven SMTP properties (`chat.mail.host`, `port`, `username`, `password`, `from`, `auth`, `starttls`, `ssl`, `connect-timeout-ms`, `read-timeout-ms`) reading `CHAT_SMTP_*` / `SPRING_MAIL_*` with no hardcoded credentials.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/UserAccountRepository.java`: added `findActiveByEmailIgnoreCase(String email)` (`WHERE LOWER(email) = LOWER(?) AND deleted_at IS NULL`).
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/mail/PasswordResetMailSender.java` & `SmtpPasswordResetMailSender.java`: builds `JavaMailSenderImpl` lazily from runtime `chat.mail.*` settings so `chat-server` boots normally even when SMTP is not yet configured; supports SMTP auth, STARTTLS, SSL, and authless loopback test SMTP; never logs credentials or passwords.
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/service/ForgotPasswordService.java`: `@Transactional(rollbackFor = Exception.class)` service that validates email format, looks up the active account, rejects locked accounts, verifies SMTP configuration (`MAIL_NOT_CONFIGURED`), generates a 12-character random temporary password via `SecureRandom` (upper/lower/digit/symbol), updates `users.password_hash` with a freshly salted PBKDF2-HMAC-SHA256 hash, delivers the temporary password via `PasswordResetMailSender`, and throws `ForgotPasswordException("MAIL_DELIVERY_FAILED", ...)` on any mail error so Spring rolls back the DB update and the user's previous password remains valid (preventing lockout). Never logs plaintext passwords or hashes.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ForgotPasswordService` and `FORGOT_PASSWORD` -> `FORGOT_PASSWORD_RESULT` (never returns the generated password in the TCP JSON response) and mapped `ForgotPasswordException` error responses cleanly.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/ForgotPasswordServiceTest.java` (4 JUnit 5 tests covering email delivery + PBKDF2 update, mail failure throwing exception for transactional rollback, missing SMTP config leaving DB untouched, and locked account rejection) and updated `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java` constructor wiring.
+   - **User Swing client (`src/chat-user/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `sendJsonRequest(payload, readTimeoutMs)` overload and `forgotPassword(String email)` using a 15-second read timeout.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/AccountPanel.java`: connected the existing `"Quên mật khẩu"` tab (`forgotPasswordPanel`, `submitForgotPassword`, package-private form controls) to `DirectMessageTcpClient.forgotPassword(email)` via `SwingWorker`, added `createStandaloneForgotPasswordPanel(client, onSent)`, and wrapped guidance/status HTML cleanly for both tab and modal dialog widths.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/MockLoginFrame.java`: added `"Quên mật khẩu"` button (`forgotBtn`) on the login card opening a `680x420` modal dialog hosting `AccountPanel.createStandaloneForgotPasswordPanel(...)`.
+   - **Updated `AI-LOG.md` (`Entry 38`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, test end-to-end with a real external SMTP server/mailbox (e.g., Gmail App Password or Mailtrap) using runtime environment variables to verify real external email delivery, inspect all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `forgot_password_mail_fail.png`, `forgot_password_success.png`, and `forgot_password_dialog.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `15.201 s`, 21 main Java files + 10 test files; 20/20 JUnit tests passed including `ForgotPasswordServiceTest` 4/4)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.975 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.213 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55449` loaded with `script/01_schema.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19098`, real Swing `AccountPanel` `"Quên mật khẩu"` tab & standalone dialog):**
+     - **SETUP:** Registered dedicated test account `@forgot01` (`forgot01@testmailbox.local`, `OldPass#2026`).
+     - **PASS [Case 1 — SMTP Mail Failure Rollback / No Lockout]:** With `CHAT_SMTP_HOST=127.0.0.1`, `CHAT_SMTP_PORT=25999` (unreachable), submitting `forgot01@testmailbox.local` showed red Vietnamese rollback feedback, PostgreSQL `password_hash` remained unchanged, and `OldPass#2026` still logged in successfully.
+     - **PASS [Case 2 — Successful Delivery to Local Loopback SMTP Test Mailbox]:** With `CHAT_SMTP_HOST=127.0.0.1`, `CHAT_SMTP_PORT=25250` pointing to an in-process RFC 5321 loopback test SMTP server, Spring `JavaMailSenderImpl` delivered 1 real MIME email (`from=<no-reply@chatsystem.local>`, `rcpt=<forgot01@testmailbox.local>`, `1124 bytes`). Extracting the 12-character temporary password from the delivered email confirmed: PostgreSQL `password_hash` changed, `OldPass#2026` login failed (`"Tên đăng nhập hoặc mật khẩu không chính xác."`), and the emailed temporary password logged in successfully as `forgot01 (USER)`.
+     - **PASS [Case 3 — Log Leak Check]:** Automated scan of server stdout logs from both Case 1 and Case 2 confirmed neither `OldPass#2026` nor the generated temporary password appeared anywhere in server logs.
+     - **Explicit External Email Disclosure:** Automated E2E verification delivered a real SMTP MIME message to a **local loopback test SMTP mailbox (`127.0.0.1:25250`)**; **no real external email inbox (e.g., Gmail/Outlook/Mailtrap)** was sent or received by the agent.
+     - Temporary PostgreSQL 18 cluster and test server processes were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `forgot_password_mail_fail.png`, `forgot_password_success.png`, and `forgot_password_dialog.png` (refined label wrap width to `330px` and dialog size to `680x420` after initial visual inspection).
+   - **Pending Student Checks:** Manual Windows test with Trọng's own runtime SMTP configuration (`CHAT_SMTP_*`) to confirm a real email arrives in an actual test mailbox / personal inbox.
