@@ -287,7 +287,10 @@ public class SidebarPanel extends JPanel {
     private void handleLogout() {
         DirectMessageTcpClient activeClient = this.tcpClient;
         DirectMessageTcpClient cleanClient = activeClient.withoutSession();
-        if (activeClient.isAuthenticated()) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        if (owner instanceof com.chatsystem.admin.ui.AdminMainFrame adminFrame) {
+            adminFrame.closeSessionNow(false);
+        } else if (activeClient.isAuthenticated()) {
             new SwingWorker<Void, Void>() {
                 @Override
                 protected Void doInBackground() {
@@ -300,7 +303,6 @@ public class SidebarPanel extends JPanel {
                 }
             }.execute();
         }
-        Window owner = SwingUtilities.getWindowAncestor(this);
         MockLoginFrame loginFrame = new MockLoginFrame(cleanClient);
         loginFrame.setVisible(true);
         if (owner != null) {

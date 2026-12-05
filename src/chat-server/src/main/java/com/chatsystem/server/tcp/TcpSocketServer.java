@@ -1,6 +1,7 @@
 package com.chatsystem.server.tcp;
 
 import com.chatsystem.server.dto.DirectMessageDto;
+import com.chatsystem.server.dto.FriendPresenceDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.repository.AppOpenEventRepository.AppOpenRecord;
 import com.chatsystem.server.service.AccountRegistrationService;
@@ -9,10 +10,12 @@ import com.chatsystem.server.service.AuthService;
 import com.chatsystem.server.service.AuthService.AuthException;
 import com.chatsystem.server.service.AuthService.LoginResult;
 import com.chatsystem.server.service.DirectMessageService;
+import com.chatsystem.server.service.PresenceService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
@@ -26,6 +29,7 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,47 +41,61 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Line-delimited JSON TCP socket server (no WebSocket, no HTTP).
  * Supports public health checks ({@code PING}), account registration ({@code REGISTER}),
  * real username/password authentication ({@code LOGIN}, {@code LOGOUT}, {@code VALIDATE_SESSION}),
- * and authenticated private direct messaging ({@code SEND_DIRECT_MESSAGE}, {@code GET_DIRECT_MESSAGES}).
+ * app-open tracking ({@code RECORD_APP_OPEN}), live presence channels and queries
+ * ({@code ATTACH_PRESENCE}, {@code HEARTBEAT}, {@code GET_PRESENCE}, {@code GET_FRIENDS_PRESENCE}),
+ * centralized admin authorization ({@code ADMIN_*}), and authenticated private direct messaging
+ * ({@code SEND_DIRECT_MESSAGE}, {@code GET_DIRECT_MESSAGES}).
  */
 @Component
 public class TcpSocketServer implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(TcpSocketServer.class);
+    private static final int DEFAULT_RPC_TIMEOUT_MS = 15_000;
+    private static final int DEFAULT_PRESENCE_TIMEOUT_MS = 25_000;
 
     private static final class ConnectionContext {
         String sessionToken;
+        String presenceSessionToken;
         String remoteIp;
+        Socket socket;
     }
 
     private final DirectMessageService directMessageService;
     private final AccountRegistrationService accountRegistrationService;
     private final AuthService authService;
+    private final PresenceService presenceService;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
     private final boolean enabled;
+    private final int presenceTimeoutMs;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile ServerSocket serverSocket;
     private volatile ExecutorService clientExecutor;
     private volatile Thread acceptThread;
 
+    @Autowired
     public TcpSocketServer(
             DirectMessageService directMessageService,
             AccountRegistrationService accountRegistrationService,
             AuthService authService,
+            PresenceService presenceService,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
-            @Value("${chat.tcp.enabled:true}") boolean enabled
+            @Value("${chat.tcp.enabled:true}") boolean enabled,
+            @Value("${chat.tcp.presence-timeout-ms:25000}") int presenceTimeoutMs
     ) {
         this.directMessageService = directMessageService;
         this.accountRegistrationService = accountRegistrationService;
         this.authService = authService;
+        this.presenceService = presenceService;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
         this.enabled = enabled;
+        this.presenceTimeoutMs = presenceTimeoutMs > 0 ? presenceTimeoutMs : DEFAULT_PRESENCE_TIMEOUT_MS;
     }
 
     @Override
@@ -121,11 +139,12 @@ public class TcpSocketServer implements SmartLifecycle {
 
     private void handleClient(Socket socket) {
         ConnectionContext context = new ConnectionContext();
+        context.socket = socket;
         context.remoteIp = socket.getInetAddress() != null ? socket.getInetAddress().getHostAddress() : null;
         try (socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
              BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
-            socket.setSoTimeout(15_000);
+            socket.setSoTimeout(DEFAULT_RPC_TIMEOUT_MS);
             String line;
             while ((line = reader.readLine()) != null) {
                 if (line.isBlank()) {
@@ -138,6 +157,15 @@ public class TcpSocketServer implements SmartLifecycle {
             }
         } catch (IOException ex) {
             log.debug("Client connection closed: {}", ex.getMessage());
+        } finally {
+            String disconnectedToken = context.presenceSessionToken;
+            if (disconnectedToken != null && !disconnectedToken.isBlank()) {
+                try {
+                    authService.logout(disconnectedToken);
+                } catch (Exception ex) {
+                    log.debug("Error cleaning up disconnected presence session: {}", ex.getMessage());
+                }
+            }
         }
     }
 
@@ -160,6 +188,10 @@ public class TcpSocketServer implements SmartLifecycle {
                 case "LOGOUT" -> handleLogout(root, context);
                 case "VALIDATE_SESSION" -> handleValidateSession(root, context);
                 case "RECORD_APP_OPEN" -> handleRecordAppOpen(root, context);
+                case "ATTACH_PRESENCE" -> handleAttachPresence(root, context);
+                case "HEARTBEAT" -> handleHeartbeat(root, context);
+                case "GET_PRESENCE" -> handleGetPresence(root, context);
+                case "GET_FRIENDS_PRESENCE" -> handleGetFriendsPresence(root, context);
                 case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, context);
                 case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, context);
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
@@ -250,10 +282,78 @@ public class TcpSocketServer implements SmartLifecycle {
         return resp;
     }
 
+    private Map<String, Object> handleAttachPresence(JsonNode root, ConnectionContext context) throws IOException {
+        String token = resolveSessionToken(root, context);
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(token);
+        if (context != null) {
+            context.sessionToken = token;
+            context.presenceSessionToken = token;
+            if (context.socket != null) {
+                context.socket.setSoTimeout(presenceTimeoutMs);
+            }
+        }
+        Map<String, Object> resp = okResponse("ATTACH_PRESENCE_RESULT");
+        resp.put("username", actingUser.username());
+        resp.put("online", true);
+        return resp;
+    }
+
+    private Map<String, Object> handleHeartbeat(JsonNode root, ConnectionContext context) {
+        String token = resolveSessionToken(root, context);
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(token);
+        Map<String, Object> resp = okResponse("HEARTBEAT_RESULT");
+        resp.put("username", actingUser.username());
+        resp.put("online", true);
+        return resp;
+    }
+
+    private Map<String, Object> handleGetPresence(JsonNode root, ConnectionContext context) {
+        String token = resolveSessionToken(root, context);
+        authService.requireAuthenticatedUser(token);
+
+        List<String> requested = new ArrayList<>();
+        JsonNode usernamesNode = root.path("usernames");
+        if (usernamesNode.isArray()) {
+            for (JsonNode item : usernamesNode) {
+                if (item != null && !item.isNull()) {
+                    String value = item.asText("");
+                    if (!value.isBlank()) {
+                        requested.add(value);
+                    }
+                }
+            }
+        }
+
+        Map<String, Boolean> presence = presenceService.getPresenceForUsernames(requested);
+        List<String> onlineUsernames = requested.isEmpty()
+                ? presenceService.getOnlineUsernames()
+                : presence.entrySet().stream()
+                        .filter(Map.Entry::getValue)
+                        .map(Map.Entry::getKey)
+                        .toList();
+
+        Map<String, Object> resp = okResponse("GET_PRESENCE_RESULT");
+        resp.put("presence", presence);
+        resp.put("onlineUsernames", onlineUsernames);
+        return resp;
+    }
+
+    private Map<String, Object> handleGetFriendsPresence(JsonNode root, ConnectionContext context) {
+        String token = resolveSessionToken(root, context);
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(token);
+        List<FriendPresenceDto> friends = presenceService.getFriendsPresence(actingUser.id());
+        Map<String, Object> resp = okResponse("GET_FRIENDS_PRESENCE_RESULT");
+        resp.put("friends", friends);
+        return resp;
+    }
+
     private Map<String, Object> handleLogout(JsonNode root, ConnectionContext context) {
         String token = resolveSessionToken(root, context);
         authService.logout(token);
-        context.sessionToken = null;
+        if (context != null) {
+            context.sessionToken = null;
+            context.presenceSessionToken = null;
+        }
         return okResponse("LOGOUT_RESULT");
     }
 
@@ -332,6 +432,10 @@ public class TcpSocketServer implements SmartLifecycle {
             case "LOGOUT" -> "LOGOUT_RESULT";
             case "VALIDATE_SESSION" -> "SESSION_RESULT";
             case "RECORD_APP_OPEN" -> "RECORD_APP_OPEN_RESULT";
+            case "ATTACH_PRESENCE" -> "ATTACH_PRESENCE_RESULT";
+            case "HEARTBEAT" -> "HEARTBEAT_RESULT";
+            case "GET_PRESENCE" -> "GET_PRESENCE_RESULT";
+            case "GET_FRIENDS_PRESENCE" -> "GET_FRIENDS_PRESENCE_RESULT";
             case "SEND_DIRECT_MESSAGE" -> "SEND_DIRECT_MESSAGE_RESULT";
             case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
             default -> "ERROR";

@@ -2,9 +2,12 @@ package com.chatsystem.user;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Java Swing user workspace using the team's dark-sidebar reference. */
 public final class UserApp extends JFrame {
@@ -12,11 +15,14 @@ public final class UserApp extends JFrame {
     final JPanel content = new JPanel(cards);
     final UserSessionProfile session;
     final DirectMessageTcpClient tcpClient;
+    final DirectMessageTcpClient.PresenceConnection presenceConnection;
     final ChatPanel chat;
     final AccountPanel account;
     final PeoplePanel friends;
     private final FriendRequestsPanel requests;
     private final Map<String, JButton> navigation = new LinkedHashMap<>();
+    private final AtomicBoolean sessionClosed = new AtomicBoolean(false);
+    private final Thread shutdownHook;
 
     public UserApp() {
         this(UserSessionProfile.DEMO_USER, DirectMessageTcpClient.fromEnvironment());
@@ -30,6 +36,28 @@ public final class UserApp extends JFrame {
         super("ChatSystem User — Màn hình chat chính (" + (session != null ? session.fullName() : ChatData.CURRENT_FULL_NAME) + ")");
         this.session = session != null ? session : UserSessionProfile.DEMO_USER;
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
+        this.presenceConnection = this.tcpClient.isAuthenticated() ? this.tcpClient.openPresenceChannel() : null;
+        this.shutdownHook = this.tcpClient.isAuthenticated()
+                ? new Thread(() -> closeSessionNow(true), "chat-user-presence-shutdown")
+                : null;
+        if (this.shutdownHook != null) {
+            try {
+                Runtime.getRuntime().addShutdownHook(this.shutdownHook);
+            } catch (IllegalStateException ignored) {
+                // JVM already shutting down
+            }
+        }
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                closeSessionNow(true);
+            }
+
+            @Override
+            public void windowClosed(WindowEvent e) {
+                closeSessionNow(false);
+            }
+        });
         this.chat = new ChatPanel(this.session, this.tcpClient);
         this.account = new AccountPanel(
                 this.session,
@@ -115,14 +143,41 @@ public final class UserApp extends JFrame {
     }
 
     private void performLogout() {
-        DirectMessageTcpClient currentClient = this.tcpClient;
-        DirectMessageTcpClient cleanClient = currentClient.withoutSession();
-        if (currentClient.isAuthenticated()) {
+        DirectMessageTcpClient cleanClient = this.tcpClient.withoutSession();
+        closeSessionNow(false);
+        new MockLoginFrame(cleanClient).setVisible(true);
+        dispose();
+    }
+
+    void closeSessionNow(boolean synchronous) {
+        if (!sessionClosed.compareAndSet(false, true)) {
+            return;
+        }
+        if (shutdownHook != null) {
+            try {
+                Runtime.getRuntime().removeShutdownHook(shutdownHook);
+            } catch (IllegalStateException ignored) {
+                // Already executing shutdown hook
+            }
+        }
+        if (presenceConnection != null) {
+            presenceConnection.close();
+        }
+        if (!tcpClient.isAuthenticated()) {
+            return;
+        }
+        if (synchronous) {
+            try {
+                tcpClient.logout();
+            } catch (Exception ignored) {
+                // Best-effort server session cleanup
+            }
+        } else {
             new SwingWorker<Void, Void>() {
                 @Override
                 protected Void doInBackground() {
                     try {
-                        currentClient.logout();
+                        tcpClient.logout();
                     } catch (Exception ignored) {
                         // Best-effort server session cleanup when server is unreachable
                     }
@@ -130,8 +185,6 @@ public final class UserApp extends JFrame {
                 }
             }.execute();
         }
-        new MockLoginFrame(cleanClient).setVisible(true);
-        dispose();
     }
 
     private void switchToAdminWorkspace() {

@@ -2685,3 +2685,54 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - **PASS [Case 6]:** Admin activity query verified `opens=2` and `distinct_users=1` across Launch #1 and Launch #2 for `user_id=1`.
      - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
    - **Pending Student Checks:** Manual interactive verification on Trọng's own local PostgreSQL instance (open app once -> log in -> navigate/refresh/re-login -> close & relaunch app -> verify `app_open_events` vs `login_history` in `psql`).
+
+---
+
+## Entry 35 — Server-Side Presence Tracking and TCP Friends Presence Interface (Prompt 06)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 06 received: `2026-12-05 22:56:06 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-05 22:56:21 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 06 (2026-12-05 22:56:06 +07:00) — Verbatim:**
+     ```text
+     Implement server-side presence for authenticated users. Mark a user online while they have an active session and offline after their last session logs out or disconnects. Expose presence through the TCP interface Phuc can use for the friends list. Verify login, normal logout, closing the client window, and two sessions for the same user.
+     ```
+4. **Purpose:**
+   - Implement in-memory server-side presence (Rule 10 of `docs/database-design.md`) backed by `AuthSessionManager` active sessions and live TCP presence channels (`ATTACH_PRESENCE` / `HEARTBEAT`) that automatically mark a session disconnected on socket close/timeout, keep a user online while at least one active session remains, expose authenticated `GET_PRESENCE` and `GET_FRIENDS_PRESENCE` TCP JSON interfaces (plus Java client methods in `DirectMessageTcpClient`) for Phúc's friends list without modifying Phúc's friendship UI files, and wire clean window-close disconnect hooks into `UserApp` and `AdminMainFrame`.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/security/AuthSessionManager.java`: added live presence queries (`activeSessionCountForUser`, `isUserOnline`, `isUsernameOnline`, `onlineUsernames`) computed strictly from active authenticated sessions.
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/dto/FriendPresenceDto.java` and `src/chat-server/src/main/java/com/chatsystem/server/repository/FriendPresenceRepository.java`: read-only PostgreSQL query for accepted direct friends (`friendships` joined with `users WHERE deleted_at IS NULL`).
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/service/PresenceService.java`: computes live online status per requested username (`getPresenceForUsernames`), online username list (`getOnlineUsernames`), and friends presence list (`getFriendsPresence`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: added `ATTACH_PRESENCE` -> `ATTACH_PRESENCE_RESULT`, `HEARTBEAT` -> `HEARTBEAT_RESULT`, `GET_PRESENCE` -> `GET_PRESENCE_RESULT`, and `GET_FRIENDS_PRESENCE` -> `GET_FRIENDS_PRESENCE_RESULT`; bound live presence sockets to `context.presenceSessionToken` with configurable timeout (`chat.tcp.presence-timeout-ms`) and automatic `authService.logout(presenceSessionToken)` cleanup in `finally` on socket disconnect/timeout.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/PresenceServiceTest.java` and updated `TcpAdminAuthorizationTest.java`: JUnit 5 tests verifying two-session presence retention until the last session ends and username/friends presence mapping.
+   - **User & Admin Swing clients (`src/chat-user/`, `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `FriendPresencePayload`, `fetchPresence(Collection<String>)`, `fetchFriendsPresence()`, and `openPresenceChannel()` (`PresenceConnection` background TCP socket sending `ATTACH_PRESENCE` + periodic `HEARTBEAT`, closing cleanly on `close()`). Preserved Phúc's `PeoplePanel` / `FriendshipDao` / `FriendshipService` untouched.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java`, `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`, and `src/chat-admin/src/main/java/com/chatsystem/admin/components/SidebarPanel.java`: opened live `PresenceConnection` for authenticated windows and wired `WindowListener` (`windowClosing` / `windowClosed`), JVM shutdown hook, and logout cleanup (`closeSessionNow`) so closing a window or logging out promptly ends that session's presence.
+   - **Updated `AI-LOG.md` (`Entry 35`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student.
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `10.793 s`, 17 main Java files + 7 test files; 12/12 JUnit tests passed including `PresenceServiceTest` 2/2)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.992 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.526 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55454` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19096`, real Swing `MockLoginFrame` & `UserApp` + authenticated observer `tranthibich`):**
+     - **PASS [Case 0]:** Unauthenticated `GET_PRESENCE` and `GET_FRIENDS_PRESENCE` rejected with `"Phiên đăng nhập chưa được xác thực..."`.
+     - **PASS [Case 1]:** Real login as `nguyenvanan` marked `@nguyenvanan` `online=true` in both `GET_PRESENCE` and `tranthibich`'s `GET_FRIENDS_PRESENCE`.
+     - **PASS [Case 2]:** Normal logout marked `@nguyenvanan` `online=false` in both `GET_PRESENCE` and `GET_FRIENDS_PRESENCE`.
+     - **PASS [Case 3a]:** Closing the `UserApp` window (`WindowEvent.WINDOW_CLOSING`) marked `@nguyenvanan` `online=false`.
+     - **PASS [Case 3b]:** Abruptly closing the `PresenceConnection` TCP socket WITHOUT calling `LOGOUT` marked `@nguyenvanan` `online=false` via server-side socket disconnect cleanup.
+     - **PASS [Case 4]:** Opening two concurrent sessions for `@nguyenvanan` kept `@nguyenvanan` `online=true` after Session 1 logged out/closed, and marked `@nguyenvanan` `online=false` only after Session 2 disconnected.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`):**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`.
+   - **Pending Student Checks:** Manual interactive test on Windows with Trọng's local PostgreSQL database (including testing two concurrent client windows for the same user and querying `GET_PRESENCE` / `GET_FRIENDS_PRESENCE` via PowerShell TCP client).

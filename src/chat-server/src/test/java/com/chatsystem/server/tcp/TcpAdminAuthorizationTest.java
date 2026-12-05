@@ -5,6 +5,7 @@ import com.chatsystem.server.service.AccountRegistrationService;
 import com.chatsystem.server.service.AuthService;
 import com.chatsystem.server.service.AuthService.AuthException;
 import com.chatsystem.server.service.DirectMessageService;
+import com.chatsystem.server.service.PresenceService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,7 @@ class TcpAdminAuthorizationTest {
                 ));
 
         TcpSocketServer server = new TcpSocketServer(
-                dmService, regService, authService, new ObjectMapper(), "127.0.0.1", 0, false
+                dmService, regService, authService, mock(PresenceService.class), new ObjectMapper(), "127.0.0.1", 0, false, 25_000
         );
 
         Map<String, Object> unauth = server.processJsonLine("{\"type\":\"ADMIN_VERIFY_ACCESS\"}");

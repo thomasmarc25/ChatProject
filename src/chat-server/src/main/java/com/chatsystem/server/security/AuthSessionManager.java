@@ -5,7 +5,10 @@ import org.springframework.stereotype.Component;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -79,5 +82,42 @@ public class AuthSessionManager {
 
     public int activeSessionCount() {
         return sessionsByToken.size();
+    }
+
+    public int activeSessionCountForUser(long userId) {
+        int count = 0;
+        for (AuthenticatedSession session : sessionsByToken.values()) {
+            if (session.userId() == userId) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public boolean isUserOnline(long userId) {
+        return activeSessionCountForUser(userId) > 0;
+    }
+
+    public boolean isUsernameOnline(String username) {
+        if (username == null || username.isBlank()) {
+            return false;
+        }
+        String normalized = username.strip().replace("@", "").toLowerCase(Locale.ROOT);
+        for (AuthenticatedSession session : sessionsByToken.values()) {
+            if (session.username() != null && session.username().equalsIgnoreCase(normalized)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public Set<String> onlineUsernames() {
+        Set<String> result = new TreeSet<>();
+        for (AuthenticatedSession session : sessionsByToken.values()) {
+            if (session.username() != null && !session.username().isBlank()) {
+                result.add(session.username().toLowerCase(Locale.ROOT));
+            }
+        }
+        return result;
     }
 }

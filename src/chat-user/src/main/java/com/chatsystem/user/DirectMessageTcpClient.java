@@ -16,9 +16,13 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Regular TCP socket + UTF-8 JSON client communicating with the Spring Boot server.
@@ -83,6 +87,117 @@ public final class DirectMessageTcpClient {
             String openedAt,
             boolean created
     ) {
+    }
+
+    public record FriendPresencePayload(
+            long userId,
+            String username,
+            String fullName,
+            boolean online
+    ) {
+    }
+
+    /**
+     * Persistent TCP presence channel sending {@code ATTACH_PRESENCE} followed by periodic
+     * {@code HEARTBEAT} frames. Closing this channel (or terminating the client process)
+     * closes the underlying socket so the server immediately ends that session's presence.
+     */
+    public final class PresenceConnection implements AutoCloseable {
+        private static final long HEARTBEAT_INTERVAL_MS = 5_000L;
+
+        private final String token;
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private final CountDownLatch attachedLatch = new CountDownLatch(1);
+        private volatile boolean attached;
+        private volatile Socket activeSocket;
+        private final Thread worker;
+
+        private PresenceConnection(String token) {
+            this.token = token;
+            this.worker = new Thread(this::runLoop, "chat-presence-" + endpoint());
+            this.worker.setDaemon(true);
+            this.worker.start();
+        }
+
+        public boolean isAttached() {
+            return attached && !closed.get();
+        }
+
+        public boolean awaitAttached(long timeoutMs) throws InterruptedException {
+            return attachedLatch.await(timeoutMs, TimeUnit.MILLISECONDS) && attached;
+        }
+
+        private void runLoop() {
+            try (Socket socket = new Socket()) {
+                this.activeSocket = socket;
+                socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+                socket.setSoTimeout(READ_TIMEOUT_MS);
+
+                BufferedWriter writer = new BufferedWriter(
+                        new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+
+                Map<String, Object> attachReq = new LinkedHashMap<>();
+                attachReq.put("type", "ATTACH_PRESENCE");
+                attachReq.put("sessionToken", token);
+                writer.write(objectMapper.writeValueAsString(attachReq));
+                writer.newLine();
+                writer.flush();
+
+                String attachLine = reader.readLine();
+                if (attachLine == null || !objectMapper.readTree(attachLine).path("ok").asBoolean(false)) {
+                    return;
+                }
+                this.attached = true;
+                this.attachedLatch.countDown();
+
+                while (!closed.get() && !socket.isClosed()) {
+                    try {
+                        Thread.sleep(HEARTBEAT_INTERVAL_MS);
+                    } catch (InterruptedException ex) {
+                        break;
+                    }
+                    if (closed.get() || socket.isClosed()) {
+                        break;
+                    }
+                    Map<String, Object> hbReq = new LinkedHashMap<>();
+                    hbReq.put("type", "HEARTBEAT");
+                    hbReq.put("sessionToken", token);
+                    writer.write(objectMapper.writeValueAsString(hbReq));
+                    writer.newLine();
+                    writer.flush();
+
+                    String hbResp = reader.readLine();
+                    if (hbResp == null || !objectMapper.readTree(hbResp).path("ok").asBoolean(false)) {
+                        break;
+                    }
+                }
+            } catch (IOException ignored) {
+                // Socket closed or server unavailable
+            } finally {
+                this.attached = false;
+                this.attachedLatch.countDown();
+                this.activeSocket = null;
+            }
+        }
+
+        @Override
+        public void close() {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            this.attached = false;
+            Socket socket = this.activeSocket;
+            if (socket != null) {
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                    // Best-effort close
+                }
+            }
+            this.worker.interrupt();
+        }
     }
 
     private final String host;
@@ -282,6 +397,76 @@ public final class DirectMessageTcpClient {
             throw new IOException("Phản hồi xác thực quyền quản trị thiếu thông tin tài khoản.");
         }
         return parseRegisteredUser(user);
+    }
+
+    /**
+     * Queries live server-side online presence for the given usernames (normalized lowercase keys).
+     * Pass {@code null} or an empty collection to retrieve all currently online usernames.
+     * Intended for coordination with the Friends list UI.
+     */
+    public Map<String, Boolean> fetchPresence(Collection<String> usernames) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "GET_PRESENCE");
+        attachSessionToken(req);
+        if (usernames != null && !usernames.isEmpty()) {
+            req.put("usernames", new ArrayList<>(usernames));
+        }
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể lấy trạng thái trực tuyến từ máy chủ.");
+            throw new IOException(err);
+        }
+        Map<String, Boolean> result = new LinkedHashMap<>();
+        JsonNode presenceNode = resp.path("presence");
+        if (presenceNode.isObject()) {
+            var fields = presenceNode.fields();
+            while (fields.hasNext()) {
+                var entry = fields.next();
+                result.put(entry.getKey(), entry.getValue().asBoolean(false));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Fetches the authenticated user's accepted friends along with live server-side online status.
+     */
+    public List<FriendPresencePayload> fetchFriendsPresence() throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "GET_FRIENDS_PRESENCE");
+        attachSessionToken(req);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể lấy trạng thái trực tuyến danh sách bạn bè.");
+            throw new IOException(err);
+        }
+        List<FriendPresencePayload> result = new ArrayList<>();
+        JsonNode arr = resp.path("friends");
+        if (arr.isArray()) {
+            for (JsonNode item : arr) {
+                result.add(new FriendPresencePayload(
+                        item.path("userId").asLong(),
+                        item.path("username").asText(""),
+                        item.path("fullName").asText(""),
+                        item.path("online").asBoolean(false)
+                ));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Opens a background live TCP presence channel for the current authenticated session.
+     * Returns {@code null} if this client does not hold a server session token.
+     */
+    public PresenceConnection openPresenceChannel() {
+        String token = this.sessionToken;
+        if (token == null || token.isBlank()) {
+            return null;
+        }
+        return new PresenceConnection(token);
     }
 
     public void logout() throws IOException {

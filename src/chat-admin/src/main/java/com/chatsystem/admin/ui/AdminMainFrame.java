@@ -10,9 +10,13 @@ import com.chatsystem.user.UserWorkspaceHost;
 
 import javax.swing.JFrame;
 import javax.swing.JPanel;
+import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Main application frame for ChatSystem Admin.
@@ -36,6 +40,9 @@ public class AdminMainFrame extends JFrame {
 
     private final UserSessionProfile session;
     private final DirectMessageTcpClient tcpClient;
+    private final DirectMessageTcpClient.PresenceConnection presenceConnection;
+    private final AtomicBoolean sessionClosed = new AtomicBoolean(false);
+    private final Thread shutdownHook;
     private final SidebarPanel sidebarPanel;
     private final HeaderPanel headerPanel;
     private final CardLayout contentCardLayout;
@@ -57,6 +64,28 @@ public class AdminMainFrame extends JFrame {
         }
         this.session = resolvedSession;
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment().withoutSession();
+        this.presenceConnection = this.tcpClient.isAuthenticated() ? this.tcpClient.openPresenceChannel() : null;
+        this.shutdownHook = this.tcpClient.isAuthenticated()
+                ? new Thread(() -> closeSessionNow(true), "chat-admin-presence-shutdown")
+                : null;
+        if (this.shutdownHook != null) {
+            try {
+                Runtime.getRuntime().addShutdownHook(this.shutdownHook);
+            } catch (IllegalStateException ignored) {
+                // JVM already shutting down
+            }
+        }
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                closeSessionNow(true);
+            }
+
+            @Override
+            public void windowClosed(WindowEvent e) {
+                closeSessionNow(false);
+            }
+        });
         this.sidebarPanel = new SidebarPanel(this.session, this.tcpClient);
         this.headerPanel = new HeaderPanel(this.session, this.tcpClient.isAuthenticated());
         this.contentCardLayout = new CardLayout();
@@ -169,6 +198,48 @@ public class AdminMainFrame extends JFrame {
 
     public DirectMessageTcpClient getTcpClient() {
         return tcpClient;
+    }
+
+    public DirectMessageTcpClient.PresenceConnection getPresenceConnection() {
+        return presenceConnection;
+    }
+
+    public void closeSessionNow(boolean synchronous) {
+        if (!sessionClosed.compareAndSet(false, true)) {
+            return;
+        }
+        if (shutdownHook != null) {
+            try {
+                Runtime.getRuntime().removeShutdownHook(shutdownHook);
+            } catch (IllegalStateException ignored) {
+                // Already executing shutdown hook
+            }
+        }
+        if (presenceConnection != null) {
+            presenceConnection.close();
+        }
+        if (!tcpClient.isAuthenticated()) {
+            return;
+        }
+        if (synchronous) {
+            try {
+                tcpClient.logout();
+            } catch (Exception ignored) {
+                // Best-effort cleanup
+            }
+        } else {
+            new SwingWorker<Void, Void>() {
+                @Override
+                protected Void doInBackground() {
+                    try {
+                        tcpClient.logout();
+                    } catch (Exception ignored) {
+                        // Best-effort cleanup
+                    }
+                    return null;
+                }
+            }.execute();
+        }
     }
 
     public UserWorkspaceHost getPersonalWorkspace() {
