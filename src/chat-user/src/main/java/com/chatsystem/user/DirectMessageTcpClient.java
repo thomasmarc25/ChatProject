@@ -76,19 +76,34 @@ public final class DirectMessageTcpClient {
     ) {
     }
 
+    public record AppOpenEventPayload(
+            long id,
+            String launchId,
+            long userId,
+            String openedAt,
+            boolean created
+    ) {
+    }
+
     private final String host;
     private final int port;
+    private final String launchId;
     private volatile String sessionToken;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public DirectMessageTcpClient(String host, int port) {
-        this(host, port, null);
+        this(host, port, null, AppLaunchContext.currentLaunchId());
     }
 
     public DirectMessageTcpClient(String host, int port, String sessionToken) {
+        this(host, port, sessionToken, AppLaunchContext.currentLaunchId());
+    }
+
+    public DirectMessageTcpClient(String host, int port, String sessionToken, String launchId) {
         this.host = (host == null || host.isBlank()) ? DEFAULT_HOST : host.strip();
         this.port = port > 0 ? port : DEFAULT_PORT;
         this.sessionToken = (sessionToken == null || sessionToken.isBlank()) ? null : sessionToken.strip();
+        this.launchId = (launchId == null || launchId.isBlank()) ? AppLaunchContext.currentLaunchId() : launchId.strip();
     }
 
     public static DirectMessageTcpClient fromEnvironment() {
@@ -112,11 +127,19 @@ public final class DirectMessageTcpClient {
     }
 
     public DirectMessageTcpClient withSessionToken(String token) {
-        return new DirectMessageTcpClient(this.host, this.port, token);
+        return new DirectMessageTcpClient(this.host, this.port, token, this.launchId);
     }
 
     public DirectMessageTcpClient withoutSession() {
-        return new DirectMessageTcpClient(this.host, this.port, null);
+        return new DirectMessageTcpClient(this.host, this.port, null, this.launchId);
+    }
+
+    public DirectMessageTcpClient withLaunchId(String customLaunchId) {
+        return new DirectMessageTcpClient(this.host, this.port, this.sessionToken, customLaunchId);
+    }
+
+    public String launchId() {
+        return this.launchId;
     }
 
     public boolean isAuthenticated() {
@@ -176,6 +199,7 @@ public final class DirectMessageTcpClient {
         req.put("type", "LOGIN");
         req.put("username", username);
         req.put("password", password);
+        req.put("launchId", this.launchId);
 
         JsonNode resp = sendJsonRequest(req);
         if (!resp.path("ok").asBoolean(false)) {
@@ -217,6 +241,30 @@ public final class DirectMessageTcpClient {
             throw new IOException("Phản hồi kiểm tra phiên thiếu thông tin người dùng.");
         }
         return parseRegisteredUser(user);
+    }
+
+    public AppOpenEventPayload recordAppOpen() throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "RECORD_APP_OPEN");
+        attachSessionToken(req);
+        req.put("launchId", this.launchId);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể ghi nhận sự kiện mở ứng dụng.");
+            throw new IOException(err);
+        }
+        JsonNode event = resp.path("event");
+        if (event.isMissingNode() || event.isNull()) {
+            throw new IOException("Phản hồi ghi nhận mở ứng dụng thiếu dữ liệu sự kiện.");
+        }
+        return new AppOpenEventPayload(
+                event.path("id").asLong(),
+                event.path("launchId").asText(this.launchId),
+                event.path("userId").asLong(),
+                event.path("openedAt").asText(""),
+                resp.path("created").asBoolean(event.path("created").asBoolean(false))
+        );
     }
 
     public RegisteredAccountPayload verifyAdminAccess() throws IOException {

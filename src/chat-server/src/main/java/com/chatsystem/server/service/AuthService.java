@@ -1,6 +1,7 @@
 package com.chatsystem.server.service;
 
 import com.chatsystem.server.dto.RegisteredUserDto;
+import com.chatsystem.server.repository.AppOpenEventRepository.AppOpenRecord;
 import com.chatsystem.server.repository.LoginHistoryRepository;
 import com.chatsystem.server.repository.LoginHistoryRepository.LoginHistoryRecord;
 import com.chatsystem.server.repository.UserAccountRepository;
@@ -16,7 +17,8 @@ import java.util.Optional;
 /**
  * Verifies username/password credentials against PostgreSQL {@code users}, enforces
  * {@code deleted_at IS NULL} and {@code is_locked = FALSE}, records each successful
- * login in {@code login_history} using PostgreSQL server timestamps, and manages
+ * login in {@code login_history} using PostgreSQL server timestamps, records at most
+ * one {@code app_open_events} row per {@code (launch_id, user_id)}, and manages
  * server-side authenticated sessions.
  */
 @Service
@@ -35,39 +37,57 @@ public class AuthService {
         }
     }
 
-    public record LoginResult(String sessionToken, RegisteredUserDto user, long loginHistoryId) {
+    public record LoginResult(
+            String sessionToken,
+            RegisteredUserDto user,
+            long loginHistoryId,
+            Long appOpenEventId,
+            boolean appOpenCreated
+    ) {
     }
 
     private final UserAccountRepository userAccountRepository;
     private final LoginHistoryRepository loginHistoryRepository;
+    private final AppOpenEventService appOpenEventService;
     private final PasswordHasher passwordHasher;
     private final AuthSessionManager sessionManager;
 
     public AuthService(
             UserAccountRepository userAccountRepository,
             LoginHistoryRepository loginHistoryRepository,
+            AppOpenEventService appOpenEventService,
             PasswordHasher passwordHasher,
             AuthSessionManager sessionManager
     ) {
         this.userAccountRepository = userAccountRepository;
         this.loginHistoryRepository = loginHistoryRepository;
+        this.appOpenEventService = appOpenEventService;
         this.passwordHasher = passwordHasher;
         this.sessionManager = sessionManager;
     }
 
     @Transactional
     public LoginResult login(String rawUsername, String rawPassword) {
-        return login(rawUsername, rawPassword, null);
+        return login(rawUsername, rawPassword, null, null);
     }
 
     @Transactional
     public LoginResult login(String rawUsername, String rawPassword, String remoteIp) {
+        return login(rawUsername, rawPassword, remoteIp, null);
+    }
+
+    @Transactional
+    public LoginResult login(String rawUsername, String rawPassword, String remoteIp, String rawLaunchId) {
         String username = rawUsername == null ? "" : rawUsername.strip().replace("@", "");
         if (username.isEmpty()) {
             throw new AuthException("VALIDATION_ERROR", "Vui lòng nhập tên đăng nhập.");
         }
         if (rawPassword == null || rawPassword.isEmpty()) {
             throw new AuthException("VALIDATION_ERROR", "Vui lòng nhập mật khẩu.");
+        }
+        if (rawLaunchId != null && !rawLaunchId.isBlank()) {
+            // Validate launchId format before authenticating/writing so malformed requests fail cleanly
+            AppOpenEventService.parseLaunchId(rawLaunchId);
         }
 
         AuthUserRecord user = userAccountRepository.findActiveByUsernameIgnoreCase(username)
@@ -91,13 +111,27 @@ public class AuthService {
         }
 
         LoginHistoryRecord history = loginHistoryRepository.recordLogin(user.id(), remoteIp);
+        Long appOpenId = null;
+        boolean appOpenCreated = false;
+        if (rawLaunchId != null && !rawLaunchId.isBlank()) {
+            AppOpenRecord appOpen = appOpenEventService.recordAppOpen(user.id(), rawLaunchId);
+            appOpenId = appOpen.id();
+            appOpenCreated = appOpen.created();
+        }
+
         AuthenticatedSession session = sessionManager.createSession(
                 user.id(),
                 user.username(),
                 user.role(),
                 history.id()
         );
-        return new LoginResult(session.token(), user.toPublicDto(), history.id());
+        return new LoginResult(session.token(), user.toPublicDto(), history.id(), appOpenId, appOpenCreated);
+    }
+
+    @Transactional
+    public AppOpenRecord recordAppOpenForSession(String sessionToken, String rawLaunchId) {
+        RegisteredUserDto actingUser = requireAuthenticatedUser(sessionToken);
+        return appOpenEventService.recordAppOpen(actingUser.id(), rawLaunchId);
     }
 
     @Transactional(readOnly = true)

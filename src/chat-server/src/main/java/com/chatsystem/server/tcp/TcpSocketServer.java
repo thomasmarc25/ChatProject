@@ -2,6 +2,7 @@ package com.chatsystem.server.tcp;
 
 import com.chatsystem.server.dto.DirectMessageDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
+import com.chatsystem.server.repository.AppOpenEventRepository.AppOpenRecord;
 import com.chatsystem.server.service.AccountRegistrationService;
 import com.chatsystem.server.service.AccountRegistrationService.RegistrationException;
 import com.chatsystem.server.service.AuthService;
@@ -158,6 +159,7 @@ public class TcpSocketServer implements SmartLifecycle {
                 case "LOGIN" -> handleLogin(root, context);
                 case "LOGOUT" -> handleLogout(root, context);
                 case "VALIDATE_SESSION" -> handleValidateSession(root, context);
+                case "RECORD_APP_OPEN" -> handleRecordAppOpen(root, context);
                 case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, context);
                 case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, context);
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
@@ -216,8 +218,11 @@ public class TcpSocketServer implements SmartLifecycle {
     private Map<String, Object> handleLogin(JsonNode root, ConnectionContext context) {
         String username = root.path("username").asText("");
         String password = root.path("password").asText("");
+        String launchId = root.has("launchId") && !root.get("launchId").isNull()
+                ? root.get("launchId").asText("")
+                : null;
         String remoteIp = context != null ? context.remoteIp : null;
-        LoginResult result = authService.login(username, password, remoteIp);
+        LoginResult result = authService.login(username, password, remoteIp, launchId);
         if (context != null) {
             context.sessionToken = result.sessionToken();
         }
@@ -225,7 +230,23 @@ public class TcpSocketServer implements SmartLifecycle {
         Map<String, Object> resp = okResponse("LOGIN_RESULT");
         resp.put("sessionToken", result.sessionToken());
         resp.put("loginHistoryId", result.loginHistoryId());
+        if (result.appOpenEventId() != null) {
+            resp.put("appOpenEventId", result.appOpenEventId());
+            resp.put("appOpenCreated", result.appOpenCreated());
+        }
         resp.put("user", result.user());
+        return resp;
+    }
+
+    private Map<String, Object> handleRecordAppOpen(JsonNode root, ConnectionContext context) {
+        String token = resolveSessionToken(root, context);
+        String launchId = root.has("launchId") && !root.get("launchId").isNull()
+                ? root.get("launchId").asText("")
+                : null;
+        AppOpenRecord record = authService.recordAppOpenForSession(token, launchId);
+        Map<String, Object> resp = okResponse("RECORD_APP_OPEN_RESULT");
+        resp.put("created", record.created());
+        resp.put("event", record);
         return resp;
     }
 
@@ -310,6 +331,7 @@ public class TcpSocketServer implements SmartLifecycle {
             case "LOGIN" -> "LOGIN_RESULT";
             case "LOGOUT" -> "LOGOUT_RESULT";
             case "VALIDATE_SESSION" -> "SESSION_RESULT";
+            case "RECORD_APP_OPEN" -> "RECORD_APP_OPEN_RESULT";
             case "SEND_DIRECT_MESSAGE" -> "SEND_DIRECT_MESSAGE_RESULT";
             case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
             default -> "ERROR";

@@ -25,9 +25,10 @@ class AuthServiceRoleTest {
     void enforcesAdminRoleUsingServerSideSession() {
         UserAccountRepository repo = mock(UserAccountRepository.class);
         LoginHistoryRepository historyRepo = mock(LoginHistoryRepository.class);
+        AppOpenEventService appOpenService = mock(AppOpenEventService.class);
         PasswordHasher hasher = new PasswordHasher();
         AuthSessionManager sessionManager = new AuthSessionManager();
-        AuthService authService = new AuthService(repo, historyRepo, hasher, sessionManager);
+        AuthService authService = new AuthService(repo, historyRepo, appOpenService, hasher, sessionManager);
 
         when(historyRepo.recordLogin(anyLong(), any()))
                 .thenAnswer(inv -> new LoginHistoryRecord(100L, inv.getArgument(0), "2026-12-04T10:20:00+07:00", inv.getArgument(1)));

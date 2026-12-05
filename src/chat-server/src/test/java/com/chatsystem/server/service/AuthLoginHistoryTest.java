@@ -27,8 +27,9 @@ class AuthLoginHistoryTest {
     void failedLoginsCreateNoHistoryRecords() {
         UserAccountRepository userRepo = mock(UserAccountRepository.class);
         LoginHistoryRepository historyRepo = mock(LoginHistoryRepository.class);
+        AppOpenEventService appOpenService = mock(AppOpenEventService.class);
         PasswordHasher hasher = new PasswordHasher();
-        AuthService authService = new AuthService(userRepo, historyRepo, hasher, new AuthSessionManager());
+        AuthService authService = new AuthService(userRepo, historyRepo, appOpenService, hasher, new AuthSessionManager());
 
         String validHash = hasher.hash("Secret#2026");
         AuthUserRecord activeUser = new AuthUserRecord(
@@ -56,8 +57,9 @@ class AuthLoginHistoryTest {
     void successfulLoginRecordsOnceAndSessionValidationDoesNotCreateExtraRows() {
         UserAccountRepository userRepo = mock(UserAccountRepository.class);
         LoginHistoryRepository historyRepo = mock(LoginHistoryRepository.class);
+        AppOpenEventService appOpenService = mock(AppOpenEventService.class);
         PasswordHasher hasher = new PasswordHasher();
-        AuthService authService = new AuthService(userRepo, historyRepo, hasher, new AuthSessionManager());
+        AuthService authService = new AuthService(userRepo, historyRepo, appOpenService, hasher, new AuthSessionManager());
 
         String validHash = hasher.hash("Secret#2026");
         AuthUserRecord activeUser = new AuthUserRecord(

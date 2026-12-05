@@ -2636,3 +2636,52 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - **PASS [Case 4]:** 1 successful `ADMIN` login (`admin` / `AdminDemo#2026`) created exactly `1` row (`id=15`, `user_id=25`, `ip_address='127.0.0.1'`, count = `15`) and navigating across 6 Admin & Personal screens (`Lịch sử đăng nhập`, `Quản lý nhóm chat`, `Báo cáo spam`, `Tin nhắn`, `Cài đặt`, `Quản lý người dùng`) + `ADMIN_VERIFY_ACCESS` created `0` additional rows (count remained `15`).
      - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
    - **Pending Student Checks:** Manual interactive verification on Trọng's own local PostgreSQL instance using `psql` to confirm `login_history` row counts and timestamps before/after failed login, successful login, and screen navigation.
+
+---
+
+## Entry 34 — Application Open Event Tracking (`app_open_events`) (Prompt 05)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 05 received: `2026-12-05 22:37:53 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-05 22:38:10 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 05 (2026-12-05 22:37:53 +07:00) — Verbatim:**
+     ```text
+     Implement the app-open event needed by Admin activity reports. Inspect the database design and the real Swing startup/login flow first. Attribute a launch to the identified account and count it once per application launch. Verify that navigating, refreshing a screen or reconnecting a socket does not add another opening. Explain how this event differs from login history in this project.
+     ```
+4. **Purpose:**
+   - Implement idempotent app-open tracking into PostgreSQL `app_open_events` (`launch_id`, `user_id`, `opened_at`) matching `script/01_schema.sql` and Rule 6 of `docs/database-design.md`, attributing each JVM launch (`UUID`) at most once per authenticated user (`UNIQUE (launch_id, user_id)` via `ON CONFLICT DO NOTHING`) while ensuring failed/unauthenticated launches, screen navigation, refreshes, socket reconnects, and re-logins within the same process launch do not add extra rows.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/repository/AppOpenEventRepository.java`: idempotent PostgreSQL persistence into `app_open_events(launch_id, user_id)` using `INSERT ... ON CONFLICT (launch_id, user_id) DO NOTHING RETURNING ...` with fallback `SELECT` on conflict, using PostgreSQL `DEFAULT now()` server timestamp for `opened_at`.
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/service/AppOpenEventService.java`: validates `launchId` UUID format and delegates to `AppOpenEventRepository.recordIfAbsent(...)`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AuthService.java`: added 4-arg `login(rawUsername, rawPassword, remoteIp, rawLaunchId)` recording at most one `app_open_events` row per `(launch_id, user_id)` strictly after authentication and lock checks succeed, plus `recordAppOpenForSession(sessionToken, rawLaunchId)` identifying `user_id` exclusively from the server-side authenticated session.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: extracted optional `launchId` in `LOGIN` (returning `appOpenEventId` and `appOpenCreated` in `LOGIN_RESULT`) and added `RECORD_APP_OPEN` -> `RECORD_APP_OPEN_RESULT`.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/AppOpenEventServiceTest.java` and updated `AuthServiceRoleTest.java` / `AuthLoginHistoryTest.java`: JUnit 5 tests verifying UUID validation, zero app-open writes on failed/unauthenticated calls, and idempotency when logging in multiple times with the same `launchId`.
+   - **User Swing client (`src/chat-user/`):**
+     - Created `src/chat-user/src/main/java/com/chatsystem/user/AppLaunchContext.java`: generates one JVM-process-scoped `UUID` (`PROCESS_LAUNCH_ID`) at Swing application startup.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: attached `launchId` (defaulting to `AppLaunchContext.currentLaunchId()`, preserved across `withSessionToken(...)` / `withoutSession()`), sent `launchId` on `LOGIN`, and added `AppOpenEventPayload` + `recordAppOpen()` (`RECORD_APP_OPEN`).
+   - **Updated `AI-LOG.md` (`Entry 34`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student.
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `13.845 s`, 14 main Java files + 6 test files; 10/10 JUnit tests passed: `AuthSessionManagerTest` 2/2, `PasswordHasherTest` 2/2, `AppOpenEventServiceTest` 2/2, `AuthLoginHistoryTest` 2/2, `AuthServiceRoleTest` 1/1, `TcpAdminAuthorizationTest` 1/1)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.506 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.572 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55453` seeded with `script/01_schema.sql` + `script/02_seed.sql` [baseline: `app_open_events=26`, `login_history=13`], Spring Boot TCP Server JAR on `127.0.0.1:19095`, real Swing `MockLoginFrame` & `UserApp`):**
+     - **PASS [Case 1]:** Opening `MockLoginFrame` without login, unauthenticated `RECORD_APP_OPEN` (`UNAUTHENTICATED`), and failed logins (wrong password + locked `phamminhchau`) created `0` `app_open_events` rows (remained `26`).
+     - **PASS [Case 2]:** First login as `nguyenvanan` in Launch #1 created exactly `1` `app_open_events` row (`id=27`, `user_id=1`, `launch_id=AppLaunchContext.currentLaunchId()`, fresh server `opened_at`) and `1` `login_history` row (`14`).
+     - **PASS [Case 3]:** Navigating all 6 `UserApp` pages, refreshing Friends, switching conversations twice, calling `VALIDATE_SESSION` / `GET_DIRECT_MESSAGES`, and reconnecting fresh TCP sockets calling `RECORD_APP_OPEN` twice (`created=false`, same `id=27`) added `0` additional `app_open_events` rows (remained `27`).
+     - **PASS [Case 4]:** Logging out and logging back in as `nguyenvanan` within the SAME process launch (`launch_id`) added `+1` `login_history` row (`15`) and `+0` `app_open_events` rows (remained `27`).
+     - **PASS [Case 5]:** Logging in under a distinct Launch #2 UUID added `+1` `app_open_events` row (`28` total rows; new `id=31`) and `+1` `login_history` row (`16`).
+     - **PASS [Case 6]:** Admin activity query verified `opens=2` and `distinct_users=1` across Launch #1 and Launch #2 for `user_id=1`.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **Pending Student Checks:** Manual interactive verification on Trọng's own local PostgreSQL instance (open app once -> log in -> navigate/refresh/re-login -> close & relaunch app -> verify `app_open_events` vs `login_history` in `psql`).
