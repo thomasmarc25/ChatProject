@@ -94,6 +94,74 @@ public class UserAccountRepository {
         return Boolean.TRUE.equals(exists);
     }
 
+    public boolean existsByEmailIgnoreCaseExcludingUser(String email, long excludeUserId) {
+        Boolean exists = jdbcTemplate.queryForObject(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM users
+                    WHERE LOWER(email) = LOWER(?)
+                      AND id <> ?
+                )
+                """,
+                Boolean.class,
+                email,
+                excludeUserId
+        );
+        return Boolean.TRUE.equals(exists);
+    }
+
+    /**
+     * Updates ONLY the acting user's permitted self-profile columns ({@code full_name},
+     * {@code email}, {@code address}, {@code date_of_birth}, {@code gender}) and refreshes
+     * {@code updated_at}. Never modifies {@code username}, {@code password_hash}, {@code role},
+     * {@code is_locked}, or {@code deleted_at}.
+     */
+    public Optional<RegisteredUserDto> updateUserProfile(
+            long userId,
+            String fullName,
+            String email,
+            String address,
+            LocalDate dateOfBirth,
+            String gender
+    ) {
+        List<RegisteredUserDto> rows = jdbcTemplate.query(
+                """
+                UPDATE users
+                SET full_name     = ?,
+                    email         = ?,
+                    address       = ?,
+                    date_of_birth = ?,
+                    gender        = ?,
+                    updated_at    = GREATEST(created_at, now())
+                WHERE id = ?
+                  AND deleted_at IS NULL
+                RETURNING id, username, full_name, email, address, date_of_birth, gender, role, created_at
+                """,
+                (rs, rowNum) -> {
+                    Date dob = rs.getDate("date_of_birth");
+                    return new RegisteredUserDto(
+                            rs.getLong("id"),
+                            rs.getString("username"),
+                            rs.getString("full_name"),
+                            rs.getString("email"),
+                            rs.getString("address"),
+                            dob != null ? dob.toLocalDate().toString() : null,
+                            rs.getString("gender"),
+                            rs.getString("role"),
+                            formatTimestamp(rs.getObject("created_at", OffsetDateTime.class), rs.getTimestamp("created_at"))
+                    );
+                },
+                fullName,
+                email,
+                new SqlParameterValue(Types.VARCHAR, address),
+                new SqlParameterValue(Types.DATE, dateOfBirth != null ? Date.valueOf(dateOfBirth) : null),
+                gender,
+                userId
+        );
+        return rows.stream().findFirst();
+    }
+
     public RegisteredUserDto insertUser(
             String username,
             String passwordHash,

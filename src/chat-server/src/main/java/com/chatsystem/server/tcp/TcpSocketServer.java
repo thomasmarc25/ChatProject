@@ -11,6 +11,8 @@ import com.chatsystem.server.service.AuthService.AuthException;
 import com.chatsystem.server.service.AuthService.LoginResult;
 import com.chatsystem.server.service.DirectMessageService;
 import com.chatsystem.server.service.PresenceService;
+import com.chatsystem.server.service.UserProfileService;
+import com.chatsystem.server.service.UserProfileService.ProfileException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -64,6 +66,7 @@ public class TcpSocketServer implements SmartLifecycle {
     private final AccountRegistrationService accountRegistrationService;
     private final AuthService authService;
     private final PresenceService presenceService;
+    private final UserProfileService userProfileService;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
@@ -81,6 +84,7 @@ public class TcpSocketServer implements SmartLifecycle {
             AccountRegistrationService accountRegistrationService,
             AuthService authService,
             PresenceService presenceService,
+            UserProfileService userProfileService,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
@@ -91,6 +95,7 @@ public class TcpSocketServer implements SmartLifecycle {
         this.accountRegistrationService = accountRegistrationService;
         this.authService = authService;
         this.presenceService = presenceService;
+        this.userProfileService = userProfileService;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
@@ -192,11 +197,17 @@ public class TcpSocketServer implements SmartLifecycle {
                 case "HEARTBEAT" -> handleHeartbeat(root, context);
                 case "GET_PRESENCE" -> handleGetPresence(root, context);
                 case "GET_FRIENDS_PRESENCE" -> handleGetFriendsPresence(root, context);
+                case "GET_PROFILE" -> handleGetProfile(root, context);
+                case "UPDATE_PROFILE" -> handleUpdateProfile(root, context);
                 case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, context);
                 case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, context);
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
             };
         } catch (RegistrationException ex) {
+            Map<String, Object> resp = errorResponse(resultTypeFor(type), ex.getMessage());
+            resp.put("errorCode", ex.errorCode());
+            return resp;
+        } catch (ProfileException ex) {
             Map<String, Object> resp = errorResponse(resultTypeFor(type), ex.getMessage());
             resp.put("errorCode", ex.errorCode());
             return resp;
@@ -347,6 +358,85 @@ public class TcpSocketServer implements SmartLifecycle {
         return resp;
     }
 
+    private Map<String, Object> handleGetProfile(JsonNode root, ConnectionContext context) {
+        String token = resolveSessionToken(root, context);
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(token);
+        rejectCrossUserTargeting(root, actingUser);
+        RegisteredUserDto profile = userProfileService.getProfile(actingUser.id());
+        Map<String, Object> resp = okResponse("GET_PROFILE_RESULT");
+        resp.put("user", profile);
+        return resp;
+    }
+
+    private Map<String, Object> handleUpdateProfile(JsonNode root, ConnectionContext context) {
+        String token = resolveSessionToken(root, context);
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(token);
+        rejectCrossUserTargeting(root, actingUser);
+
+        // Explicitly reject attempts to escalate role or toggle lock flag through self-profile update
+        if (root.has("role") && !root.get("role").isNull()) {
+            String requestedRole = root.get("role").asText("").strip();
+            if (!requestedRole.isEmpty() && !requestedRole.equalsIgnoreCase(actingUser.role())) {
+                throw new AuthException(
+                        "FORBIDDEN",
+                        "Không được phép thay đổi vai trò tài khoản qua chức năng cập nhật hồ sơ."
+                );
+            }
+        }
+        if ((root.has("locked") && !root.get("locked").isNull())
+                || (root.has("isLocked") && !root.get("isLocked").isNull())) {
+            throw new AuthException(
+                    "FORBIDDEN",
+                    "Không được phép thay đổi trạng thái khóa tài khoản qua chức năng cập nhật hồ sơ."
+            );
+        }
+
+        String fullName = root.path("fullName").asText("");
+        String email = root.path("email").asText("");
+        String address = root.has("address") && !root.get("address").isNull()
+                ? root.get("address").asText("")
+                : null;
+        String dateOfBirth = root.has("dateOfBirth") && !root.get("dateOfBirth").isNull()
+                ? root.get("dateOfBirth").asText("")
+                : null;
+        String gender = root.has("gender") && !root.get("gender").isNull()
+                ? root.get("gender").asText("")
+                : null;
+
+        RegisteredUserDto updated = userProfileService.updateProfile(
+                actingUser.id(),
+                fullName,
+                email,
+                address,
+                dateOfBirth,
+                gender
+        );
+        Map<String, Object> resp = okResponse("UPDATE_PROFILE_RESULT");
+        resp.put("user", updated);
+        return resp;
+    }
+
+    private static void rejectCrossUserTargeting(JsonNode root, RegisteredUserDto actingUser) {
+        if (root.has("userId") && !root.get("userId").isNull()) {
+            long requestedId = root.get("userId").asLong(-1L);
+            if (requestedId != actingUser.id()) {
+                throw new AuthException(
+                        "FORBIDDEN",
+                        "Không được phép truy cập hoặc chỉnh sửa thông tin của tài khoản khác."
+                );
+            }
+        }
+        if (root.has("username") && !root.get("username").isNull()) {
+            String requestedUsername = root.get("username").asText("").strip().replace("@", "");
+            if (!requestedUsername.isEmpty() && !requestedUsername.equalsIgnoreCase(actingUser.username())) {
+                throw new AuthException(
+                        "FORBIDDEN",
+                        "Không được phép truy cập hoặc chỉnh sửa thông tin của tài khoản khác."
+                );
+            }
+        }
+    }
+
     private Map<String, Object> handleLogout(JsonNode root, ConnectionContext context) {
         String token = resolveSessionToken(root, context);
         authService.logout(token);
@@ -436,6 +526,8 @@ public class TcpSocketServer implements SmartLifecycle {
             case "HEARTBEAT" -> "HEARTBEAT_RESULT";
             case "GET_PRESENCE" -> "GET_PRESENCE_RESULT";
             case "GET_FRIENDS_PRESENCE" -> "GET_FRIENDS_PRESENCE_RESULT";
+            case "GET_PROFILE" -> "GET_PROFILE_RESULT";
+            case "UPDATE_PROFILE" -> "UPDATE_PROFILE_RESULT";
             case "SEND_DIRECT_MESSAGE" -> "SEND_DIRECT_MESSAGE_RESULT";
             case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
             default -> "ERROR";

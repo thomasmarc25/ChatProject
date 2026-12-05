@@ -481,6 +481,63 @@ public final class DirectMessageTcpClient {
         sendJsonRequest(req);
     }
 
+    /**
+     * Loads the signed-in user's real profile from PostgreSQL via the authenticated TCP session.
+     */
+    public RegisteredAccountPayload fetchProfile() throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "GET_PROFILE");
+        attachSessionToken(req);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể tải thông tin cá nhân từ máy chủ.");
+            throw new IOException(err);
+        }
+        JsonNode user = resp.path("user");
+        if (user.isMissingNode() || user.isNull()) {
+            throw new IOException("Phản hồi tải hồ sơ từ máy chủ thiếu thông tin người dùng.");
+        }
+        return parseRegisteredUser(user);
+    }
+
+    /**
+     * Updates ONLY the signed-in user's permitted profile fields in PostgreSQL via TCP.
+     */
+    public RegisteredAccountPayload updateProfile(
+            String fullName,
+            String email,
+            String address,
+            String dateOfBirth,
+            String gender
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "UPDATE_PROFILE");
+        attachSessionToken(req);
+        req.put("fullName", fullName);
+        req.put("email", email);
+        if (address != null && !address.isBlank()) {
+            req.put("address", address);
+        }
+        if (dateOfBirth != null && !dateOfBirth.isBlank()) {
+            req.put("dateOfBirth", dateOfBirth);
+        }
+        if (gender != null && !gender.isBlank()) {
+            req.put("gender", gender);
+        }
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể lưu thông tin cá nhân.");
+            throw new IOException(err);
+        }
+        JsonNode user = resp.path("user");
+        if (user.isMissingNode() || user.isNull()) {
+            throw new IOException("Phản hồi cập nhật hồ sơ từ máy chủ thiếu thông tin người dùng.");
+        }
+        return parseRegisteredUser(user);
+    }
+
     public DirectMessagePayload sendDirectMessage(String senderUsername, String receiverUsername, String content)
             throws IOException {
         Map<String, Object> req = new LinkedHashMap<>();

@@ -2736,3 +2736,54 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`):**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`.
    - **Pending Student Checks:** Manual interactive test on Windows with Trọng's local PostgreSQL database (including testing two concurrent client windows for the same user and querying `GET_PRESENCE` / `GET_FRIENDS_PRESENCE` via PowerShell TCP client).
+
+---
+
+## Entry 36 — Real User Profile Load and Update via TCP Server and PostgreSQL (Prompt 07)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 07 received: `2026-12-05 23:16:13 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-05 23:16:26 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 07 (2026-12-05 23:16:13 +07:00) — Verbatim:**
+     ```text
+     Connect the existing profile form to the server. Load the signed-in user's real profile and save permitted edits to PostgreSQL. Validate editable fields and handle duplicate email. Verify that changes survive reopening the client and that editing a profile cannot change the account role, lock status or another user's details.
+     ```
+4. **Purpose:**
+   - Connect the existing `"Thông tin cá nhân"` tab in `AccountPanel` (`src/chat-user/`) to PostgreSQL `users` via authenticated TCP commands (`GET_PROFILE` and `UPDATE_PROFILE`) on the Spring Boot server (`src/chat-server/`), validating editable fields (`full_name`, `email`, `address`, `date_of_birth`, `gender`), handling duplicate email with clear Vietnamese feedback, updating `updated_at`, and enforcing server-side authorization so profile edits only modify the authenticated user's own permitted fields and can never alter `role`, `is_locked`, or another user's record.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/UserAccountRepository.java`: added `existsByEmailIgnoreCaseExcludingUser(email, excludeUserId)` and `updateUserProfile(userId, fullName, email, address, dateOfBirth, gender)` updating ONLY permitted self-profile columns plus `updated_at = GREATEST(created_at, now())` (`WHERE id = ? AND deleted_at IS NULL`), never touching `username`, `password_hash`, `role`, `is_locked`, or `deleted_at`.
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/service/UserProfileService.java`: validates editable fields (`fullName`, `email`, optional `address`, strict `dd/MM/yyyy` or `yyyy-MM-dd` `dateOfBirth`, `gender`), checks case-insensitive duplicate email excluding self, translates `DataIntegrityViolationException` (`uq_users_email_lower`), and returns clear Vietnamese feedback.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: added authenticated `GET_PROFILE` -> `GET_PROFILE_RESULT` and `UPDATE_PROFILE` -> `UPDATE_PROFILE_RESULT` using `authService.requireAuthenticatedUser(...)` to identify the acting user, explicitly rejecting cross-user targeting (`userId` / `username` mismatch) and tampering with `role` or `locked`/`isLocked` (`errorCode=FORBIDDEN`).
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/UserProfileServiceTest.java` and updated `TcpAdminAuthorizationTest.java`: JUnit 5 tests verifying field validation, duplicate email rejection, and permitted self-profile updates.
+   - **User Swing client (`src/chat-user/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `fetchProfile()` (`GET_PROFILE`) and `updateProfile(...)` (`UPDATE_PROFILE`).
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserSessionProfile.java`: added `fromRegisteredPayload(...)` sharing server-to-UI date (`dd/MM/yyyy`) and gender mapping.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/AccountPanel.java`: wired the existing `"Thông tin cá nhân"` tab to real TCP profile load (`refreshProfile()`) and save (`submitProfileUpdate()`), made `Tên đăng nhập` read-only, added client-side validation and inline Vietnamese status feedback, and added `setOnProfileUpdated(...)`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java` and `src/chat-user/src/main/java/com/chatsystem/user/UserWorkspaceHost.java`: triggered `account.refreshProfile()` when navigating to account/settings while authenticated and updated `UserApp` window title and sidebar user label when profile edits succeed.
+   - **Updated `AI-LOG.md` (`Entry 36`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch capture `profile_saved.png` was visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `10.796 s`, 18 main Java files + 8 test files; 14/14 JUnit tests passed including `UserProfileServiceTest` 2/2)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.565 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.260 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55455` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19097`, real Swing `MockLoginFrame` & `UserApp`):**
+     - **SETUP:** Registered dedicated test account `@profiletest01` (`ID #27`) leaving seeded accounts untouched.
+     - **PASS [Case 1]:** Real profile loaded from PostgreSQL into `"Thông tin cá nhân"` with read-only `Tên đăng nhập`.
+     - **PASS [Case 2]:** Blank full name, malformed email, and case-insensitive duplicate email (`BICHNGOC.TRAN@CHATSYSTEM.VN`) rejected with clear Vietnamese messages.
+     - **PASS [Case 3]:** Valid edits (`Trần Hồ Sơ Mới`, `profiletest01.updated@chatsystem.vn`, `227 Nguyễn Văn Cừ, Quận 5, TP.HCM`, `20/10/2003`, `Nữ`) saved to PostgreSQL, updated window title/sidebar, and persisted intact after closing and reopening a fresh Swing client.
+     - **PASS [Case 4 & 4e]:** Raw TCP tampering attempts (`role=ADMIN`, `isLocked=true`, `userId=2`, `username=tranthibich`) all rejected with `errorCode=FORBIDDEN`; direct PostgreSQL check confirmed `profiletest01` kept `role=USER`, `is_locked=false`, refreshed `updated_at`, and user #2 (`tranthibich`) remained untouched.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `profile_saved.png`.
+   - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL database (load profile -> test invalid/duplicate email -> save edits -> close & reopen app to confirm persistence).

@@ -27,6 +27,7 @@ final class AccountPanel extends JPanel {
     final JTabbedPane tabs = new JTabbedPane();
     private final DirectMessageTcpClient tcpClient;
     private final Consumer<DirectMessageTcpClient.AuthenticatedAccountPayload> onAuthenticatedLogin;
+    private Consumer<UserSessionProfile> onProfileUpdated;
 
     // Login form controls (package-private for UI verification)
     JTextField loginUsernameField;
@@ -45,6 +46,17 @@ final class AccountPanel extends JPanel {
     JTextField regAddressField;
     JLabel regStatusLabel;
     JButton regSubmitBtn;
+
+    // Profile form controls (package-private for UI verification)
+    JTextField profileUsernameField;
+    JTextField profileFullNameField;
+    JTextField profileEmailField;
+    JTextField profileAddressField;
+    JTextField profileDobField;
+    JComboBox<String> profileGenderCombo;
+    JLabel profileStatusLabel;
+    JButton profileSaveBtn;
+    JButton profileReloadBtn;
 
     AccountPanel(Runnable openChat, Runnable openAdmin) {
         this(UserSessionProfile.DEMO_USER, false, DirectMessageTcpClient.fromEnvironment(), null, openChat, openAdmin);
@@ -87,24 +99,215 @@ final class AccountPanel extends JPanel {
             tabs.addTab("Quên mật khẩu", forgotPassword());
         }
 
-        JPanel profile = fields(
-            new String[]{"Tên đăng nhập", "Họ và tên", "Email", "Địa chỉ", "Ngày sinh (dd/MM/yyyy)"},
-            new String[]{
-                activeSession.username(),
-                activeSession.fullName(),
-                activeSession.email(),
-                activeSession.address(),
-                activeSession.dateOfBirth()
-            },
-            "Lưu thông tin"
-        );
-        JComboBox<String> gender = new JComboBox<>(new String[]{"Nam", "Nữ", "Khác", "Không muốn chia sẻ"});
-        gender.setSelectedItem(activeSession.gender());
-        Ui.field(profile, 5, "Giới tính", gender);
-        tabs.addTab("Thông tin cá nhân", profile);
+        tabs.addTab("Thông tin cá nhân", profilePanel(activeSession));
         tabs.addTab("Đổi mật khẩu", fields(new String[]{"Mật khẩu hiện tại", "Mật khẩu mới", "Xác nhận mật khẩu mới"}, new String[]{"", "", ""}, "Đổi mật khẩu"));
         page.add(tabs, BorderLayout.CENTER);
         add(page);
+        if (this.tcpClient.isAuthenticated()) {
+            refreshProfile();
+        }
+    }
+
+    void setOnProfileUpdated(Consumer<UserSessionProfile> onProfileUpdated) {
+        this.onProfileUpdated = onProfileUpdated;
+    }
+
+    private JComponent profilePanel(UserSessionProfile activeSession) {
+        JPanel p = Ui.form();
+
+        profileUsernameField = Ui.input("Tên đăng nhập");
+        profileUsernameField.setText(activeSession.username());
+        profileUsernameField.setEditable(false);
+        profileUsernameField.setBackground(new Color(0xF3F4F6));
+        profileUsernameField.setToolTipText("Tên đăng nhập cố định, không thể chỉnh sửa");
+
+        profileFullNameField = Ui.input("Họ và tên");
+        profileFullNameField.setText(activeSession.fullName());
+
+        profileEmailField = Ui.input("Email");
+        profileEmailField.setText(activeSession.email());
+
+        profileAddressField = Ui.input("Địa chỉ");
+        profileAddressField.setText(activeSession.address());
+
+        profileDobField = Ui.input("Ngày sinh (dd/MM/yyyy)");
+        profileDobField.setText(activeSession.dateOfBirth());
+
+        profileGenderCombo = new JComboBox<>(new String[]{"Nam", "Nữ", "Khác", "Không muốn chia sẻ"});
+        profileGenderCombo.setSelectedItem(activeSession.gender());
+
+        profileStatusLabel = new JLabel(
+                this.tcpClient.isAuthenticated()
+                        ? "<html>Tải và lưu thông tin cá nhân trực tiếp với máy chủ TCP (" + this.tcpClient.endpoint() + ").</html>"
+                        : "<html>Chưa đăng nhập xác thực — hãy đăng nhập để tải và lưu hồ sơ trên máy chủ.</html>"
+        );
+        profileStatusLabel.setForeground(Ui.MUTED);
+
+        profileSaveBtn = Ui.primaryButton("Lưu thông tin", this::submitProfileUpdate);
+        profileReloadBtn = Ui.button("Tải lại", this::refreshProfile);
+
+        Ui.field(p, 0, "Tên đăng nhập", profileUsernameField);
+        Ui.field(p, 1, "Họ và tên *", profileFullNameField);
+        Ui.field(p, 2, "Email *", profileEmailField);
+        Ui.field(p, 3, "Địa chỉ", profileAddressField);
+        Ui.field(p, 4, "Ngày sinh (dd/MM/yyyy)", profileDobField);
+        Ui.field(p, 5, "Giới tính", profileGenderCombo);
+        Ui.field(p, 6, "Trạng thái", profileStatusLabel);
+        Ui.field(p, 7, "", Ui.row(profileSaveBtn, profileReloadBtn));
+
+        JScrollPane scroll = new JScrollPane(p);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getViewport().setBackground(Color.WHITE);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        return scroll;
+    }
+
+    void refreshProfile() {
+        if (profileUsernameField == null) {
+            return;
+        }
+        if (!tcpClient.isAuthenticated()) {
+            setProfileStatus("Vui lòng đăng nhập xác thực để tải hồ sơ từ máy chủ.", Ui.MUTED);
+            return;
+        }
+        profileSaveBtn.setEnabled(false);
+        profileReloadBtn.setEnabled(false);
+        setProfileStatus("Đang tải thông tin cá nhân từ máy chủ...", Ui.MUTED);
+
+        new SwingWorker<DirectMessageTcpClient.RegisteredAccountPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.RegisteredAccountPayload doInBackground() throws Exception {
+                return tcpClient.fetchProfile();
+            }
+
+            @Override
+            protected void done() {
+                profileSaveBtn.setEnabled(true);
+                profileReloadBtn.setEnabled(true);
+                try {
+                    DirectMessageTcpClient.RegisteredAccountPayload payload = get();
+                    UserSessionProfile loaded = UserSessionProfile.fromRegisteredPayload(payload);
+                    applyProfileToForm(loaded);
+                    setProfileStatus("Đã đồng bộ thông tin cá nhân từ PostgreSQL.", Ui.MUTED);
+                    if (onProfileUpdated != null) {
+                        onProfileUpdated.accept(loaded);
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setProfileStatus("Tải thông tin cá nhân bị gián đoạn.", Ui.DANGER);
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = cause.getMessage();
+                    setProfileStatus((msg == null || msg.isBlank()) ? "Không thể tải thông tin cá nhân." : msg, Ui.DANGER);
+                }
+            }
+        }.execute();
+    }
+
+    void submitProfileUpdate() {
+        if (!tcpClient.isAuthenticated()) {
+            setProfileStatus("Phiên đăng nhập chưa được xác thực. Vui lòng đăng nhập trước khi lưu thông tin.", Ui.DANGER);
+            return;
+        }
+        String fullName = profileFullNameField.getText().strip();
+        String email = profileEmailField.getText().strip();
+        String address = profileAddressField.getText().strip();
+        String dob = profileDobField.getText().strip();
+        String genderLabel = profileGenderCombo.getSelectedItem() != null
+                ? profileGenderCombo.getSelectedItem().toString()
+                : "Khác";
+
+        String validationError = validateProfileInput(fullName, email, dob, address);
+        if (validationError != null) {
+            setProfileStatus(validationError, Ui.DANGER);
+            return;
+        }
+
+        String genderCode = mapGenderCode(genderLabel);
+        profileSaveBtn.setEnabled(false);
+        profileReloadBtn.setEnabled(false);
+        setProfileStatus("Đang lưu thông tin cá nhân lên máy chủ TCP (" + tcpClient.endpoint() + ")...", Ui.MUTED);
+
+        new SwingWorker<DirectMessageTcpClient.RegisteredAccountPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.RegisteredAccountPayload doInBackground() throws Exception {
+                return tcpClient.updateProfile(
+                        fullName,
+                        email,
+                        address.isEmpty() ? null : address,
+                        dob.isEmpty() ? null : dob,
+                        genderCode
+                );
+            }
+
+            @Override
+            protected void done() {
+                profileSaveBtn.setEnabled(true);
+                profileReloadBtn.setEnabled(true);
+                try {
+                    DirectMessageTcpClient.RegisteredAccountPayload saved = get();
+                    UserSessionProfile updated = UserSessionProfile.fromRegisteredPayload(saved);
+                    applyProfileToForm(updated);
+                    setProfileStatus("Đã lưu thông tin cá nhân thành công.", Ui.SUCCESS);
+                    if (onProfileUpdated != null) {
+                        onProfileUpdated.accept(updated);
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setProfileStatus("Lưu thông tin cá nhân bị gián đoạn.", Ui.DANGER);
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = cause.getMessage();
+                    setProfileStatus((msg == null || msg.isBlank()) ? "Không thể lưu thông tin cá nhân." : msg, Ui.DANGER);
+                }
+            }
+        }.execute();
+    }
+
+    private void applyProfileToForm(UserSessionProfile profile) {
+        profileUsernameField.setText(profile.username());
+        profileFullNameField.setText(profile.fullName());
+        profileEmailField.setText(profile.email());
+        profileAddressField.setText(profile.address());
+        profileDobField.setText(profile.dateOfBirth());
+        profileGenderCombo.setSelectedItem(profile.gender());
+    }
+
+    private void setProfileStatus(String message, Color color) {
+        profileStatusLabel.setForeground(color);
+        profileStatusLabel.setText("<html>" + escapeHtml(message) + "</html>");
+    }
+
+    private static String validateProfileInput(String fullName, String email, String dob, String address) {
+        if (fullName.isEmpty()) {
+            return "Vui lòng nhập họ và tên.";
+        }
+        if (fullName.length() > 120) {
+            return "Họ và tên không được vượt quá 120 ký tự.";
+        }
+        if (email.isEmpty()) {
+            return "Vui lòng nhập địa chỉ email.";
+        }
+        if (email.length() > 254 || !EMAIL_PATTERN.matcher(email).matches()) {
+            return "Địa chỉ email không hợp lệ.";
+        }
+        if (address.length() > 255) {
+            return "Địa chỉ không được vượt quá 255 ký tự.";
+        }
+        if (!dob.isEmpty()) {
+            try {
+                LocalDate parsed = dob.contains("/")
+                        ? LocalDate.parse(dob, VN_DATE_FORMAT)
+                        : LocalDate.parse(dob, ISO_DATE_FORMAT);
+                LocalDate today = LocalDate.now(VN_ZONE);
+                if (parsed.isBefore(MIN_DOB) || parsed.isAfter(today)) {
+                    return "Ngày sinh phải từ năm 1900 trở về sau và không vượt quá ngày hiện tại.";
+                }
+            } catch (DateTimeParseException ex) {
+                return "Ngày sinh không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy hoặc yyyy-MM-dd.";
+            }
+        }
+        return null;
     }
 
     /**

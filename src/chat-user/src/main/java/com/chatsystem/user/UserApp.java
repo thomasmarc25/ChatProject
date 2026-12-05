@@ -13,13 +13,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class UserApp extends JFrame {
     final CardLayout cards = new CardLayout();
     final JPanel content = new JPanel(cards);
-    final UserSessionProfile session;
+    UserSessionProfile session;
     final DirectMessageTcpClient tcpClient;
     final DirectMessageTcpClient.PresenceConnection presenceConnection;
     final ChatPanel chat;
     final AccountPanel account;
     final PeoplePanel friends;
     private final FriendRequestsPanel requests;
+    private final JLabel whoLabel;
     private final Map<String, JButton> navigation = new LinkedHashMap<>();
     private final AtomicBoolean sessionClosed = new AtomicBoolean(false);
     private final Thread shutdownHook;
@@ -108,8 +109,13 @@ public final class UserApp extends JFrame {
         addNavigation(top, "Cài đặt", "settings", () -> showPage("Tài khoản"));
         sidebar.add(top, BorderLayout.NORTH);
         JPanel footer = new JPanel(new GridLayout(0, 1, 0, 7)); footer.setOpaque(false);
-        JLabel who = new JLabel(this.session.fullName() + " (@" + this.session.username() + ")");
-        who.setForeground(new Color(0xCBD5E1)); who.setFont(who.getFont().deriveFont(12f));
+        this.whoLabel = new JLabel(this.session.fullName() + " (@" + this.session.username() + ")");
+        this.whoLabel.setForeground(new Color(0xCBD5E1)); this.whoLabel.setFont(this.whoLabel.getFont().deriveFont(12f));
+        this.account.setOnProfileUpdated(updated -> {
+            this.session = updated;
+            setTitle("ChatSystem User — Màn hình chat chính (" + updated.fullName() + ")");
+            this.whoLabel.setText(updated.fullName() + " (@" + updated.username() + ")");
+        });
         JLabel note = new JLabel(this.tcpClient.isAuthenticated()
                 ? "TCP " + this.tcpClient.endpoint() + " · Đã xác thực"
                 : "TCP " + this.tcpClient.endpoint() + " · Xem trước (chưa xác thực)");
@@ -118,7 +124,7 @@ public final class UserApp extends JFrame {
         logout.setForeground(new Color(0xCBD5E1)); logout.setBorderPainted(false);
         logout.setContentAreaFilled(false); logout.setHorizontalAlignment(SwingConstants.LEFT);
         logout.addActionListener(e -> performLogout());
-        footer.add(logout); footer.add(who); footer.add(note); sidebar.add(footer, BorderLayout.SOUTH);
+        footer.add(logout); footer.add(this.whoLabel); footer.add(note); sidebar.add(footer, BorderLayout.SOUTH);
         add(sidebar, BorderLayout.WEST); add(content);
         showPage("Tin nhắn");
     }
@@ -219,6 +225,7 @@ public final class UserApp extends JFrame {
             if (name.equals("Tin nhắn")) chat.conversationList.groupsOnly(false);
             if (name.equals("Bạn bè")) friends.refreshFriends();
             if (name.equals("Yêu cầu kết bạn")) requests.refresh();
+            if (name.equals("Tài khoản") && tcpClient.isAuthenticated()) account.refreshProfile();
         }
         String selected = switch (name) { case "Tìm người" -> "Tìm kiếm"; case "Tài khoản" -> "Cài đặt"; default -> name; };
         navigation.forEach((label, button) -> {

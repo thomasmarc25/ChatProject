@@ -91,6 +91,9 @@ public final class UserWorkspaceHost extends JPanel {
             cards.show(this, CARD_PEOPLE);
         } else if (PAGE_SETTINGS.equals(pageName) || CARD_ACCOUNT.equals(pageName)) {
             cards.show(this, CARD_ACCOUNT);
+            if (tcpClient.isAuthenticated()) {
+                account.refreshProfile();
+            }
         } else if (PAGE_FRIENDS.equals(pageName)) {
             cards.show(this, CARD_FRIENDS);
         } else if (PAGE_REQUESTS.equals(pageName)) {
