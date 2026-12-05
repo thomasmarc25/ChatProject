@@ -162,6 +162,24 @@ public class UserAccountRepository {
         return rows.stream().findFirst();
     }
 
+    /**
+     * Updates ONLY {@code password_hash} and {@code updated_at} for an active account.
+     */
+    public boolean updatePasswordHash(long userId, String newPasswordHash) {
+        int updated = jdbcTemplate.update(
+                """
+                UPDATE users
+                SET password_hash = ?,
+                    updated_at    = GREATEST(created_at, now())
+                WHERE id = ?
+                  AND deleted_at IS NULL
+                """,
+                newPasswordHash,
+                userId
+        );
+        return updated == 1;
+    }
+
     public RegisteredUserDto insertUser(
             String username,
             String passwordHash,

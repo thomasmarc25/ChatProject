@@ -2787,3 +2787,51 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `profile_saved.png`.
    - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL database (load profile -> test invalid/duplicate email -> save edits -> close & reopen app to confirm persistence).
+
+---
+
+## Entry 37 — Authenticated Change-Password Flow via TCP Server and PostgreSQL (Prompt 08)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 08 received: `2026-12-05 23:30:51 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-05 23:31:03 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 08 (2026-12-05 23:30:51 +07:00) — Verbatim:**
+     ```text
+     Implement change-password for the signed-in user. Verify the current password on the server, validate the new password and confirmation, and update the stored hash. Verify that the old password stops working, the new password works, and an incorrect current password leaves the account unchanged.
+     ```
+4. **Purpose:**
+   - Implement authenticated password change for the signed-in user (`CHANGE_PASSWORD` -> `CHANGE_PASSWORD_RESULT`) through the Spring Boot TCP server into PostgreSQL `users.password_hash`, verifying the current PBKDF2-HMAC-SHA256 hash on the server, validating new password length and confirmation, rejecting cross-user tampering, wiring the existing `"Đổi mật khẩu"` tab in `AccountPanel`, and verifying old/new login behavior and unchanged hash on incorrect current password.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/UserAccountRepository.java`: added `updatePasswordHash(userId, newPasswordHash)` updating ONLY `password_hash` and `updated_at = GREATEST(created_at, now())` (`WHERE id = ? AND deleted_at IS NULL`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AuthService.java`: added transactional `changePassword(sessionToken, currentPassword, newPassword, confirmNewPassword)` validating authenticated session, password length/confirmation/difference rules, verifying the current password against the stored PBKDF2-HMAC-SHA256 hash (`INVALID_CURRENT_PASSWORD` on mismatch without touching DB), and persisting a newly salted PBKDF2 hash.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: added authenticated `CHANGE_PASSWORD` -> `CHANGE_PASSWORD_RESULT` enforcing `requireAuthenticatedUser(...)` and `rejectCrossUserTargeting(...)`.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/AuthChangePasswordTest.java`: JUnit 5 tests verifying incorrect current password and invalid new passwords never update `password_hash`, and valid change stores a new PBKDF2 hash that matches the new password and rejects the old password.
+   - **User Swing client (`src/chat-user/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `changePassword(currentPassword, newPassword, confirmNewPassword)` (`CHANGE_PASSWORD`).
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/AccountPanel.java`: wired the existing `"Đổi mật khẩu"` tab (`changePasswordPanel()` / `submitChangePassword()`) using `SwingWorker`, client-side validation, `char[]` clearing, inline Vietnamese status feedback, and clearing all 3 password inputs upon success.
+   - **Updated `AI-LOG.md` (`Entry 37`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch capture `change_password_success.png` was visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `12.589 s`, 18 main Java files + 9 test files; 16/16 JUnit tests passed including `AuthChangePasswordTest` 2/2)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.301 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.605 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55456` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19098`, real Swing `MockLoginFrame` & `UserApp`):**
+     - **SETUP:** Registered dedicated test account `@pwtest01` (`OldPass#2026`, `ID #27`) leaving seeded accounts untouched.
+     - **PASS [Case 1]:** Client-side validation rejected short new password (`123`) and mismatched confirmation with Vietnamese messages.
+     - **PASS [Case 2]:** Incorrect current password (`WrongOld#999`) rejected by server (`"Mật khẩu hiện tại không chính xác."`), PostgreSQL `password_hash` remained identical, and `OldPass#2026` still logged in.
+     - **PASS [Case 3 & Cross-User Check]:** Cross-user `CHANGE_PASSWORD` targeting `userId=2` rejected (`FORBIDDEN`), leaving user #2's hash untouched. Submitting valid `OldPass#2026` -> `NewPass#2026` updated PostgreSQL `password_hash` to a new `{pbkdf2@sha256$310000$...}` hash (no plaintext), cleared all 3 fields, showed green confirmation, caused `OldPass#2026` login to fail (`"Tên đăng nhập hoặc mật khẩu không chính xác."`), and allowed `NewPass#2026` login to succeed.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `change_password_success.png`.
+   - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL database using a dedicated test account (wrong current password -> unchanged, valid change -> old password rejected, new password succeeds).

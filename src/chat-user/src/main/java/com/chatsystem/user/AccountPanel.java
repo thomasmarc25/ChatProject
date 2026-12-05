@@ -58,6 +58,13 @@ final class AccountPanel extends JPanel {
     JButton profileSaveBtn;
     JButton profileReloadBtn;
 
+    // Change-password form controls (package-private for UI verification)
+    JPasswordField changeCurrentPasswordField;
+    JPasswordField changeNewPasswordField;
+    JPasswordField changeConfirmPasswordField;
+    JLabel changePasswordStatusLabel;
+    JButton changePasswordSubmitBtn;
+
     AccountPanel(Runnable openChat, Runnable openAdmin) {
         this(UserSessionProfile.DEMO_USER, false, DirectMessageTcpClient.fromEnvironment(), null, openChat, openAdmin);
     }
@@ -100,7 +107,7 @@ final class AccountPanel extends JPanel {
         }
 
         tabs.addTab("Thông tin cá nhân", profilePanel(activeSession));
-        tabs.addTab("Đổi mật khẩu", fields(new String[]{"Mật khẩu hiện tại", "Mật khẩu mới", "Xác nhận mật khẩu mới"}, new String[]{"", "", ""}, "Đổi mật khẩu"));
+        tabs.addTab("Đổi mật khẩu", changePasswordPanel());
         page.add(tabs, BorderLayout.CENTER);
         add(page);
         if (this.tcpClient.isAuthenticated()) {
@@ -262,6 +269,123 @@ final class AccountPanel extends JPanel {
                 }
             }
         }.execute();
+    }
+
+    private JComponent changePasswordPanel() {
+        JPanel p = Ui.form();
+
+        changeCurrentPasswordField = new JPasswordField(22);
+        changeCurrentPasswordField.setName("Mật khẩu hiện tại");
+        changeCurrentPasswordField.putClientProperty("JTextField.placeholderText", "Nhập mật khẩu hiện tại");
+
+        changeNewPasswordField = new JPasswordField(22);
+        changeNewPasswordField.setName("Mật khẩu mới");
+        changeNewPasswordField.putClientProperty("JTextField.placeholderText", "Tối thiểu 6 ký tự");
+
+        changeConfirmPasswordField = new JPasswordField(22);
+        changeConfirmPasswordField.setName("Xác nhận mật khẩu mới");
+        changeConfirmPasswordField.putClientProperty("JTextField.placeholderText", "Nhập lại mật khẩu mới");
+
+        changePasswordStatusLabel = new JLabel(
+                this.tcpClient.isAuthenticated()
+                        ? "<html>Mật khẩu hiện tại được xác minh trên máy chủ trước khi cập nhật mật khẩu mới.</html>"
+                        : "<html>Chưa đăng nhập xác thực — hãy đăng nhập để đổi mật khẩu tài khoản.</html>"
+        );
+        changePasswordStatusLabel.setForeground(Ui.MUTED);
+
+        changePasswordSubmitBtn = Ui.primaryButton("Đổi mật khẩu", this::submitChangePassword);
+        changeConfirmPasswordField.addActionListener(e -> submitChangePassword());
+
+        Ui.field(p, 0, "Mật khẩu hiện tại *", changeCurrentPasswordField);
+        Ui.field(p, 1, "Mật khẩu mới *", changeNewPasswordField);
+        Ui.field(p, 2, "Xác nhận mật khẩu mới *", changeConfirmPasswordField);
+        Ui.field(p, 3, "Trạng thái", changePasswordStatusLabel);
+        Ui.field(p, 4, "", Ui.row(changePasswordSubmitBtn));
+
+        JScrollPane scroll = new JScrollPane(p);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getViewport().setBackground(Color.WHITE);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        return scroll;
+    }
+
+    void submitChangePassword() {
+        if (!tcpClient.isAuthenticated()) {
+            setChangePasswordStatus("Phiên đăng nhập chưa được xác thực. Vui lòng đăng nhập trước khi đổi mật khẩu.", Ui.DANGER);
+            return;
+        }
+        char[] curChars = changeCurrentPasswordField.getPassword();
+        char[] newChars = changeNewPasswordField.getPassword();
+        char[] confirmChars = changeConfirmPasswordField.getPassword();
+        String currentPassword = new String(curChars);
+        String newPassword = new String(newChars);
+        String confirmPassword = new String(confirmChars);
+        Arrays.fill(curChars, '\0');
+        Arrays.fill(newChars, '\0');
+        Arrays.fill(confirmChars, '\0');
+
+        String validationError = validateChangePasswordInput(currentPassword, newPassword, confirmPassword);
+        if (validationError != null) {
+            setChangePasswordStatus(validationError, Ui.DANGER);
+            return;
+        }
+
+        changePasswordSubmitBtn.setEnabled(false);
+        setChangePasswordStatus("Đang gửi yêu cầu đổi mật khẩu tới máy chủ TCP (" + tcpClient.endpoint() + ")...", Ui.MUTED);
+
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                tcpClient.changePassword(currentPassword, newPassword, confirmPassword);
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                changePasswordSubmitBtn.setEnabled(true);
+                try {
+                    get();
+                    changeCurrentPasswordField.setText("");
+                    changeNewPasswordField.setText("");
+                    changeConfirmPasswordField.setText("");
+                    setChangePasswordStatus("Đổi mật khẩu thành công. Lần đăng nhập tiếp theo hãy sử dụng mật khẩu mới.", Ui.SUCCESS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setChangePasswordStatus("Yêu cầu đổi mật khẩu bị gián đoạn.", Ui.DANGER);
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = cause.getMessage();
+                    setChangePasswordStatus((msg == null || msg.isBlank()) ? "Không thể đổi mật khẩu. Vui lòng thử lại." : msg, Ui.DANGER);
+                }
+            }
+        }.execute();
+    }
+
+    private void setChangePasswordStatus(String message, Color color) {
+        changePasswordStatusLabel.setForeground(color);
+        changePasswordStatusLabel.setText("<html>" + escapeHtml(message) + "</html>");
+    }
+
+    private static String validateChangePasswordInput(String currentPassword, String newPassword, String confirmPassword) {
+        if (currentPassword.isEmpty()) {
+            return "Vui lòng nhập mật khẩu hiện tại.";
+        }
+        if (newPassword.isBlank()) {
+            return "Vui lòng nhập mật khẩu mới.";
+        }
+        if (newPassword.length() < 6) {
+            return "Mật khẩu mới phải có ít nhất 6 ký tự.";
+        }
+        if (newPassword.length() > 128) {
+            return "Mật khẩu mới không được vượt quá 128 ký tự.";
+        }
+        if (!newPassword.equals(confirmPassword)) {
+            return "Xác nhận mật khẩu mới không khớp.";
+        }
+        if (newPassword.equals(currentPassword)) {
+            return "Mật khẩu mới phải khác mật khẩu hiện tại.";
+        }
+        return null;
     }
 
     private void applyProfileToForm(UserSessionProfile profile) {

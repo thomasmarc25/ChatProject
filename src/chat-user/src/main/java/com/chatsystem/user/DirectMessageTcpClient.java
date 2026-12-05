@@ -538,6 +538,25 @@ public final class DirectMessageTcpClient {
         return parseRegisteredUser(user);
     }
 
+    /**
+     * Changes the signed-in user's password after server-side current-password verification.
+     */
+    public void changePassword(String currentPassword, String newPassword, String confirmNewPassword)
+            throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "CHANGE_PASSWORD");
+        attachSessionToken(req);
+        req.put("currentPassword", currentPassword);
+        req.put("newPassword", newPassword);
+        req.put("confirmNewPassword", confirmNewPassword);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể đổi mật khẩu.");
+            throw new IOException(err);
+        }
+    }
+
     public DirectMessagePayload sendDirectMessage(String senderUsername, String receiverUsername, String content)
             throws IOException {
         Map<String, Object> req = new LinkedHashMap<>();

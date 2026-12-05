@@ -182,6 +182,57 @@ public class AuthService {
     }
 
     @Transactional
+    public void changePassword(
+            String sessionToken,
+            String currentPassword,
+            String newPassword,
+            String confirmNewPassword
+    ) {
+        RegisteredUserDto actingUser = requireAuthenticatedUser(sessionToken);
+
+        if (currentPassword == null || currentPassword.isEmpty()) {
+            throw new AuthException("VALIDATION_ERROR", "Vui lòng nhập mật khẩu hiện tại.");
+        }
+        if (newPassword == null || newPassword.isBlank()) {
+            throw new AuthException("VALIDATION_ERROR", "Vui lòng nhập mật khẩu mới.");
+        }
+        if (newPassword.length() < 6) {
+            throw new AuthException("VALIDATION_ERROR", "Mật khẩu mới phải có ít nhất 6 ký tự.");
+        }
+        if (newPassword.length() > 128) {
+            throw new AuthException("VALIDATION_ERROR", "Mật khẩu mới không được vượt quá 128 ký tự.");
+        }
+        if (confirmNewPassword == null || !newPassword.equals(confirmNewPassword)) {
+            throw new AuthException("VALIDATION_ERROR", "Xác nhận mật khẩu mới không khớp.");
+        }
+        if (newPassword.equals(currentPassword)) {
+            throw new AuthException("VALIDATION_ERROR", "Mật khẩu mới phải khác mật khẩu hiện tại.");
+        }
+
+        AuthUserRecord liveUser = userAccountRepository.findActiveById(actingUser.id())
+                .orElseThrow(() -> new AuthException(
+                        "UNAUTHENTICATED",
+                        "Tài khoản không còn tồn tại hoặc đã bị vô hiệu hóa."
+                ));
+
+        if (!passwordHasher.matches(currentPassword, liveUser.passwordHash())) {
+            throw new AuthException(
+                    "INVALID_CURRENT_PASSWORD",
+                    "Mật khẩu hiện tại không chính xác."
+            );
+        }
+
+        String newHash = passwordHasher.hash(newPassword);
+        boolean updated = userAccountRepository.updatePasswordHash(actingUser.id(), newHash);
+        if (!updated) {
+            throw new AuthException(
+                    "UNAUTHENTICATED",
+                    "Không thể cập nhật mật khẩu vì tài khoản không còn hoạt động."
+            );
+        }
+    }
+
+    @Transactional
     public boolean logout(String sessionToken) {
         Optional<AuthenticatedSession> removed = sessionManager.invalidateAndReturn(sessionToken);
         removed.map(AuthenticatedSession::loginHistoryId)

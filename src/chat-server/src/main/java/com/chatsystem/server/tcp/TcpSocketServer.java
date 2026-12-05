@@ -199,6 +199,7 @@ public class TcpSocketServer implements SmartLifecycle {
                 case "GET_FRIENDS_PRESENCE" -> handleGetFriendsPresence(root, context);
                 case "GET_PROFILE" -> handleGetProfile(root, context);
                 case "UPDATE_PROFILE" -> handleUpdateProfile(root, context);
+                case "CHANGE_PASSWORD" -> handleChangePassword(root, context);
                 case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, context);
                 case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, context);
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
@@ -416,6 +417,23 @@ public class TcpSocketServer implements SmartLifecycle {
         return resp;
     }
 
+    private Map<String, Object> handleChangePassword(JsonNode root, ConnectionContext context) {
+        String token = resolveSessionToken(root, context);
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(token);
+        rejectCrossUserTargeting(root, actingUser);
+
+        String currentPassword = root.path("currentPassword").asText("");
+        String newPassword = root.path("newPassword").asText("");
+        String confirmNewPassword = root.has("confirmNewPassword") && !root.get("confirmNewPassword").isNull()
+                ? root.get("confirmNewPassword").asText("")
+                : null;
+
+        authService.changePassword(token, currentPassword, newPassword, confirmNewPassword);
+        Map<String, Object> resp = okResponse("CHANGE_PASSWORD_RESULT");
+        resp.put("message", "Đổi mật khẩu thành công.");
+        return resp;
+    }
+
     private static void rejectCrossUserTargeting(JsonNode root, RegisteredUserDto actingUser) {
         if (root.has("userId") && !root.get("userId").isNull()) {
             long requestedId = root.get("userId").asLong(-1L);
@@ -528,6 +546,7 @@ public class TcpSocketServer implements SmartLifecycle {
             case "GET_FRIENDS_PRESENCE" -> "GET_FRIENDS_PRESENCE_RESULT";
             case "GET_PROFILE" -> "GET_PROFILE_RESULT";
             case "UPDATE_PROFILE" -> "UPDATE_PROFILE_RESULT";
+            case "CHANGE_PASSWORD" -> "CHANGE_PASSWORD_RESULT";
             case "SEND_DIRECT_MESSAGE" -> "SEND_DIRECT_MESSAGE_RESULT";
             case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
             default -> "ERROR";
