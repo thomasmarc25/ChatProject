@@ -45,6 +45,7 @@ public class TcpSocketServer implements SmartLifecycle {
 
     private static final class ConnectionContext {
         String sessionToken;
+        String remoteIp;
     }
 
     private final DirectMessageService directMessageService;
@@ -119,6 +120,7 @@ public class TcpSocketServer implements SmartLifecycle {
 
     private void handleClient(Socket socket) {
         ConnectionContext context = new ConnectionContext();
+        context.remoteIp = socket.getInetAddress() != null ? socket.getInetAddress().getHostAddress() : null;
         try (socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
              BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
@@ -214,11 +216,15 @@ public class TcpSocketServer implements SmartLifecycle {
     private Map<String, Object> handleLogin(JsonNode root, ConnectionContext context) {
         String username = root.path("username").asText("");
         String password = root.path("password").asText("");
-        LoginResult result = authService.login(username, password);
-        context.sessionToken = result.sessionToken();
+        String remoteIp = context != null ? context.remoteIp : null;
+        LoginResult result = authService.login(username, password, remoteIp);
+        if (context != null) {
+            context.sessionToken = result.sessionToken();
+        }
 
         Map<String, Object> resp = okResponse("LOGIN_RESULT");
         resp.put("sessionToken", result.sessionToken());
+        resp.put("loginHistoryId", result.loginHistoryId());
         resp.put("user", result.user());
         return resp;
     }

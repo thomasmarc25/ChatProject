@@ -1,6 +1,8 @@
 package com.chatsystem.server.service;
 
 import com.chatsystem.server.dto.RegisteredUserDto;
+import com.chatsystem.server.repository.LoginHistoryRepository;
+import com.chatsystem.server.repository.LoginHistoryRepository.LoginHistoryRecord;
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.security.AuthSessionManager;
@@ -12,6 +14,8 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -20,9 +24,13 @@ class AuthServiceRoleTest {
     @Test
     void enforcesAdminRoleUsingServerSideSession() {
         UserAccountRepository repo = mock(UserAccountRepository.class);
+        LoginHistoryRepository historyRepo = mock(LoginHistoryRepository.class);
         PasswordHasher hasher = new PasswordHasher();
         AuthSessionManager sessionManager = new AuthSessionManager();
-        AuthService authService = new AuthService(repo, hasher, sessionManager);
+        AuthService authService = new AuthService(repo, historyRepo, hasher, sessionManager);
+
+        when(historyRepo.recordLogin(anyLong(), any()))
+                .thenAnswer(inv -> new LoginHistoryRecord(100L, inv.getArgument(0), "2026-12-04T10:20:00+07:00", inv.getArgument(1)));
 
         String userHash = hasher.hash("UserPass#2026");
         String adminHash = hasher.hash("AdminPass#2026");

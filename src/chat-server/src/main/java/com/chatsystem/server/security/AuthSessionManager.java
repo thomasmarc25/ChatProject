@@ -22,11 +22,12 @@ public class AuthSessionManager {
             long userId,
             String username,
             String role,
+            Long loginHistoryId,
             Instant createdAt,
             Instant lastActivityAt
     ) {
         AuthenticatedSession touched(Instant now) {
-            return new AuthenticatedSession(token, userId, username, role, createdAt, now);
+            return new AuthenticatedSession(token, userId, username, role, loginHistoryId, createdAt, now);
         }
     }
 
@@ -34,11 +35,15 @@ public class AuthSessionManager {
     private final ConcurrentHashMap<String, AuthenticatedSession> sessionsByToken = new ConcurrentHashMap<>();
 
     public AuthenticatedSession createSession(long userId, String username, String role) {
+        return createSession(userId, username, role, null);
+    }
+
+    public AuthenticatedSession createSession(long userId, String username, String role, Long loginHistoryId) {
         byte[] raw = new byte[TOKEN_BYTES];
         secureRandom.nextBytes(raw);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
         Instant now = Instant.now();
-        AuthenticatedSession session = new AuthenticatedSession(token, userId, username, role, now, now);
+        AuthenticatedSession session = new AuthenticatedSession(token, userId, username, role, loginHistoryId, now, now);
         sessionsByToken.put(token, session);
         return session;
     }
@@ -58,10 +63,14 @@ public class AuthSessionManager {
     }
 
     public boolean invalidate(String token) {
+        return invalidateAndReturn(token).isPresent();
+    }
+
+    public Optional<AuthenticatedSession> invalidateAndReturn(String token) {
         if (token == null || token.isBlank()) {
-            return false;
+            return Optional.empty();
         }
-        return sessionsByToken.remove(token.strip()) != null;
+        return Optional.ofNullable(sessionsByToken.remove(token.strip()));
     }
 
     public void invalidateAllForUser(long userId) {

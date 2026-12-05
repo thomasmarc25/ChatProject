@@ -1,6 +1,8 @@
 package com.chatsystem.server.service;
 
 import com.chatsystem.server.dto.RegisteredUserDto;
+import com.chatsystem.server.repository.LoginHistoryRepository;
+import com.chatsystem.server.repository.LoginHistoryRepository.LoginHistoryRecord;
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.security.AuthSessionManager;
@@ -9,10 +11,13 @@ import com.chatsystem.server.security.PasswordHasher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Optional;
+
 /**
  * Verifies username/password credentials against PostgreSQL {@code users}, enforces
- * {@code deleted_at IS NULL} and {@code is_locked = FALSE}, and manages server-side
- * authenticated sessions.
+ * {@code deleted_at IS NULL} and {@code is_locked = FALSE}, records each successful
+ * login in {@code login_history} using PostgreSQL server timestamps, and manages
+ * server-side authenticated sessions.
  */
 @Service
 public class AuthService {
@@ -30,25 +35,33 @@ public class AuthService {
         }
     }
 
-    public record LoginResult(String sessionToken, RegisteredUserDto user) {
+    public record LoginResult(String sessionToken, RegisteredUserDto user, long loginHistoryId) {
     }
 
     private final UserAccountRepository userAccountRepository;
+    private final LoginHistoryRepository loginHistoryRepository;
     private final PasswordHasher passwordHasher;
     private final AuthSessionManager sessionManager;
 
     public AuthService(
             UserAccountRepository userAccountRepository,
+            LoginHistoryRepository loginHistoryRepository,
             PasswordHasher passwordHasher,
             AuthSessionManager sessionManager
     ) {
         this.userAccountRepository = userAccountRepository;
+        this.loginHistoryRepository = loginHistoryRepository;
         this.passwordHasher = passwordHasher;
         this.sessionManager = sessionManager;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public LoginResult login(String rawUsername, String rawPassword) {
+        return login(rawUsername, rawPassword, null);
+    }
+
+    @Transactional
+    public LoginResult login(String rawUsername, String rawPassword, String remoteIp) {
         String username = rawUsername == null ? "" : rawUsername.strip().replace("@", "");
         if (username.isEmpty()) {
             throw new AuthException("VALIDATION_ERROR", "Vui lòng nhập tên đăng nhập.");
@@ -77,8 +90,14 @@ public class AuthService {
             );
         }
 
-        AuthenticatedSession session = sessionManager.createSession(user.id(), user.username(), user.role());
-        return new LoginResult(session.token(), user.toPublicDto());
+        LoginHistoryRecord history = loginHistoryRepository.recordLogin(user.id(), remoteIp);
+        AuthenticatedSession session = sessionManager.createSession(
+                user.id(),
+                user.username(),
+                user.role(),
+                history.id()
+        );
+        return new LoginResult(session.token(), user.toPublicDto(), history.id());
     }
 
     @Transactional(readOnly = true)
@@ -128,7 +147,11 @@ public class AuthService {
         return actingUser;
     }
 
+    @Transactional
     public boolean logout(String sessionToken) {
-        return sessionManager.invalidate(sessionToken);
+        Optional<AuthenticatedSession> removed = sessionManager.invalidateAndReturn(sessionToken);
+        removed.map(AuthenticatedSession::loginHistoryId)
+                .ifPresent(loginHistoryRepository::recordLogout);
+        return removed.isPresent();
     }
 }

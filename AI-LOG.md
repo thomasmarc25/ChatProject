@@ -2593,3 +2593,46 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_routed_users.png` and `admin_routed_chat.png`.
    - **Pending Student Checks:** Manual interactive verification on Trọng's own local PostgreSQL instance (USER routing + ADMIN routing + integrated chat UI + logout) and optional screenshot capture.
+
+---
+
+## Entry 33 — Recording Successful Logins in PostgreSQL `login_history` (Prompt 04)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 04 received: `2026-12-04 10:18:19 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-04 10:18:38 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 04 (2026-12-04 10:18:19 +07:00) — Verbatim:**
+     ```text
+     Record each successful login in the existing PostgreSQL login-history structure. Use the authenticated user and server timestamp. Verify that one successful login creates one record, a failed login creates none, and navigating between screens creates no additional login records.
+     ```
+4. **Purpose:**
+   - Persist every successful TCP login into the existing PostgreSQL `login_history` table (`script/01_schema.sql`) using the authenticated `user_id`, PostgreSQL server timestamp (`DEFAULT now()`), and remote socket IP address, update `logout_at` when the session logs out, ensure failed logins and post-login screen navigation create zero additional rows, and verify end-to-end against PostgreSQL and Swing UI navigation.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/repository/LoginHistoryRepository.java`: `JdbcTemplate` persistence against `login_history` (`recordLogin(userId, rawIpAddress)` using PostgreSQL `DEFAULT now()` server timestamp and typed nullable `ip_address` honoring `chk_login_history_ip_nonempty`, plus `recordLogout(loginHistoryId)` updating `logout_at = GREATEST(login_at, now())` honoring `chk_login_history_logout_order`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/security/AuthSessionManager.java`: added nullable `Long loginHistoryId` to `AuthenticatedSession` (keeping 3-arg `createSession(...)` delegating to 4-arg overload) and added `invalidateAndReturn(token)`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AuthService.java`: switched `login(...)` to `@Transactional`, added `login(rawUsername, rawPassword, remoteIp)`, inserted into `login_history` strictly after credentials and lock checks pass, linked `loginHistoryId` to the created server-side session and `LoginResult`, and recorded `logout_at` in `logout(...)`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: captured client remote IP in `ConnectionContext`, forwarded it to `authService.login(username, password, remoteIp)`, and included `loginHistoryId` in `LOGIN_RESULT`.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/AuthLoginHistoryTest.java` and updated `src/chat-server/src/test/java/com/chatsystem/server/service/AuthServiceRoleTest.java`: JUnit 5 tests confirming 0 `login_history` writes on failed logins (wrong password, locked user, unknown user, blank username), exactly 1 write on successful login, 0 additional writes during repeated session checks, and `recordLogout` on logout.
+   - **Updated `AI-LOG.md` (`Entry 33`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student.
+8. **Verification and outcomes:**
+   - **Maven Build & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `8.609 s`, 12 main Java files + 5 test files; 8/8 JUnit tests passed: `AuthSessionManagerTest` 2/2, `PasswordHasherTest` 2/2, `AuthLoginHistoryTest` 2/2, `AuthServiceRoleTest` 1/1, `TcpAdminAuthorizationTest` 1/1)**.
+     - No edits were required in `src/chat-user/` or `src/chat-admin/` (both modules remain unchanged from commit `f68b3fa` and were exercised live in the E2E run below).
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55452` seeded with `script/01_schema.sql` + `script/02_seed.sql` [baseline `login_history` count = `13`], Spring Boot TCP server JAR on `127.0.0.1:19094`, real Swing `MockLoginFrame`, `UserApp`, and `AdminMainFrame`):**
+     - **PASS [Case 1]:** 3 failed logins via `MockLoginFrame` (wrong password, locked user `phamminhchau`, unknown username) created `0` rows (`login_history` count remained `13`).
+     - **PASS [Case 2]:** 1 successful `USER` login (`nguyenvanan` / `UserDemo#2026`) created exactly `1` row (`id=14`, `user_id=1`, `ip_address='127.0.0.1'`, server `now()` timestamp within 60s, `logout_at IS NULL`, count = `14`).
+     - **PASS [Case 3 & 3b]:** Navigating all 6 `UserApp` screens (`Bạn bè`, `Nhóm chat`, `Tìm người`, `Yêu cầu kết bạn`, `Tài khoản`, `Tin nhắn`) + `VALIDATE_SESSION` + `GET_DIRECT_MESSAGES` created `0` additional rows (count remained `14`); calling `logout()` set `logout_at >= login_at` on `id=14` with `0` extra rows.
+     - **PASS [Case 4]:** 1 successful `ADMIN` login (`admin` / `AdminDemo#2026`) created exactly `1` row (`id=15`, `user_id=25`, `ip_address='127.0.0.1'`, count = `15`) and navigating across 6 Admin & Personal screens (`Lịch sử đăng nhập`, `Quản lý nhóm chat`, `Báo cáo spam`, `Tin nhắn`, `Cài đặt`, `Quản lý người dùng`) + `ADMIN_VERIFY_ACCESS` created `0` additional rows (count remained `15`).
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **Pending Student Checks:** Manual interactive verification on Trọng's own local PostgreSQL instance using `psql` to confirm `login_history` row counts and timestamps before/after failed login, successful login, and screen navigation.
