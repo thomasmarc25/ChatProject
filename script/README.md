@@ -58,3 +58,19 @@ psql -h 127.0.0.1 -p 5432 -U postgres -d chat_system_v1 -v ON_ERROR_STOP=1 -f sc
   - Group encryption key envelopes -> `user_public_keys`, `group_key_versions`, `group_key_envelopes`
 - **Restrictive Foreign Keys (`ON DELETE RESTRICT`):** All historical and relationship tables use `ON DELETE RESTRICT`. User account removal is modeled as soft deletion (`users.deleted_at = now()`).
 - **Application-Maintained `updated_at`:** The Version 2 service layer (`JdbcTemplate`) is responsible for setting `updated_at = now()` whenever a `users` row is updated.
+
+## Final integration
+
+Both desktops use the same TCP server and shared database. On an existing
+Version 1 database, apply `05_version2_client_requests.sql` before starting the
+final server. Apply no new schema changes for the final Admin and account
+integration. The existing tables already hold login and app-open events, group
+membership, key versions, reports and per-user hidden messages.
+
+```powershell
+psql -h 127.0.0.1 -U postgres -d chatproject_demo -v ON_ERROR_STOP=1 -f script/05_version2_client_requests.sql
+```
+
+Apply the seed only to a disposable demo or test database. The regression tests
+write accounts, reports, friendships, messages and group keys. The guide
+describes the [final deployment and isolated verification](../docs/version2-user-guide.md).

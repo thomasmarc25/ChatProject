@@ -90,11 +90,14 @@ public final class VerifyV2Swing {
         await("two selected messages hidden in Swing", () -> edt(() -> a.chat.messages.currentMessages().stream()
                 .noneMatch(row -> row.text().equals(MARK + " offline"))));
 
-        String incoming = a.tcpClient.request("LIST_FRIEND_REQUESTS", Map.of()).path("requests").get(0).path("username").asText();
+        var firstRequest = a.tcpClient.request("LIST_FRIEND_REQUESTS", Map.of()).path("requests").get(0);
+        String incoming = firstRequest.path("username").asText();
+        String incomingName = firstRequest.path("fullName").asText();
         edt(() -> { a.showPage("Yêu cầu kết bạn"); return null; });
         await("incoming table loaded", () -> edt(() -> tableShown(a).getRowCount() > 0));
         edt(() -> {
-            findShown(a, JTextField.class).setText("@" + incoming);
+            findShown(a, JTextField.class).setText(incomingName);
+            require(tableShown(a).getRowCount() == 1, "name filter isolates incoming request");
             tableShown(a).setRowSelectionInterval(0, 0);
             return null;
         });
@@ -300,10 +303,35 @@ public final class VerifyV2Swing {
             await("invitation from Swing result", () -> found.request("LIST_FRIEND_REQUESTS", Map.of())
                     .path("requests").findValuesAsText("username").contains(A));
             long id = found.request("LIST_FRIEND_REQUESTS", Map.of()).path("requests").get(0).path("id").asLong();
-            found.request("RESPOND_FRIEND_REQUEST", Map.of("requestId", id, "decision", "ACCEPTED"));
+            assertFriend(found, A, false);
             edt(() -> { buttonShown(actor, "Chat").doClick(); return null; });
             await("people result opens selected peer", () -> edt(() -> actor.chat.isShowing()
                     && actor.chat.current.username().equals("dinhgiabao")));
+            String firstMessage = MARK + " first contact";
+            send(actor, firstMessage);
+            require(found.fetchDirectMessages(A).stream().anyMatch(row -> row.content().equals(firstMessage)),
+                    "message stored before accepting the friend request");
+            edt(() -> { actor.showPage("Tìm người"); return null; });
+            await("people result for group", () -> edt(() -> tableShown(actor).getRowCount() == 1
+                    && buttonShown(actor, "Tải lại").isEnabled()));
+            SwingUtilities.invokeLater(() -> {
+                tableShown(actor).setRowSelectionInterval(0, 0);
+                buttonShown(actor, "Tạo nhóm").doClick();
+            });
+            JDialog fromSearch = dialog("Tạo nhóm chat");
+            String groupName = MARK + " people result";
+            edt(() -> {
+                var fields = findAll(fromSearch, JTextField.class);
+                require(fields.get(1).getText().equals("dinhgiabao"), "selected search result prefills group member");
+                fields.get(0).setText(groupName);
+                button(fromSearch, "Tạo nhóm").doClick();
+                return null;
+            });
+            await("new group from search", () -> edt(() -> actor.chat.isShowing()
+                    && actor.chat.group && actor.chat.current.name().equals(groupName)));
+            require(found.groups().list().stream().anyMatch(row -> row.name().equals(groupName)),
+                    "group from search saved before accepting friendship");
+            found.request("RESPOND_FRIEND_REQUEST", Map.of("requestId", id, "decision", "ACCEPTED"));
             edt(() -> { actor.showPage("Tìm người"); return null; });
             await("people result reload", () -> edt(() -> tableShown(actor).getRowCount() == 1
                     && findAll(actor, JButton.class).stream().anyMatch(button -> button.isShowing()
@@ -312,7 +340,7 @@ public final class VerifyV2Swing {
             confirmClick(edt(() -> buttonShown(actor, "Chặn người dùng")));
             await("block removes search result", () -> edt(() -> tableShown(actor).getRowCount() == 0));
             assertFriend(found, A, false);
-            System.out.println("PASS Swing: name search, send invitation, open selected peer, block");
+            System.out.println("PASS Swing: name search, first-contact message and group from search, invitation and block");
             checkComposition(actor, recipient, groupId);
         }
     }

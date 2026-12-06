@@ -2959,9 +2959,41 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
 
 1. **AI tool and platform:** OpenAI Codex desktop on Windows. Exact model variant unavailable.
 2. **Session observed:** 2026-12-06T20:39:43+07:00 (Asia/Bangkok), before source changes.
-3. **Observed prompt:** The user requested merging Trọng's origin/main into local Phúc, implementing the Final Project requirements and verifying all three modules. Exact chat export pending student capture.
+3. **Observed prompt:** [Full user task captured in this session](ai_prompts/final-integration.md).
 4. **Purpose:** Preserve both histories and deliver the authenticated Swing, TCP and PostgreSQL system.
 5. **AI contributions:** Recorded in the completion record below.
 6. **Independent student work:** STUDENT TO COMPLETE.
 7. **Evidence:** Chat export and student review pending.
 8. **Verification:** Recorded in the completion record below.
+
+### Completion record
+
+- Integrated `origin/main` at `b3ffe0a2f6dcb4981a7e60eaa79ef5c8f762d0a1`
+  into local `Phúc`. The two-parent merge is `3b180f5`. Preserved both AI logs,
+  replaced the duplicate session registry and connected account, social,
+  private-message and group commands to one authenticated TCP identity.
+- After the user explicitly approved first contact before friendship, enabled direct messaging to active, unblocked accounts from People Search. Two-way block enforcement remains in the server.
+- Implemented Admin account management, live queries for all nine Admin
+  screens, spam reporting and review, session revocation, direct-message
+  notification and private group key rewrapping on password change. Connected
+  both desktops' normal personal navigation to the signed-in client.
+- Added runnable release JAR packaging, shared runtime configuration, TCP and
+  Swing regression scripts, and [the final verification matrix](docs/final-project-verification.md).
+  The release and isolated test credentials were supplied by runtime settings.
+- The first full suite on the host-default JDK 25 failed due to Mockito's
+  Byte Buddy version. A JDK 25 diagnostic run with
+  `-Dnet.bytebuddy.experimental=true` passed, then the final builds ran under
+  Temurin 21.0.13.1. All 20 Spring tests passed on JDK 21.
+- An initial repeated clear-history check reused data already cleared by the
+  full Swing run. Reran the intended scenario on fresh seed data. The final
+  Swing harness also learned to account for incoming sender prefixes and
+  renderer model types. Running screenshots exposed stale Admin group and
+  friend summary cards. Updated those cards and verified them in the live UI.
+- Final runtime verification included loopback SMTP success and rollback on
+  rejection, LLM HTTP fixture success/429/timeout, a real local llama.cpp
+  model response, TCP access control, and PostgreSQL key version and ciphertext
+  checks. The exact commands and evidence are in the verification matrix.
+- **Student review and independent work:** STUDENT TO COMPLETE.
+- **Evidence:** [Final test matrix](docs/final-project-verification.md).
+  Running Swing captures are in [screenshots/version2-final](screenshots/version2-final/).
+  Chat export and the student self-assessment remain pending.

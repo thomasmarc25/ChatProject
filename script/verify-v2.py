@@ -142,7 +142,9 @@ def check(port, llm):
         a.call("BLOCK_USER", peerUsername=d_name)
         a.call("BLOCK_USER", peerUsername=b_name)
         assert b_name not in a.friends() and a_name not in b.friends()
-        b.call("SEND_DIRECT_MESSAGE", allow=False, receiverUsername=a_name, content=marker, requestId=fresh_id())
+        b.call("OPEN_DIRECT", allow=False, peerUsername=a_name)
+        assert "chặn" in b.call("SEND_DIRECT_MESSAGE", allow=False, receiverUsername=a_name,
+                                 content=marker, requestId=fresh_id())["error"]
         print("PASS direct: offline delivery, idempotency, global search, duplicate content, viewer-only hiding")
 
         create = {"name": marker, "usernames": [b_name], "requestId": fresh_id()}
