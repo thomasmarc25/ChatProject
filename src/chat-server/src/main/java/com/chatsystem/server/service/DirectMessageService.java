@@ -11,7 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.UUID;
 
 /**
- * Validates and persists 1-to-1 private messages between existing friends,
+ * Validates and persists 1-to-1 private messages between available accounts,
  * including offline delivery (saving to {@code direct_messages} while the recipient is offline).
  */
 @Service
@@ -60,9 +60,6 @@ public class DirectMessageService {
         }
         if (repository.isBlockedEitherWay(sender.id(), receiver.id())) {
             throw new IllegalStateException("Không thể nhắn tin do tồn tại trạng thái chặn giữa hai tài khoản.");
-        }
-        if (!repository.areFriends(sender.id(), receiver.id())) {
-            throw new IllegalStateException("Hai tài khoản chưa là bạn bè nên không thể gửi tin nhắn riêng.");
         }
 
         return repository.insertDirectMessage(sender, currentReceiver, content, requestId);

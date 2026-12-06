@@ -1,5 +1,6 @@
 package com.chatsystem.user;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -42,10 +43,19 @@ final class GroupCrypto {
 
     record Sealed(byte[] nonce, byte[] ciphertext) {}
 
+    @FunctionalInterface
+    interface PasswordChange {
+        void send() throws IOException;
+    }
+
     private final RSAPrivateCrtKey privateKey;
     private final String publicKey;
+    private final Path keyFile;
+    private final byte[] owner;
 
-    private GroupCrypto(PrivateKey key) throws GeneralSecurityException {
+    private GroupCrypto(PrivateKey key, Path keyFile, byte[] owner) throws GeneralSecurityException {
+        this.keyFile = keyFile;
+        this.owner = owner;
         privateKey = (RSAPrivateCrtKey) key;
         var spec = new RSAPublicKeySpec(privateKey.getModulus(), privateKey.getPublicExponent());
         publicKey = Base64.getEncoder().encodeToString(KeyFactory.getInstance("RSA").generatePublic(spec).getEncoded());
@@ -60,50 +70,96 @@ final class GroupCrypto {
         byte[] owner = (endpoint + "\n" + username).getBytes(StandardCharsets.UTF_8);
         String name = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(owner));
         Path target = directory.resolve(name + ".key");
-        Path lock = directory.resolve(name + ".lock");
-        try (FileChannel channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-             var ignored = channel.lock()) {
+        try (FileChannel channel = keyLock(target); var ignored = channel.lock()) {
             if (Files.exists(target)) {
-                byte[] file = Files.readAllBytes(target);
-                if (file.length < 1 + SALT_BYTES + NONCE_BYTES + 16 || file[0] != FORMAT) {
-                    throw new IOException("Định dạng tệp khóa không hợp lệ.");
-                }
-                ByteBuffer buffer = ByteBuffer.wrap(file, 1, file.length - 1);
-                byte[] salt = new byte[SALT_BYTES];
-                byte[] nonce = new byte[NONCE_BYTES];
-                buffer.get(salt).get(nonce);
-                byte[] encrypted = new byte[buffer.remaining()];
-                buffer.get(encrypted);
-                byte[] der = aes(Cipher.DECRYPT_MODE, localKey(password, salt), nonce, owner).doFinal(encrypted);
                 try {
-                    return new GroupCrypto(KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der)));
-                } finally {
-                    Arrays.fill(der, (byte) 0);
+                    return new GroupCrypto(decryptKey(target, owner, password), target, owner);
+                } catch (AEADBadTagException wrongPassword) {
+                    Path staged = pendingPasswordFile(target);
+                    if (!Files.exists(staged)) throw wrongPassword;
+                    PrivateKey recovered = decryptKey(staged, owner, password);
+                    Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    return new GroupCrypto(recovered, target, owner);
                 }
             }
 
             var generator = KeyPairGenerator.getInstance("RSA");
             generator.initialize(3072);
             PrivateKey key = generator.generateKeyPair().getPrivate();
-            byte[] salt = randomBytes(SALT_BYTES);
-            byte[] nonce = randomBytes(NONCE_BYTES);
-            byte[] der = key.getEncoded();
-            byte[] encrypted;
-            try {
-                encrypted = aes(Cipher.ENCRYPT_MODE, localKey(password, salt), nonce, owner).doFinal(der);
-            } finally {
-                Arrays.fill(der, (byte) 0);
+            saveKey(target, owner, password, key);
+            return new GroupCrypto(key, target, owner);
+        }
+    }
+
+    void changePassword(char[] current, char[] next, PasswordChange change) throws IOException, GeneralSecurityException {
+        synchronized (GroupCrypto.class) {
+            try (FileChannel channel = keyLock(keyFile); var ignored = channel.lock()) {
+                try {
+                    decryptKey(keyFile, owner, current);
+                } catch (AEADBadTagException ex) {
+                    throw new IOException("Mật khẩu hiện tại không chính xác hoặc chưa mở được khóa trên thiết bị.", ex);
+                }
+                Path staged = pendingPasswordFile(keyFile);
+                saveKey(staged, owner, next, privateKey);
+                change.send();
+                try {
+                    Files.move(staged, keyFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException ignoredMove) {
+                    // The new password can unlock the staged key on the next sign-in.
+                }
             }
-            byte[] file = ByteBuffer.allocate(1 + SALT_BYTES + NONCE_BYTES + encrypted.length)
-                    .put((byte) FORMAT).put(salt).put(nonce).put(encrypted).array();
-            Path temp = Files.createTempFile(directory, name, ".tmp");
-            try {
-                Files.write(temp, file);
-                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
-            } finally {
-                Files.deleteIfExists(temp);
-            }
-            return new GroupCrypto(key);
+        }
+    }
+
+    private static Path pendingPasswordFile(Path path) {
+        return path.resolveSibling(path.getFileName() + ".pending");
+    }
+
+    private static FileChannel keyLock(Path path) throws IOException {
+        String lockName = path.getFileName().toString().replaceFirst("\\.key$", ".lock");
+        return FileChannel.open(path.resolveSibling(lockName), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    }
+
+    private static PrivateKey decryptKey(Path file, byte[] owner, char[] password)
+            throws IOException, GeneralSecurityException {
+        byte[] stored = Files.readAllBytes(file);
+        if (stored.length < 1 + SALT_BYTES + NONCE_BYTES + 16 || stored[0] != FORMAT) {
+            throw new IOException("Định dạng tệp khóa không hợp lệ.");
+        }
+        ByteBuffer buffer = ByteBuffer.wrap(stored, 1, stored.length - 1);
+        byte[] salt = new byte[SALT_BYTES];
+        byte[] nonce = new byte[NONCE_BYTES];
+        buffer.get(salt);
+        buffer.get(nonce);
+        byte[] encrypted = new byte[buffer.remaining()];
+        buffer.get(encrypted);
+        byte[] der = aes(Cipher.DECRYPT_MODE, localKey(password, salt), nonce, owner).doFinal(encrypted);
+        try {
+            return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der));
+        } finally {
+            Arrays.fill(der, (byte) 0);
+        }
+    }
+
+    private static void saveKey(Path target, byte[] owner, char[] password, PrivateKey privateKey)
+            throws IOException, GeneralSecurityException {
+        byte[] salt = randomBytes(SALT_BYTES);
+        byte[] nonce = randomBytes(NONCE_BYTES);
+        byte[] der = privateKey.getEncoded();
+        byte[] encrypted;
+        try {
+            encrypted = aes(Cipher.ENCRYPT_MODE, localKey(password, salt), nonce, owner).doFinal(der);
+        } finally {
+            Arrays.fill(der, (byte) 0);
+        }
+        byte[] stored = ByteBuffer.allocate(1 + SALT_BYTES + NONCE_BYTES + encrypted.length)
+                .put((byte) FORMAT).put(salt).put(nonce).put(encrypted).array();
+        Path temp = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".tmp");
+        try {
+            Files.write(temp, stored);
+            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
         }
     }
 

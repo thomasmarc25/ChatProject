@@ -290,7 +290,7 @@ public class SpamReportDetailDialog extends JDialog {
                 )
         ));
 
-        JLabel noteLabel = new JLabel("Mô phỏng trên bộ nhớ (mock-only).");
+        JLabel noteLabel = new JLabel("");
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
 

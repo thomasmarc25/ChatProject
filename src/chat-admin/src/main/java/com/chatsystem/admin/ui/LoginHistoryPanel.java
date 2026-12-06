@@ -1,7 +1,7 @@
 package com.chatsystem.admin.ui;
 
 import com.chatsystem.admin.components.StatCard;
-import com.chatsystem.admin.data.MockUserRepository;
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.model.LoginRecord;
 import com.chatsystem.admin.theme.AppTheme;
 
@@ -61,7 +61,7 @@ public class LoginHistoryPanel extends JPanel {
             "Cũ nhất trước"
     };
 
-    private final MockUserRepository userRepository;
+    private final AdminRepository userRepository;
     private final SystemLoginTableModel tableModel;
     private final JTable loginTable;
     private final CardLayout viewportCardLayout;
@@ -82,7 +82,7 @@ public class LoginHistoryPanel extends JPanel {
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
 
-    public LoginHistoryPanel(MockUserRepository userRepository) {
+    public LoginHistoryPanel(AdminRepository userRepository) {
         super(new BorderLayout(0, AppTheme.SPACING_MD - 2));
         this.userRepository = userRepository;
         this.tableModel = new SystemLoginTableModel(userRepository.getAllLoginHistory());
@@ -210,9 +210,9 @@ public class LoginHistoryPanel extends JPanel {
                 AppTheme.SUCCESS_BG
         );
         activeSessionsCard = new StatCard(
-                "Phiên xác thực đang mở",
+                "Phiên chưa ghi giờ thoát",
                 openSessions,
-                "Chưa ghi nhận logout_at",
+                "Theo lịch sử đăng nhập",
                 AppTheme.WARNING,
                 AppTheme.WARNING_BG
         );

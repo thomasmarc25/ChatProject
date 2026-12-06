@@ -152,7 +152,7 @@ public class UserLoginHistoryDialog extends JDialog {
         ));
 
         String info = count == 0
-                ? "Người dùng này chưa có bản ghi đăng nhập nào trong dữ liệu mẫu."
+                ? "Người dùng này chưa có bản ghi đăng nhập nào."
                 : "Hiển thị theo thứ tự thời gian đăng nhập mới nhất trước (Múi giờ Asia/Ho_Chi_Minh).";
         JLabel noteLabel = new JLabel(info);
         noteLabel.setFont(AppTheme.FONT_CAPTION);

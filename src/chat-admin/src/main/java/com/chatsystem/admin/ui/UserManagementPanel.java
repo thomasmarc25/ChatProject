@@ -1,7 +1,7 @@
 package com.chatsystem.admin.ui;
 
 import com.chatsystem.admin.components.StatCard;
-import com.chatsystem.admin.data.MockUserRepository;
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.model.User;
 import com.chatsystem.admin.table.UserTableModel;
 import com.chatsystem.admin.theme.AppTheme;
@@ -80,7 +80,7 @@ public class UserManagementPanel extends JPanel {
             "Tên Z–A"
     };
 
-    private final MockUserRepository userRepository;
+    private final AdminRepository userRepository;
     private final UserTableModel tableModel;
     private final JTable userTable;
 
@@ -95,7 +95,7 @@ public class UserManagementPanel extends JPanel {
     private JComboBox<String> sortCombo;
     private JLabel recordCountLabel;
 
-    public UserManagementPanel(MockUserRepository userRepository) {
+    public UserManagementPanel(AdminRepository userRepository) {
         super(new BorderLayout(0, AppTheme.SPACING_MD));
         this.userRepository = userRepository;
         this.tableModel = new UserTableModel(userRepository.getUsers());
@@ -275,7 +275,10 @@ public class UserManagementPanel extends JPanel {
 
         // Refresh / reset filters button
         JButton refreshButton = AppTheme.createSecondaryButton("Làm mới", 88);
-        refreshButton.addActionListener(e -> resetFilters());
+        refreshButton.addActionListener(e -> {
+            if (userRepository.isLive()) userRepository.refresh();
+            else resetFilters();
+        });
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridy = 0;
@@ -387,9 +390,9 @@ public class UserManagementPanel extends JPanel {
                 int cmp = viCollator.compare(b.getFullName(), a.getFullName());
                 return cmp != 0 ? cmp : Long.compare(a.getId(), b.getId());
             };
-            case "Mới nhất" -> Comparator.comparing(User::getCreatedAt).reversed()
+            case "Mới nhất" -> Comparator.comparing(userRepository::getExactCreatedAtForUser).reversed()
                     .thenComparing(Comparator.comparingLong(User::getId).reversed());
-            case "Cũ nhất" -> Comparator.comparing(User::getCreatedAt)
+            case "Cũ nhất" -> Comparator.comparing(userRepository::getExactCreatedAtForUser)
                     .thenComparingLong(User::getId);
             default -> Comparator.comparingLong(User::getId);
         };
@@ -416,7 +419,7 @@ public class UserManagementPanel extends JPanel {
                 recordCountLabel.setText("Không tìm thấy người dùng phù hợp (Tổng hệ thống: " + total + ")");
             } else {
                 recordCountLabel.setText(
-                        "Hiển thị 1–" + displayedCount + " trên tổng số " + total + " người dùng  •  Trang 1 / 2"
+                        "Hiển thị 1–" + displayedCount + " trên tổng số " + total + " người dùng"
                 );
             }
         }
@@ -622,7 +625,7 @@ public class UserManagementPanel extends JPanel {
 
         int total = userRepository.getTotalCount();
         recordCountLabel = new JLabel(
-                "Hiển thị 1–" + total + " trên tổng số " + total + " người dùng  •  Trang 1 / 2"
+                "Hiển thị 1–" + total + " trên tổng số " + total + " người dùng"
         );
         recordCountLabel.setFont(AppTheme.FONT_CAPTION);
         recordCountLabel.setForeground(AppTheme.TEXT_SECONDARY);
@@ -644,7 +647,7 @@ public class UserManagementPanel extends JPanel {
         rightControls.add(nextBtn);
 
         footer.add(recordCountLabel, BorderLayout.WEST);
-        footer.add(rightControls, BorderLayout.EAST);
+        if (!userRepository.isLive()) footer.add(rightControls, BorderLayout.EAST);
         return footer;
     }
 
@@ -690,9 +693,10 @@ public class UserManagementPanel extends JPanel {
         UserFormDialog dialog = new UserFormDialog(
                 owner,
                 existingUser,
-                (username, fullName, address, dateOfBirth, gender, email) -> {
+                userRepository,
+                (username, fullName, address, dateOfBirth, gender, email, password) -> {
                     if (existingUser == null) {
-                        userRepository.addUser(username, fullName, address, dateOfBirth, gender, email);
+                        userRepository.addUser(username, fullName, address, dateOfBirth, gender, email, password);
                     } else {
                         userRepository.updateUser(
                                 existingUser.getId(),
@@ -704,7 +708,6 @@ public class UserManagementPanel extends JPanel {
                                 email
                         );
                     }
-                    applyFiltersAndSort();
                 }
         );
         dialog.setVisible(true);
@@ -713,23 +716,27 @@ public class UserManagementPanel extends JPanel {
     private void openDeleteConfirmDialog(User user) {
         Window owner = SwingUtilities.getWindowAncestor(this);
         if (ConfirmActionDialog.showDeleteUserConfirm(owner, user)) {
-            userRepository.deleteUser(user.getId());
-            applyFiltersAndSort();
+            mutate(() -> userRepository.deleteUser(user.getId()));
         }
     }
 
     private void openLockToggleConfirmDialog(User user) {
         Window owner = SwingUtilities.getWindowAncestor(this);
         if (ConfirmActionDialog.showLockToggleConfirm(owner, user)) {
-            userRepository.toggleLockUser(user.getId());
-            applyFiltersAndSort();
+            mutate(() -> userRepository.setLocked(user.getId(), !user.isLocked()));
         }
     }
 
     private void openPasswordUpdateDialog(User user) {
         Window owner = SwingUtilities.getWindowAncestor(this);
-        PasswordUpdateDialog dialog = new PasswordUpdateDialog(owner, user);
+        PasswordUpdateDialog dialog = new PasswordUpdateDialog(owner, user, userRepository);
         dialog.setVisible(true);
+    }
+
+    private void mutate(Runnable action) {
+        AdminTask.mutate(userRepository, action, this::applyFiltersAndSort,
+                error -> javax.swing.JOptionPane.showMessageDialog(this, error, "Thao tác thất bại",
+                        javax.swing.JOptionPane.ERROR_MESSAGE));
     }
 
     private void openUserLoginHistoryDialog(User user) {

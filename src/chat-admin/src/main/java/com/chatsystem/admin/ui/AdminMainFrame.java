@@ -2,13 +2,17 @@ package com.chatsystem.admin.ui;
 
 import com.chatsystem.admin.components.HeaderPanel;
 import com.chatsystem.admin.components.SidebarPanel;
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.data.MockUserRepository;
+import com.chatsystem.admin.data.TcpAdminRepository;
 import com.chatsystem.admin.theme.AppTheme;
 import com.chatsystem.user.DirectMessageTcpClient;
 import com.chatsystem.user.UserSessionProfile;
 import com.chatsystem.user.UserWorkspaceHost;
 
+import javax.swing.JButton;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
@@ -45,6 +49,8 @@ public class AdminMainFrame extends JFrame {
     private final Thread shutdownHook;
     private final SidebarPanel sidebarPanel;
     private final HeaderPanel headerPanel;
+    private final AdminRepository userRepository;
+    private final JPanel dataBar = new JPanel(new BorderLayout(12, 0));
     private final CardLayout contentCardLayout;
     private final JPanel contentDeckPanel;
 
@@ -91,9 +97,20 @@ public class AdminMainFrame extends JFrame {
         this.contentCardLayout = new CardLayout();
         this.contentDeckPanel = new JPanel(contentCardLayout);
 
+        JLabel status = new JLabel();
+        this.userRepository = this.tcpClient.isAuthenticated()
+                ? new TcpAdminRepository(this.tcpClient, status::setText) : new MockUserRepository();
+        if (userRepository.isLive()) {
+            var refresh = new JButton("Làm mới dữ liệu");
+            refresh.addActionListener(event -> userRepository.refresh());
+            dataBar.setBorder(javax.swing.BorderFactory.createEmptyBorder(4, 18, 4, 18));
+            dataBar.add(status, BorderLayout.CENTER);
+            dataBar.add(refresh, BorderLayout.EAST);
+        }
         initWindow();
         initShellLayout();
         bindNavigation();
+        userRepository.refresh();
     }
 
     private static String buildFrameTitle(UserSessionProfile session, DirectMessageTcpClient tcpClient, String section) {
@@ -129,7 +146,6 @@ public class AdminMainFrame extends JFrame {
                 null
         );
 
-        MockUserRepository userRepository = new MockUserRepository();
         UserManagementPanel userManagementPanel = new UserManagementPanel(userRepository);
         LoginHistoryPanel loginHistoryPanel = new LoginHistoryPanel(userRepository);
         ChatGroupManagementPanel chatGroupManagementPanel = new ChatGroupManagementPanel(userRepository);
@@ -153,7 +169,10 @@ public class AdminMainFrame extends JFrame {
         contentDeckPanel.add(activityChartPanel, CARD_ACTIVITY_CHART);
         contentCardLayout.show(contentDeckPanel, CARD_USER_MANAGEMENT);
 
-        mainColumn.add(headerPanel, BorderLayout.NORTH);
+        var heading = new JPanel(new BorderLayout());
+        heading.add(headerPanel, BorderLayout.NORTH);
+        if (userRepository.isLive()) heading.add(dataBar, BorderLayout.SOUTH);
+        mainColumn.add(heading, BorderLayout.NORTH);
         mainColumn.add(contentDeckPanel, BorderLayout.CENTER);
 
         rootPanel.add(sidebarPanel, BorderLayout.WEST);
@@ -172,12 +191,14 @@ public class AdminMainFrame extends JFrame {
         headerPanel.setSection(isPersonal ? "Cá nhân" : "Quản trị", selectedSection);
         setTitle(buildFrameTitle(this.session, this.tcpClient, selectedSection));
 
+        dataBar.setVisible(!isPersonal);
         if (isPersonal) {
             personalWorkspace.showPersonalPage(selectedSection);
             contentCardLayout.show(contentDeckPanel, CARD_PERSONAL_WORKSPACE);
             return;
         }
 
+        userRepository.refresh();
         switch (selectedSection) {
             case SidebarPanel.NAV_USERS -> contentCardLayout.show(contentDeckPanel, CARD_USER_MANAGEMENT);
             case SidebarPanel.NAV_LOGIN_HISTORY -> contentCardLayout.show(contentDeckPanel, CARD_LOGIN_HISTORY);

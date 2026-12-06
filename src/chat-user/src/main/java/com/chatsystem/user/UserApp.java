@@ -64,7 +64,7 @@ public final class UserApp extends JFrame {
         this.chat.setOnGroupOpened(() -> showPage("Tin nhắn"));
         this.account = new AccountPanel(
                 this.session,
-                false,
+                this.tcpClient.isAuthenticated(),
                 this.tcpClient,
                 this::handleAuthenticatedSwitch,
                 () -> showPage("Tin nhắn"),
@@ -279,9 +279,7 @@ public final class UserApp extends JFrame {
 
         final boolean openDirect = directUser;
         final String targetUsername = requestedUser;
-        final DirectMessageTcpClient client = (host != null || port > 0)
-                ? new DirectMessageTcpClient(host, port)
-                : DirectMessageTcpClient.fromEnvironment();
+        final DirectMessageTcpClient client = DirectMessageTcpClient.forEndpoint(host, port);
 
         SwingUtilities.invokeLater(() -> {
             Ui.setup();

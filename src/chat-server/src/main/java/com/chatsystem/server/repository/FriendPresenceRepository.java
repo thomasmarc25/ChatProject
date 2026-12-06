@@ -35,7 +35,11 @@ public class FriendPresenceRepository {
                       ELSE f.user_low_id
                   END
                 WHERE (f.user_low_id = ? OR f.user_high_id = ?)
-                  AND friend.deleted_at IS NULL
+                  AND friend.deleted_at IS NULL AND NOT friend.is_locked
+                  AND NOT EXISTS (
+                      SELECT FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = friend.id)
+                                                 OR (b.blocked_id = ? AND b.blocker_id = friend.id)
+                  )
                 ORDER BY friend.full_name ASC, friend.id ASC
                 """,
                 (rs, rowNum) -> new FriendSummary(
@@ -43,6 +47,8 @@ public class FriendPresenceRepository {
                         rs.getString("friend_username"),
                         rs.getString("friend_full_name")
                 ),
+                userId,
+                userId,
                 userId,
                 userId,
                 userId

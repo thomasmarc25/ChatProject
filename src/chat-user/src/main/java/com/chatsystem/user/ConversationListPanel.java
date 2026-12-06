@@ -75,9 +75,24 @@ final class ConversationListPanel extends JPanel {
     void addConversations(List<ChatData.Conversation> added) {
         boolean changed = false;
         for (var conversation : added) {
-            if (conversations.stream().noneMatch(existing -> existing.username().equalsIgnoreCase(conversation.username()))) {
+            int index = -1;
+            for (int i = 0; i < conversations.size(); i++) {
+                if (conversations.get(i).username().equalsIgnoreCase(conversation.username())) {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0) {
                 conversations.add(conversation);
                 changed = true;
+            } else if (!conversation.group()) {
+                ChatData.Conversation prior = conversations.get(index);
+                if (prior.online() != conversation.online() || !prior.name().equals(conversation.name())) {
+                    conversations.set(index, new ChatData.Conversation(conversation.username(), conversation.name(),
+                            conversation.initials(), conversation.color(), prior.preview(), prior.time(),
+                            conversation.online(), false, false, List.of()));
+                    changed = true;
+                }
             }
         }
         if (changed) filter();

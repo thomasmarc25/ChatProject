@@ -19,7 +19,7 @@ final class FriendRequestsPanel extends JPanel {
             .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
     private final FriendRequestService service;
-    private final JTable table = Ui.table(new String[]{"Tên đăng nhập", "Họ và tên", "Ngày gửi"}, new Object[0][]);
+    final JTable table = Ui.table(new String[]{"Tên đăng nhập", "Họ và tên", "Ngày gửi"}, new Object[0][]);
     private final DefaultTableModel rows = (DefaultTableModel) table.getModel();
     private final JTextField search = Ui.input("Tìm tên hoặc tên đăng nhập");
     private final JLabel feedback = new JLabel(" ");

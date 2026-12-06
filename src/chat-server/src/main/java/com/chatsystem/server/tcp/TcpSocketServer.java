@@ -6,13 +6,16 @@ import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.repository.AppOpenEventRepository.AppOpenRecord;
 import com.chatsystem.server.service.AccountRegistrationService;
 import com.chatsystem.server.service.AccountRegistrationService.RegistrationException;
+import com.chatsystem.server.service.AdminService;
 import com.chatsystem.server.service.AuthService;
 import com.chatsystem.server.service.AuthService.AuthException;
 import com.chatsystem.server.service.AuthService.LoginResult;
 import com.chatsystem.server.service.CompositionService;
+import com.chatsystem.server.service.DirectActivity;
 import com.chatsystem.server.service.DirectMessageService;
 import com.chatsystem.server.service.GroupsService;
 import com.chatsystem.server.service.SocialService;
+import com.chatsystem.server.service.SpamReportService;
 import com.chatsystem.server.service.ForgotPasswordService;
 import com.chatsystem.server.service.ForgotPasswordService.ForgotPasswordException;
 import com.chatsystem.server.service.PresenceService;
@@ -42,8 +45,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -70,7 +76,10 @@ public class TcpSocketServer implements SmartLifecycle {
     }
 
     private final DirectMessageService directMessageService;
+    private final DirectActivity directActivity;
     private final SocialService social;
+    private final AdminService admin;
+    private final SpamReportService spam;
     private final CompositionService composition;
     private final GroupsService groups;
     private final AccountRegistrationService accountRegistrationService;
@@ -85,6 +94,7 @@ public class TcpSocketServer implements SmartLifecycle {
     private final int presenceTimeoutMs;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final Map<String, ConnectionContext> presenceChannels = new ConcurrentHashMap<>();
     private volatile ServerSocket serverSocket;
     private volatile ExecutorService clientExecutor;
     private volatile Thread acceptThread;
@@ -92,7 +102,10 @@ public class TcpSocketServer implements SmartLifecycle {
     @Autowired
     public TcpSocketServer(
             DirectMessageService directMessageService,
+            DirectActivity directActivity,
             SocialService social,
+            AdminService admin,
+            SpamReportService spam,
             CompositionService composition,
             GroupsService groups,
             AccountRegistrationService accountRegistrationService,
@@ -107,7 +120,10 @@ public class TcpSocketServer implements SmartLifecycle {
             @Value("${chat.tcp.presence-timeout-ms:25000}") int presenceTimeoutMs
     ) {
         this.directMessageService = directMessageService;
+        this.directActivity = directActivity;
         this.social = social;
+        this.admin = admin;
+        this.spam = spam;
         this.composition = composition;
         this.groups = groups;
         this.accountRegistrationService = accountRegistrationService;
@@ -183,7 +199,7 @@ public class TcpSocketServer implements SmartLifecycle {
             log.debug("Client connection closed: {}", ex.getMessage());
         } finally {
             String disconnectedToken = context.presenceSessionToken;
-            if (disconnectedToken != null && !disconnectedToken.isBlank()) {
+            if (disconnectedToken != null && presenceChannels.remove(disconnectedToken, context)) {
                 try {
                     authService.logout(disconnectedToken);
                 } catch (Exception ex) {
@@ -250,7 +266,7 @@ public class TcpSocketServer implements SmartLifecycle {
         }
     }
 
-    private Map<String, Object> handleChatRequest(String type, JsonNode root, ConnectionContext context) {
+    private Map<String, Object> handleChatRequest(String type, JsonNode root, ConnectionContext context) throws InterruptedException {
         RegisteredUserDto actor = authService.requireAuthenticatedUser(resolveSessionToken(root, context));
         Map<String, Object> response = okResponse(resultTypeFor(type));
         String peer = root.path("peerUsername").asText("");
@@ -268,6 +284,10 @@ public class TcpSocketServer implements SmartLifecycle {
                 yield with(response, "hidden", directMessageService.hide(actor.id(), peer,
                         root.path("allHistory").asBoolean(), ids));
             }
+            case "WAIT_DIRECT_ACTIVITY" -> with(response, "revision",
+                    directActivity.await(actor.username(), root.path("revision").asLong(-1)));
+            case "REPORT_SPAM" -> with(response, "reportId",
+                    spam.report(actor.id(), peer, root.path("messageId").asLong(), root.path("reason").asText("")));
             case "LIST_FRIENDS" -> with(response, "people", social.friends(actor.id()));
             case "LIST_DIRECT_PEERS" -> with(response, "people", social.directPeers(actor.id()));
             case "OPEN_DIRECT" -> with(response, "person", social.directPeer(actor.id(), peer));
@@ -388,7 +408,19 @@ public class TcpSocketServer implements SmartLifecycle {
                 ? root.get("launchId").asText("")
                 : null;
         String remoteIp = context != null ? context.remoteIp : null;
+        if (context != null && context.sessionToken != null) {
+            throw new AuthException("FORBIDDEN", "Hãy mở kết nối mới để đăng nhập.");
+        }
         LoginResult result = authService.login(username, password, remoteIp, launchId);
+        String token = result.sessionToken();
+        authService.awaitPresence(token);
+        CompletableFuture.delayedExecutor(30, TimeUnit.SECONDS).execute(() -> {
+            try {
+                authService.expireUnattached(token);
+            } catch (RuntimeException ex) {
+                log.debug("Error closing unattached login history", ex);
+            }
+        });
         if (context != null) {
             context.sessionToken = result.sessionToken();
         }
@@ -419,12 +451,19 @@ public class TcpSocketServer implements SmartLifecycle {
     private Map<String, Object> handleAttachPresence(JsonNode root, ConnectionContext context) throws IOException {
         String token = resolveSessionToken(root, context);
         RegisteredUserDto actingUser = authService.requireAuthenticatedUser(token);
-        if (context != null) {
-            context.sessionToken = token;
-            context.presenceSessionToken = token;
-            if (context.socket != null) {
-                context.socket.setSoTimeout(presenceTimeoutMs);
-            }
+        if (context.presenceSessionToken != null && !context.presenceSessionToken.equals(token)) {
+            throw new AuthException("FORBIDDEN", "Kết nối này đã gắn với một phiên khác.");
+        }
+        ConnectionContext owner = presenceChannels.putIfAbsent(token, context);
+        if (owner != null && owner != context) {
+            throw new AuthException("FORBIDDEN", "Phiên đã có kết nối trạng thái hoạt động.");
+        }
+        context.sessionToken = token;
+        context.presenceSessionToken = token;
+        if (context.socket != null) context.socket.setSoTimeout(presenceTimeoutMs);
+        if (!authService.startPresence(token)) {
+            presenceChannels.remove(token, context);
+            throw new AuthException("UNAUTHENTICATED", "Phiên đăng nhập đã hết hạn.");
         }
         Map<String, Object> resp = okResponse("ATTACH_PRESENCE_RESULT");
         resp.put("username", actingUser.username());
@@ -443,7 +482,7 @@ public class TcpSocketServer implements SmartLifecycle {
 
     private Map<String, Object> handleGetPresence(JsonNode root, ConnectionContext context) {
         String token = resolveSessionToken(root, context);
-        authService.requireAuthenticatedUser(token);
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(token);
 
         List<String> requested = new ArrayList<>();
         JsonNode usernamesNode = root.path("usernames");
@@ -458,13 +497,15 @@ public class TcpSocketServer implements SmartLifecycle {
             }
         }
 
-        Map<String, Boolean> presence = presenceService.getPresenceForUsernames(requested);
-        List<String> onlineUsernames = requested.isEmpty()
-                ? presenceService.getOnlineUsernames()
-                : presence.entrySet().stream()
-                        .filter(Map.Entry::getValue)
-                        .map(Map.Entry::getKey)
-                        .toList();
+        Map<String, Boolean> presence = new LinkedHashMap<>();
+        var wanted = requested.stream().map(name -> name.strip().replaceFirst("^@", "")
+                .toLowerCase(java.util.Locale.ROOT)).collect(java.util.stream.Collectors.toSet());
+        for (FriendPresenceDto friend : presenceService.getFriendsPresence(actingUser.id())) {
+            String username = friend.username().toLowerCase(java.util.Locale.ROOT);
+            if (wanted.isEmpty() || wanted.contains(username)) presence.put(username, friend.online());
+        }
+        List<String> onlineUsernames = presence.entrySet().stream().filter(Map.Entry::getValue)
+                .map(Map.Entry::getKey).toList();
 
         Map<String, Object> resp = okResponse("GET_PRESENCE_RESULT");
         resp.put("presence", presence);
@@ -588,7 +629,8 @@ public class TcpSocketServer implements SmartLifecycle {
     private Map<String, Object> handleLogout(JsonNode root, ConnectionContext context) {
         String token = resolveSessionToken(root, context);
         authService.logout(token);
-        if (context != null) {
+        if (context != null && token != null && token.equals(context.sessionToken)) {
+            presenceChannels.remove(token, context);
             context.sessionToken = null;
             context.presenceSessionToken = null;
         }
@@ -610,7 +652,35 @@ public class TcpSocketServer implements SmartLifecycle {
      */
     private Map<String, Object> handleAdminRequest(String type, JsonNode root, ConnectionContext context) {
         RegisteredUserDto actingAdmin = authService.requireAdminUser(resolveSessionToken(root, context));
+        long userId = root.path("userId").asLong();
+        var response = okResponse(resultTypeFor(type));
         return switch (type) {
+            case "ADMIN_SNAPSHOT" -> with(response, "snapshot", admin.snapshot());
+            case "ADMIN_ACTIVITY" -> with(response, "rows",
+                    admin.activity(root.path("from").asText(""), root.path("to").asText("")));
+            case "ADMIN_ADD_USER" -> with(response, "user", handleRegister(root).get("user"));
+            case "ADMIN_UPDATE_USER" -> {
+                admin.updateUser(userId, root.path("username").asText(""), root.path("fullName").asText(""),
+                        root.path("email").asText(""), root.path("address").asText(null),
+                        root.path("dateOfBirth").asText(null), root.path("gender").asText(null));
+                yield response;
+            }
+            case "ADMIN_LOCK_USER" -> {
+                admin.setLocked(actingAdmin.id(), userId, requiredLockState(root), 0);
+                yield response;
+            }
+            case "ADMIN_LOCK_REPORTED_USER" -> {
+                admin.setReportedUserLocked(actingAdmin.id(), root.path("reportId").asLong(), requiredLockState(root));
+                yield response;
+            }
+            case "ADMIN_DELETE_USER" -> {
+                admin.deleteUser(actingAdmin.id(), userId);
+                yield response;
+            }
+            case "ADMIN_SET_PASSWORD" -> {
+                admin.setPassword(userId, root.path("password").asText(""));
+                yield response;
+            }
             case "ADMIN_VERIFY_ACCESS" -> {
                 Map<String, Object> resp = okResponse("ADMIN_ACCESS_RESULT");
                 resp.put("user", actingAdmin);
@@ -618,6 +688,12 @@ public class TcpSocketServer implements SmartLifecycle {
             }
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private static boolean requiredLockState(JsonNode root) {
+        JsonNode locked = root.path("locked");
+        if (!locked.isBoolean()) throw new IllegalArgumentException("Trạng thái khóa không hợp lệ.");
+        return locked.asBoolean();
     }
 
     private Map<String, Object> handleSendDirectMessage(JsonNode root, ConnectionContext context) {
@@ -630,6 +706,8 @@ public class TcpSocketServer implements SmartLifecycle {
         String content = root.path("content").asText("");
         DirectMessageDto saved = directMessageService.sendDirectMessage(actingUser.id(), receiverUsername, content,
                 root.hasNonNull("requestId") ? requiredRequestId(root) : null);
+        directActivity.changed(saved.senderUsername());
+        directActivity.changed(saved.receiverUsername());
         Map<String, Object> resp = okResponse("SEND_DIRECT_MESSAGE_RESULT");
         resp.put("message", saved);
         return resp;
@@ -652,7 +730,11 @@ public class TcpSocketServer implements SmartLifecycle {
         if (root.has("sessionToken") && !root.get("sessionToken").isNull()) {
             String fromPayload = root.get("sessionToken").asText("");
             if (!fromPayload.isBlank()) {
-                return fromPayload.strip();
+                String token = fromPayload.strip();
+                if (context != null && context.sessionToken != null && !context.sessionToken.equals(token)) {
+                    throw new AuthException("FORBIDDEN", "Kết nối này đã gắn với một phiên khác.");
+                }
+                return token;
             }
         }
         return context != null ? context.sessionToken : null;

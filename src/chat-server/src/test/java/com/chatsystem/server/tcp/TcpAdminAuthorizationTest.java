@@ -38,7 +38,8 @@ class TcpAdminAuthorizationTest {
                 ));
 
         TcpSocketServer server = new TcpSocketServer(
-                dmService, mock(com.chatsystem.server.service.SocialService.class),
+                dmService, new com.chatsystem.server.service.DirectActivity(), mock(com.chatsystem.server.service.SocialService.class),
+                mock(com.chatsystem.server.service.AdminService.class), mock(com.chatsystem.server.service.SpamReportService.class),
                 mock(com.chatsystem.server.service.CompositionService.class),
                 mock(com.chatsystem.server.service.GroupsService.class), regService, authService, mock(PresenceService.class), mock(UserProfileService.class),
                 mock(ForgotPasswordService.class), new ObjectMapper(), "127.0.0.1", 0, false, 25_000

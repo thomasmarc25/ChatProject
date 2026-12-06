@@ -49,6 +49,8 @@ final class ChatPanel extends JPanel {
     private final Map<String, PendingSend> pendingSends = new HashMap<>();
     private boolean sending;
     private boolean groupHistoryLoading;
+    private boolean directActivityWaiting;
+    private long directRevision = -1;
     private long groupListSequence;
     private long openSequence;
     private long searchSequence;
@@ -200,8 +202,13 @@ final class ChatPanel extends JPanel {
             Timer groupRefresh = new Timer(3_000, event -> refreshGroups(0));
             addHierarchyListener(event -> {
                 if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0) {
-                    if (isShowing()) groupRefresh.start();
-                    else groupRefresh.stop();
+                    if (isShowing()) {
+                        groupRefresh.start();
+                        directRevision = -1;
+                        waitForDirectActivity();
+                    } else {
+                        groupRefresh.stop();
+                    }
                 }
             });
         }
@@ -448,6 +455,29 @@ final class ChatPanel extends JPanel {
                 Ui.BLUE, "", "", person.path("online").asBoolean(), false, false, List.of());
     }
 
+    private void waitForDirectActivity() {
+        if (directActivityWaiting || !isShowing()) return;
+        directActivityWaiting = true;
+        long previous = directRevision;
+        runNetwork(() -> tcpClient.request("WAIT_DIRECT_ACTIVITY", Map.of("revision", previous))
+                .path("revision").asLong(), revision -> {
+            directActivityWaiting = false;
+            if (!isShowing()) return;
+            boolean changed = directRevision != revision;
+            directRevision = revision;
+            loadDirectPeers();
+            if (changed && !group) loadPrivateConversationHistory(current);
+            waitForDirectActivity();
+        }, error -> {
+            directActivityWaiting = false;
+            if (!isShowing()) return;
+            setSendStatus(error, Ui.DANGER);
+            Timer retry = new Timer(2_000, event -> waitForDirectActivity());
+            retry.setRepeats(false);
+            retry.start();
+        });
+    }
+
     private void loadDirectPeers() {
         new SwingWorker<List<ChatData.Conversation>, Void>() {
             @Override protected List<ChatData.Conversation> doInBackground() throws Exception {
@@ -459,7 +489,15 @@ final class ChatPanel extends JPanel {
             }
             @Override protected void done() {
                 try {
-                    conversationList.addConversations(get());
+                    var peers = get();
+                    conversationList.addConversations(peers);
+                    if (!group) {
+                        peers.stream().filter(peer -> peer.username().equalsIgnoreCase(current.username()))
+                                .findFirst().ifPresent(peer -> {
+                                    current = peer;
+                                    updateConversationHeader();
+                                });
+                    }
                 } catch (ExecutionException ex) {
                     setSendStatus(ex.getCause().getMessage(), Ui.DANGER);
                 } catch (InterruptedException ex) {
@@ -652,7 +690,9 @@ final class ChatPanel extends JPanel {
             item(menu, hideLabel, this::confirmHideSelectedMessages);
             item(menu, "Xóa lịch sử trò chuyện", this::confirmClearHistory);
         }
-        item(menu, "Báo cáo spam", () -> openDialog("spam"));
+        if (!live || (!group && !current.username().isEmpty())) {
+            item(menu, "Báo cáo spam", () -> openDialog("spam"));
+        }
         menu.show(anchor, 0, anchor.getHeight());
     }
 
@@ -691,6 +731,8 @@ final class ChatPanel extends JPanel {
             Ui.field(p, 2, "Gợi ý (có thể sửa)", new JScrollPane(suggestion));
             Ui.field(p, 3, "", Ui.button("Đưa vào ô soạn tin", () -> { composer.setText(suggestion.getText()); d.dispose(); }));
             Ui.field(p, 4, "Lưu ý", new JLabel("Mẫu tĩnh; chưa kết nối LLM, không gửi dữ liệu."));
+        } else if (type.equals("spam") && live) {
+            composeSpamReport(d, p);
         } else if (type.equals("spam")) {
             boolean isSampleSpamThread = ChatData.SAMPLE_SPAM_REPORTED_USERNAME.equals(current.username());
             Ui.field(p, 0, "Người báo cáo", new JLabel(session.displayLabel()));
@@ -753,6 +795,37 @@ final class ChatPanel extends JPanel {
         d.setSize(Math.max(680, d.getWidth()), Math.max(560, d.getHeight()));
         d.setLocationRelativeTo(owner);
         return d;
+    }
+
+    private void composeSpamReport(JDialog dialog, JPanel form) {
+        String username = current.username();
+        Ui.field(form, 0, "Người bị báo cáo", new JLabel(current.name() + " (@" + username + ")"));
+        JComboBox<String> reasons = new JComboBox<>(new String[]{"Tin nhắn quảng cáo", "Lừa đảo", "Quấy rối", "Khác"});
+        Ui.field(form, 1, "Lý do", reasons);
+        JTextArea description = new JTextArea(4, 30);
+        description.setLineWrap(true);
+        description.setWrapStyleWord(true);
+        Ui.field(form, 2, "Mô tả", new JScrollPane(description));
+        JLabel feedback = new JLabel("Báo cáo đính kèm tin nhắn gần nhất bạn đã nhận từ người này.");
+        JButton send = new JButton("Gửi báo cáo");
+        send.addActionListener(event -> {
+            String detail = description.getText().strip();
+            String reason = (String) reasons.getSelectedItem();
+            String content = detail.isEmpty() ? reason : reason + ": " + detail;
+            send.setEnabled(false);
+            feedback.setText("Đang gửi báo cáo…");
+            runNetwork(() -> tcpClient.request("REPORT_SPAM", Map.of("peerUsername", username, "reason", content)),
+                    response -> {
+                        feedback.setText("Đã gửi báo cáo #" + response.path("reportId").asLong());
+                        description.setEnabled(false);
+                        reasons.setEnabled(false);
+                    }, error -> {
+                        feedback.setText(error);
+                        send.setEnabled(true);
+                    });
+        });
+        Ui.field(form, 3, "", feedback);
+        Ui.field(form, 4, "", send);
     }
 
     private void composeWithLlm(JDialog dialog, JPanel form) {

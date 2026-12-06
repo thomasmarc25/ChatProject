@@ -2,7 +2,7 @@ package com.chatsystem.admin.ui;
 
 import com.chatsystem.admin.components.MonthlyBarChartPanel;
 import com.chatsystem.admin.components.StatCard;
-import com.chatsystem.admin.data.MockUserRepository;
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.theme.AppTheme;
 
 import javax.swing.BorderFactory;
@@ -34,7 +34,7 @@ public class ActivityChartPanel extends JPanel {
 
     private static final Integer[] YEAR_OPTIONS = {2026, 2025, 2024};
 
-    private final MockUserRepository userRepository;
+    private final AdminRepository userRepository;
     private final JComboBox<Integer> yearCombo;
     private final MonthlyBarChartPanel barChartPanel;
     private final JLabel[] monthSummaryValueLabels = new JLabel[12];
@@ -44,7 +44,7 @@ public class ActivityChartPanel extends JPanel {
     private StatCard zeroMonthsCard;
     private StatCard sumUserMonthsCard;
 
-    public ActivityChartPanel(MockUserRepository userRepository) {
+    public ActivityChartPanel(AdminRepository userRepository) {
         super(new BorderLayout(0, AppTheme.SPACING_MD - 2));
         this.userRepository = userRepository;
         this.yearCombo = new JComboBox<>(YEAR_OPTIONS);

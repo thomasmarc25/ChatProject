@@ -232,6 +232,20 @@ public class AuthService {
         }
     }
 
+    public void awaitPresence(String sessionToken) {
+        sessionManager.awaitPresence(sessionToken);
+    }
+
+    public boolean startPresence(String sessionToken) {
+        return sessionManager.startPresence(sessionToken);
+    }
+
+    @Transactional
+    public void expireUnattached(String sessionToken) {
+        sessionManager.expireUnattached(sessionToken).map(AuthenticatedSession::loginHistoryId)
+                .ifPresent(loginHistoryRepository::recordLogout);
+    }
+
     @Transactional
     public boolean logout(String sessionToken) {
         Optional<AuthenticatedSession> removed = sessionManager.invalidateAndReturn(sessionToken);

@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Server-side authenticated session registry backed by cryptographically random opaque tokens.
@@ -27,10 +28,17 @@ public class AuthSessionManager {
             String role,
             Long loginHistoryId,
             Instant createdAt,
-            Instant lastActivityAt
+            Instant lastActivityAt,
+            boolean presenceAttached
     ) {
         AuthenticatedSession touched(Instant now) {
-            return new AuthenticatedSession(token, userId, username, role, loginHistoryId, createdAt, now);
+            return new AuthenticatedSession(token, userId, username, role, loginHistoryId, createdAt, now,
+                    presenceAttached);
+        }
+
+        AuthenticatedSession withPresence(boolean attached) {
+            return new AuthenticatedSession(token, userId, username, role, loginHistoryId, createdAt, lastActivityAt,
+                    attached);
         }
     }
 
@@ -46,7 +54,7 @@ public class AuthSessionManager {
         secureRandom.nextBytes(raw);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
         Instant now = Instant.now();
-        AuthenticatedSession session = new AuthenticatedSession(token, userId, username, role, loginHistoryId, now, now);
+        AuthenticatedSession session = new AuthenticatedSession(token, userId, username, role, loginHistoryId, now, now, true);
         sessionsByToken.put(token, session);
         return session;
     }
@@ -56,13 +64,26 @@ public class AuthSessionManager {
             return Optional.empty();
         }
         String trimmed = token.strip();
-        AuthenticatedSession existing = sessionsByToken.get(trimmed);
-        if (existing == null) {
-            return Optional.empty();
-        }
-        AuthenticatedSession updated = existing.touched(Instant.now());
-        sessionsByToken.replace(trimmed, existing, updated);
-        return Optional.of(updated);
+        return Optional.ofNullable(sessionsByToken.computeIfPresent(trimmed,
+                (key, session) -> session.touched(Instant.now())));
+    }
+
+    public void awaitPresence(String token) {
+        sessionsByToken.computeIfPresent(token, (key, session) -> session.withPresence(false));
+    }
+
+    public boolean startPresence(String token) {
+        return sessionsByToken.computeIfPresent(token, (key, session) -> session.withPresence(true)) != null;
+    }
+
+    public Optional<AuthenticatedSession> expireUnattached(String token) {
+        var expired = new AtomicReference<AuthenticatedSession>();
+        sessionsByToken.computeIfPresent(token, (key, session) -> {
+            if (session.presenceAttached()) return session;
+            expired.set(session);
+            return null;
+        });
+        return Optional.ofNullable(expired.get());
     }
 
     public boolean invalidate(String token) {
@@ -95,7 +116,7 @@ public class AuthSessionManager {
     }
 
     public boolean isUserOnline(long userId) {
-        return activeSessionCountForUser(userId) > 0;
+        return sessionsByToken.values().stream().anyMatch(s -> s.userId() == userId && s.presenceAttached());
     }
 
     public boolean isUsernameOnline(String username) {
@@ -104,7 +125,7 @@ public class AuthSessionManager {
         }
         String normalized = username.strip().replace("@", "").toLowerCase(Locale.ROOT);
         for (AuthenticatedSession session : sessionsByToken.values()) {
-            if (session.username() != null && session.username().equalsIgnoreCase(normalized)) {
+            if (session.presenceAttached() && session.username() != null && session.username().equalsIgnoreCase(normalized)) {
                 return true;
             }
         }
@@ -114,7 +135,7 @@ public class AuthSessionManager {
     public Set<String> onlineUsernames() {
         Set<String> result = new TreeSet<>();
         for (AuthenticatedSession session : sessionsByToken.values()) {
-            if (session.username() != null && !session.username().isBlank()) {
+            if (session.presenceAttached() && session.username() != null && !session.username().isBlank()) {
                 result.add(session.username().toLowerCase(Locale.ROOT));
             }
         }

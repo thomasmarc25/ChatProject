@@ -1,7 +1,7 @@
 package com.chatsystem.admin.ui;
 
 import com.chatsystem.admin.components.StatCard;
-import com.chatsystem.admin.data.MockUserRepository;
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.model.UserActivityRecord;
 import com.chatsystem.admin.theme.AppTheme;
 
@@ -79,7 +79,7 @@ public class UserActivityPanel extends JPanel {
             "Họ tên: Z–A"
     };
 
-    private final MockUserRepository userRepository;
+    private final AdminRepository userRepository;
     private final UserActivityTableModel tableModel;
     private final JTable activityTable;
     private final CardLayout viewportCardLayout;
@@ -103,7 +103,7 @@ public class UserActivityPanel extends JPanel {
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
 
-    public UserActivityPanel(MockUserRepository userRepository) {
+    public UserActivityPanel(AdminRepository userRepository) {
         super(new BorderLayout(0, AppTheme.SPACING_MD - 2));
         this.userRepository = userRepository;
         this.tableModel = new UserActivityTableModel(new ArrayList<>());

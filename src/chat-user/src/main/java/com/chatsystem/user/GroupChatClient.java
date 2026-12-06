@@ -39,6 +39,18 @@ final class GroupChatClient {
         crypto = local;
     }
 
+    void changePassword(char[] current, char[] next, GroupCrypto.PasswordChange change) throws IOException {
+        if (crypto == null) {
+            change.send();
+            return;
+        }
+        try {
+            crypto.changePassword(current, next, change);
+        } catch (GeneralSecurityException ex) {
+            throw new IOException("Không thể cập nhật khóa mã hóa trên thiết bị.", ex);
+        }
+    }
+
     long viewerId() {
         return viewerId;
     }

@@ -1,7 +1,7 @@
 package com.chatsystem.admin.ui;
 
 import com.chatsystem.admin.components.StatCard;
-import com.chatsystem.admin.data.MockUserRepository;
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.model.SpamReportRecord;
 import com.chatsystem.admin.model.User;
 import com.chatsystem.admin.theme.AppTheme;
@@ -75,7 +75,7 @@ public class SpamReportPanel extends JPanel {
     private static final int COL_STATUS = 5;
     private static final int COL_ACTIONS = 6;
 
-    private final MockUserRepository userRepository;
+    private final AdminRepository userRepository;
     private final SpamReportTableModel tableModel;
     private final JTable reportTable;
     private final CardLayout viewportCardLayout;
@@ -96,7 +96,7 @@ public class SpamReportPanel extends JPanel {
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
 
-    public SpamReportPanel(MockUserRepository userRepository) {
+    public SpamReportPanel(AdminRepository userRepository) {
         super(new BorderLayout(0, AppTheme.SPACING_MD));
         this.userRepository = userRepository;
         this.tableModel = new SpamReportTableModel(userRepository.getSpamReports());
@@ -622,7 +622,7 @@ public class SpamReportPanel extends JPanel {
         }
         if (recordCountLabel != null) {
             recordCountLabel.setText(
-                    "Hiển thị " + filtered.size() + " / " + all.size() + " báo cáo spam (Mô phỏng in-memory)"
+                    "Hiển thị " + filtered.size() + " / " + all.size() + " báo cáo spam"
             );
         }
         updateSelectionStatus();
@@ -712,7 +712,11 @@ public class SpamReportPanel extends JPanel {
         }
         Window owner = SwingUtilities.getWindowAncestor(this);
         if (ConfirmActionDialog.showSpamReportLockConfirm(owner, reportedUser, report)) {
-            userRepository.toggleLockReportedUserFromSpamReport(report.getId());
+            AdminTask.mutate(userRepository,
+                    () -> userRepository.setReportedUserLocked(report.getId(), !reportedUser.isLocked()),
+                    this::applyFiltersAndSort,
+                    error -> javax.swing.JOptionPane.showMessageDialog(this, error, "Thao tác thất bại",
+                            javax.swing.JOptionPane.ERROR_MESSAGE));
         }
     }
 

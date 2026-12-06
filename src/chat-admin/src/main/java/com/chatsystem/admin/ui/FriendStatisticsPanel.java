@@ -1,7 +1,7 @@
 package com.chatsystem.admin.ui;
 
 import com.chatsystem.admin.components.StatCard;
-import com.chatsystem.admin.data.MockUserRepository;
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.model.FriendStatRecord;
 import com.chatsystem.admin.theme.AppTheme;
 
@@ -74,7 +74,7 @@ public class FriendStatisticsPanel extends JPanel {
     private static final int COL_DIRECT_FRIENDS = 4;
     private static final int COL_FOF_FRIENDS = 5;
 
-    private final MockUserRepository userRepository;
+    private final AdminRepository userRepository;
     private final FriendStatsTableModel tableModel;
     private final JTable statsTable;
     private final CardLayout viewportCardLayout;
@@ -95,7 +95,7 @@ public class FriendStatisticsPanel extends JPanel {
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
 
-    public FriendStatisticsPanel(MockUserRepository userRepository) {
+    public FriendStatisticsPanel(AdminRepository userRepository) {
         super(new BorderLayout(0, AppTheme.SPACING_MD - 2));
         this.userRepository = userRepository;
         this.tableModel = new FriendStatsTableModel(userRepository.getFriendStatistics());
@@ -589,6 +589,10 @@ public class FriendStatisticsPanel extends JPanel {
         };
         filtered.sort(cmp);
 
+        totalUsersCard.setCount(all.size());
+        usersWithFriendsCard.setCount((int) all.stream().filter(row -> row.getDirectFriendsCount() > 0).count());
+        maxDirectFriendsCard.setCount(all.stream().mapToInt(FriendStatRecord::getDirectFriendsCount).max().orElse(0));
+        maxFofFriendsCard.setCount(all.stream().mapToInt(FriendStatRecord::getDistinctFriendsWithFofCount).max().orElse(0));
         tableModel.setRecords(filtered);
 
         if (filtered.isEmpty()) {
