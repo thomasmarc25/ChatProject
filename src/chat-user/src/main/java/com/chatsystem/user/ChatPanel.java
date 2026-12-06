@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * Main Swing chat screen matching the team's three-column reference.
@@ -39,8 +40,12 @@ final class ChatPanel extends JPanel {
     private final boolean authenticatedDirectMode;
     private final AtomicLong loadSequence = new AtomicLong(0);
     private final AtomicLong conversationListLoadSequence = new AtomicLong(0);
+    private final AtomicLong openConversationSequence = new AtomicLong(0);
     private volatile boolean directConversationsLoaded;
+    private volatile boolean openingDirectConversation;
+    private volatile String lastOpenConversationError;
     boolean showModalErrorOnSendFailure = true;
+    boolean showModalErrorOnOpenFailure = true;
     ChatData.Conversation current;
     boolean group;
 
@@ -199,6 +204,92 @@ final class ChatPanel extends JPanel {
 
     boolean isDirectConversationsLoaded() {
         return directConversationsLoaded;
+    }
+
+    boolean isOpeningDirectConversation() {
+        return openingDirectConversation;
+    }
+
+    String lastOpenConversationError() {
+        return lastOpenConversationError;
+    }
+
+    /**
+     * Reusable server-validated entry point to open a 1-to-1 private conversation with
+     * {@code targetUsername}, even when that user is absent from the current conversation list.
+     * Enforces server block, lock, and messaging rules, deduplicates the conversation list card
+     * on reopen, and invokes {@code onOpened} only when the conversation is permitted.
+     */
+    void openDirectConversation(String targetUsername, Runnable onOpened, Consumer<String> onError) {
+        String clean = targetUsername == null ? "" : targetUsername.strip().replace("@", "");
+        if (clean.isEmpty()) {
+            String msg = "Vui lòng chọn một người dùng để mở cuộc trò chuyện riêng.";
+            lastOpenConversationError = msg;
+            if (onError != null) {
+                onError.accept(msg);
+            } else if (showModalErrorOnOpenFailure) {
+                JOptionPane.showMessageDialog(this, msg, "Mở cuộc trò chuyện riêng", JOptionPane.WARNING_MESSAGE);
+            }
+            return;
+        }
+        if (!authenticatedDirectMode) {
+            lastOpenConversationError = null;
+            conversationList.groupsOnly(false);
+            selectConversationByTarget(clean);
+            if (onOpened != null) {
+                onOpened.run();
+            }
+            return;
+        }
+
+        final long reqId = openConversationSequence.incrementAndGet();
+        openingDirectConversation = true;
+        lastOpenConversationError = null;
+
+        new SwingWorker<DirectMessageTcpClient.DirectConversationPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.DirectConversationPayload doInBackground() throws Exception {
+                return tcpClient.openDirectConversation(clean);
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != openConversationSequence.get()) {
+                    return;
+                }
+                openingDirectConversation = false;
+                try {
+                    DirectMessageTcpClient.DirectConversationPayload payload = get();
+                    ChatData.Conversation opened = payload.toChatConversation();
+                    conversationList.upsertAndSelectDirectConversation(opened);
+                    messages.setAvailableConversations(conversationList.conversations());
+                    if (onOpened != null) {
+                        onOpened.run();
+                    }
+                    composer.requestFocusInWindow();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    String msg = "Yêu cầu mở cuộc trò chuyện bị gián đoạn.";
+                    lastOpenConversationError = msg;
+                    if (onError != null) {
+                        onError.accept(msg);
+                    } else if (showModalErrorOnOpenFailure) {
+                        JOptionPane.showMessageDialog(ChatPanel.this, msg, "Không thể mở cuộc trò chuyện", JOptionPane.ERROR_MESSAGE);
+                    }
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể mở cuộc trò chuyện riêng với người dùng này."
+                            : cause.getMessage();
+                    lastOpenConversationError = msg;
+                    if (onError != null) {
+                        onError.accept(msg);
+                    } else if (showModalErrorOnOpenFailure) {
+                        JOptionPane.showMessageDialog(ChatPanel.this, msg, "Không thể mở cuộc trò chuyện", JOptionPane.WARNING_MESSAGE);
+                    }
+                }
+            }
+        }.execute();
     }
 
     /**

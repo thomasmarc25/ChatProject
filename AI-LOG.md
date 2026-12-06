@@ -2940,3 +2940,55 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `e2e_alice_conversations.png`, `e2e_bob_conversations.png`, and `e2e_empty_conversations.png` (refined full-width subtitle layout under `"Trò chuyện"` so no text truncation occurs).
    - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL database with 2 accounts that exchanged messages (verify after closing/reopening the app) and 1 fresh account with no messages.
+
+
+---
+
+## Entry 40 — Open First Private Conversation with Reusable Entry Point and Server Rule Enforcement (Prompt 11)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 11 received: `2026-12-06 18:20:51 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-06 18:21:04 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 11 (2026-12-06 18:20:51 +07:00) — Verbatim:**
+     ```text
+     Implement opening a first private conversation with a selected user who is absent from the current conversation list. Provide one reusable entry point that Phuc can call from the friends list or user search. Apply existing block and messaging rules on the server. Verify that the first successful message makes the conversation appear for both accounts and reopening it creates no duplicate.
+     ```
+4. **Purpose:**
+   - Add an authenticated server-side TCP command (`OPEN_DIRECT_CONVERSATION` -> `OPEN_DIRECT_CONVERSATION_RESULT`) enforcing existing active-account, lock, self-chat, block (`user_blocks`), and friendship messaging rules (`friendships`) before opening a first 1-to-1 conversation without inserting dummy DB rows; expose a single reusable Swing entry point (`openPrivateConversation(String targetUsername)`) on `UserApp` and `UserWorkspaceHost` (wired to Friends list and User Search without modifying Phúc's `PeoplePanel`); deduplicate conversation list cards on reopen; and verify that sending the first message persists the conversation for both accounts with zero duplicates on reopen.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/DirectMessageRepository.java`: added `findLatestDirectConversationWithPeer(viewerId, peerId)` returning `Optional<DirectConversationRow>` respecting `direct_message_hidden` and `deleted_at IS NULL`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/DirectMessageService.java`: added read-only `openDirectConversation(actingUsername, peerUsername)` enforcing all existing server rules (active accounts, unlocked accounts, no self-chat, no `user_blocks` in either direction, and existing `friendships` messaging rule), enriching with live `PresenceService` status, and returning either the latest persisted message summary or an empty first-conversation DTO without inserting any placeholder row into `direct_messages`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: added authenticated `OPEN_DIRECT_CONVERSATION` -> `OPEN_DIRECT_CONVERSATION_RESULT` enforcing `requireAuthenticatedUser(...)` and `rejectCrossUserTargeting(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/DirectConversationServiceTest.java` (4 tests) and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpDirectConversationsTest.java` (verifying `OPEN_DIRECT_CONVERSATION` auth, cross-user rejection, blocked rejection, and permitted first-conversation open).
+   - **User Swing client (`src/chat-user/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `openDirectConversation(peerUsername)` calling `OPEN_DIRECT_CONVERSATION` and refactored `parseDirectConversation(JsonNode)`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/ConversationListPanel.java`: added case-insensitive deduplication in `setDirectConversations(...)` and `upsertAndSelectDirectConversation(Conversation)` so opening a missing user inserts one card and reopening an existing user updates/selects it in place with zero duplicates.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/ChatPanel.java`: added server-validated `openDirectConversation(targetUsername, onOpened, onError)` using `SwingWorker`, enabling and focusing the composer on approval and surfacing clear Vietnamese server errors without modifying the list on rejection.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java` & `src/chat-user/src/main/java/com/chatsystem/user/UserWorkspaceHost.java`: exposed one public reusable entry point `openPrivateConversation(String targetUsername)` wired to both Friends list (`"Bạn bè"`) and User search (`"Tìm người"`) without editing Phúc's `PeoplePanel.java`.
+   - **Updated `AI-LOG.md` (`Entry 40`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing (open first chat with a friend absent from the list, verify blocked/non-friend rejection, send first message and verify both accounts see it, reopen without duplicates), review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `open_first_before_send.png`, `open_first_after_send.png`, and `open_first_bob_received.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `11.453 s`, 22 main Java files + 12 test files; 25/25 JUnit tests passed including `DirectConversationServiceTest` 4/4 and `TcpDirectConversationsTest` 1/1)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.450 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `15.647 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55452` loaded with `script/01_schema.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19100`, real Swing `UserApp` windows):**
+     - **SETUP:** Registered 4 dedicated accounts (`@first_alice`, `@first_bob`, `@first_blocked`, `@first_stranger`); inserted friendships `(first_alice, first_bob)` and `(first_alice, first_blocked)` plus block `user_blocks(first_alice, first_blocked)`.
+     - **PASS [Cases 1 & 2 — Server Rules]:** Calling `app.openPrivateConversation("first_blocked")` rejected with block error (`"chặn"`); calling `app.openPrivateConversation("first_stranger")` rejected with friendship rule (`"chưa là bạn bè"`); Alice's conversation list remained empty (`0` items).
+     - **PASS [Cases 3 & 4 — Open First Conversation & Reopen Before Send]:** Calling `app.openPrivateConversation("first_bob")` opened the first thread (`1` item, composer enabled, `0` messages); reopening `"first_bob"` before sending kept `1` item (zero duplicates).
+     - **PASS [Cases 5 & 6 — First Send & Reopen/Refresh After Send]:** Sending the first message via Swing composer persisted `1` row in `direct_messages` (`DB_DIRECT_MESSAGE_COUNT_VERIFIED=1`), updated the preview card, and reopening `"first_bob"` + refreshing kept strictly `1` item (zero duplicates).
+     - **PASS [Case 7 — Both Accounts After Restart & Reopen]:** Fresh restarted `UserApp` instances for both `@first_alice` and `@first_bob` each loaded exactly `1` conversation with the persisted first message, and reopening the peer via `openPrivateConversation` kept strictly `1` item with zero duplicates.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `open_first_before_send.png`, `open_first_after_send.png`, and `open_first_bob_received.png`.
+   - **Pending Student Checks:** Manual Windows test against Trọng's local PostgreSQL database verifying blocked/non-friend rejection, opening a first conversation from Friends/Search, sending the first message so both accounts see it, and reopening without duplicates.

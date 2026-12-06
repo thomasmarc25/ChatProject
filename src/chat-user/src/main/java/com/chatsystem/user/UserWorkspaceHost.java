@@ -104,13 +104,22 @@ public final class UserWorkspaceHost extends JPanel {
         }
     }
 
+    /**
+     * Single reusable entry point to open a 1-to-1 private conversation with {@code targetUsername}
+     * (callable from Friends list, User search, or any other screen in the integrated workspace).
+     * Validates server block/messaging rules, adds the conversation if absent, and avoids duplicates on reopen.
+     */
+    public void openPrivateConversation(String targetUsername) {
+        chat.openDirectConversation(targetUsername, () -> {
+            cards.show(this, CARD_MESSAGES);
+            if (onNavigationChanged != null) {
+                onNavigationChanged.accept(PAGE_MESSAGES);
+            }
+        }, null);
+    }
+
     private void openChatForTarget(String target) {
-        chat.conversationList.groupsOnly(false);
-        chat.selectConversationByTarget(target);
-        cards.show(this, CARD_MESSAGES);
-        if (onNavigationChanged != null) {
-            onNavigationChanged.accept(PAGE_MESSAGES);
-        }
+        openPrivateConversation(target);
     }
 
     // --- Public inspection & verification helpers (no UI duplication) ---

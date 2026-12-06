@@ -209,9 +209,78 @@ final class ConversationListPanel extends JPanel {
         }
         conversations.clear();
         if (serverDirectConversations != null) {
-            conversations.addAll(serverDirectConversations);
+            java.util.LinkedHashMap<String, ChatData.Conversation> dedup = new java.util.LinkedHashMap<>();
+            for (ChatData.Conversation c : serverDirectConversations) {
+                if (c != null && c.username() != null && !c.username().isBlank()) {
+                    dedup.putIfAbsent(c.username().toLowerCase(Locale.ROOT), c);
+                }
+            }
+            conversations.addAll(dedup.values());
         }
         filter(true);
+    }
+
+    /**
+     * Inserts or updates one direct conversation card (deduplicated case-insensitively by
+     * {@code username}) and selects it in the list. Reopening an already-present user never
+     * creates a duplicate entry.
+     */
+    ChatData.Conversation upsertAndSelectDirectConversation(ChatData.Conversation incoming) {
+        if (incoming == null || incoming.username() == null || incoming.username().isBlank()) {
+            return null;
+        }
+        this.loading = false;
+        this.loadError = null;
+        if (refreshButton != null) {
+            refreshButton.setEnabled(true);
+        }
+        String clean = incoming.username().strip().replace("@", "");
+        ChatData.Conversation resolved = incoming;
+        int existingIndex = -1;
+        for (int i = 0; i < conversations.size(); i++) {
+            ChatData.Conversation c = conversations.get(i);
+            if (!c.group() && c.username().equalsIgnoreCase(clean)) {
+                existingIndex = i;
+                String preview = (incoming.preview() == null || incoming.preview().isBlank()
+                        || "Chưa có tin nhắn".equals(incoming.preview()))
+                        && c.preview() != null && !c.preview().isBlank()
+                        ? c.preview()
+                        : incoming.preview();
+                String time = (incoming.time() == null || incoming.time().isBlank())
+                        ? c.time()
+                        : incoming.time();
+                resolved = new ChatData.Conversation(
+                        clean,
+                        incoming.name(),
+                        incoming.initials(),
+                        incoming.color(),
+                        preview,
+                        time,
+                        incoming.online(),
+                        false,
+                        false,
+                        List.of()
+                );
+                conversations.set(i, resolved);
+                break;
+            }
+        }
+        if (existingIndex < 0) {
+            conversations.add(0, resolved);
+        }
+        groupsOnly = false;
+        if (!search.getText().isEmpty()) {
+            search.setText("");
+        }
+        filter(false);
+        suppressSelectionEvents = true;
+        try {
+            list.setSelectedValue(resolved, true);
+        } finally {
+            suppressSelectionEvents = false;
+        }
+        onSelect.accept(resolved);
+        return resolved;
     }
 
     /**

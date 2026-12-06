@@ -210,6 +210,7 @@ public class TcpSocketServer implements SmartLifecycle {
                 case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, context);
                 case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, context);
                 case "GET_DIRECT_CONVERSATIONS" -> handleGetDirectConversations(root, context);
+                case "OPEN_DIRECT_CONVERSATION" -> handleOpenDirectConversation(root, context);
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
             };
         } catch (RegistrationException ex) {
@@ -546,6 +547,18 @@ public class TcpSocketServer implements SmartLifecycle {
         return resp;
     }
 
+    private Map<String, Object> handleOpenDirectConversation(JsonNode root, ConnectionContext context) {
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(resolveSessionToken(root, context));
+        rejectCrossUserTargeting(root, actingUser);
+        String peerUsername = root.has("peerUsername") && !root.get("peerUsername").isNull()
+                ? root.get("peerUsername").asText("")
+                : root.path("targetUsername").asText("");
+        DirectConversationDto conversation = directMessageService.openDirectConversation(actingUser.username(), peerUsername);
+        Map<String, Object> resp = okResponse("OPEN_DIRECT_CONVERSATION_RESULT");
+        resp.put("conversation", conversation);
+        return resp;
+    }
+
     private static String resolveSessionToken(JsonNode root, ConnectionContext context) {
         if (root.has("sessionToken") && !root.get("sessionToken").isNull()) {
             String fromPayload = root.get("sessionToken").asText("");
@@ -580,6 +593,7 @@ public class TcpSocketServer implements SmartLifecycle {
             case "SEND_DIRECT_MESSAGE" -> "SEND_DIRECT_MESSAGE_RESULT";
             case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
             case "GET_DIRECT_CONVERSATIONS" -> "GET_DIRECT_CONVERSATIONS_RESULT";
+            case "OPEN_DIRECT_CONVERSATION" -> "OPEN_DIRECT_CONVERSATION_RESULT";
             default -> "ERROR";
         };
     }

@@ -3,14 +3,19 @@ package com.chatsystem.server.service;
 import com.chatsystem.server.dto.DirectConversationDto;
 import com.chatsystem.server.repository.DirectMessageRepository;
 import com.chatsystem.server.repository.DirectMessageRepository.DirectConversationRow;
+import com.chatsystem.server.repository.DirectMessageRepository.UserRecord;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DirectConversationServiceTest {
@@ -55,5 +60,72 @@ class DirectConversationServiceTest {
         List<DirectConversationDto> conversations = service.getDirectConversations(99L);
 
         assertTrue(conversations.isEmpty());
+    }
+
+    @Test
+    void opensFirstConversationWithFriendWithoutPersistingPlaceholderMessage() {
+        DirectMessageRepository repo = mock(DirectMessageRepository.class);
+        PresenceService presence = mock(PresenceService.class);
+        UserRecord alice = new UserRecord(10L, "alice", "Nguyễn Minh Anh", false);
+        UserRecord bob = new UserRecord(20L, "bob", "Trần Quốc Bảo", false);
+
+        when(repo.findActiveUserByUsername("alice")).thenReturn(Optional.of(alice));
+        when(repo.findActiveUserByUsername("bob")).thenReturn(Optional.of(bob));
+        when(repo.isBlockedEitherWay(10L, 20L)).thenReturn(false);
+        when(repo.areFriends(10L, 20L)).thenReturn(true);
+        when(repo.findLatestDirectConversationWithPeer(10L, 20L)).thenReturn(Optional.empty());
+        when(presence.isOnlineByUsername("bob")).thenReturn(true);
+
+        DirectMessageService service = new DirectMessageService(repo, presence);
+        DirectConversationDto opened = service.openDirectConversation("alice", "@bob");
+
+        assertEquals(20L, opened.peerUserId());
+        assertEquals("bob", opened.peerUsername());
+        assertEquals("Trần Quốc Bảo", opened.peerFullName());
+        assertEquals(0L, opened.lastMessageId());
+        assertEquals("", opened.lastMessageContent());
+        assertTrue(opened.online());
+        verify(repo, never()).insertDirectMessage(alice, bob, "");
+    }
+
+    @Test
+    void rejectsOpeningConversationWhenBlockedOrNotFriendsOrSelfOrLocked() {
+        DirectMessageRepository repo = mock(DirectMessageRepository.class);
+        PresenceService presence = mock(PresenceService.class);
+        UserRecord alice = new UserRecord(10L, "alice", "Nguyễn Minh Anh", false);
+        UserRecord blockedPeer = new UserRecord(20L, "blocked", "Người Bị Chặn", false);
+        UserRecord stranger = new UserRecord(30L, "stranger", "Người Lạ", false);
+        UserRecord lockedPeer = new UserRecord(40L, "locked", "Tài Khoản Khóa", true);
+
+        when(repo.findActiveUserByUsername("alice")).thenReturn(Optional.of(alice));
+        when(repo.findActiveUserByUsername("blocked")).thenReturn(Optional.of(blockedPeer));
+        when(repo.findActiveUserByUsername("stranger")).thenReturn(Optional.of(stranger));
+        when(repo.findActiveUserByUsername("locked")).thenReturn(Optional.of(lockedPeer));
+
+        when(repo.isBlockedEitherWay(10L, 20L)).thenReturn(true);
+        when(repo.isBlockedEitherWay(10L, 30L)).thenReturn(false);
+        when(repo.areFriends(10L, 30L)).thenReturn(false);
+
+        DirectMessageService service = new DirectMessageService(repo, presence);
+
+        IllegalStateException blockedEx = assertThrows(
+                IllegalStateException.class,
+                () -> service.openDirectConversation("alice", "blocked")
+        );
+        assertTrue(blockedEx.getMessage().contains("chặn"));
+
+        IllegalStateException notFriendsEx = assertThrows(
+                IllegalStateException.class,
+                () -> service.openDirectConversation("alice", "stranger")
+        );
+        assertTrue(notFriendsEx.getMessage().contains("chưa là bạn bè"));
+
+        IllegalStateException lockedEx = assertThrows(
+                IllegalStateException.class,
+                () -> service.openDirectConversation("alice", "locked")
+        );
+        assertTrue(lockedEx.getMessage().contains("bị khóa"));
+
+        assertThrows(IllegalArgumentException.class, () -> service.openDirectConversation("alice", "alice"));
     }
 }

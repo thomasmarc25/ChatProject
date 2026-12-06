@@ -129,10 +129,17 @@ public final class UserApp extends JFrame {
         showPage("Tin nhắn");
     }
 
+    /**
+     * Single reusable entry point to open a 1-to-1 private conversation with {@code targetUsername}
+     * (callable from Friends list, User search, or any other screen).
+     * Validates server block/messaging rules, adds the conversation if absent, and avoids duplicates on reopen.
+     */
+    public void openPrivateConversation(String targetUsername) {
+        chat.openDirectConversation(targetUsername, () -> showPage("Tin nhắn"), null);
+    }
+
     private void openChatForTarget(String target) {
-        chat.conversationList.groupsOnly(false);
-        chat.selectConversationByTarget(target);
-        showPage("Tin nhắn");
+        openPrivateConversation(target);
     }
 
     private void handleAuthenticatedSwitch(DirectMessageTcpClient.AuthenticatedAccountPayload payload) {

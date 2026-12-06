@@ -42,6 +42,11 @@ class TcpDirectConversationsTest {
                         "Xin chào A", "2026-12-06T16:30:00+07:00", false, true
                 )
         ));
+        when(dmService.openDirectConversation("usera", "userb")).thenReturn(
+                new DirectConversationDto(20L, "userb", "Người Dùng B", 0L, "", "", false, true)
+        );
+        when(dmService.openDirectConversation("usera", "blockeduser"))
+                .thenThrow(new IllegalStateException("Không thể mở cuộc trò chuyện do tồn tại trạng thái chặn giữa hai tài khoản."));
 
         TcpSocketServer server = new TcpSocketServer(
                 dmService,
@@ -74,5 +79,29 @@ class TcpDirectConversationsTest {
         List<?> convs = (List<?>) ok.get("conversations");
         assertEquals(1, convs.size());
         verify(dmService).getDirectConversations(10L);
+
+        // OPEN_DIRECT_CONVERSATION checks
+        Map<String, Object> openUnauth = server.processJsonLine(
+                "{\"type\":\"OPEN_DIRECT_CONVERSATION\",\"peerUsername\":\"userb\"}");
+        assertFalse((Boolean) openUnauth.get("ok"));
+        assertEquals("UNAUTHENTICATED", openUnauth.get("errorCode"));
+        assertEquals("OPEN_DIRECT_CONVERSATION_RESULT", openUnauth.get("type"));
+
+        Map<String, Object> openCross = server.processJsonLine(
+                "{\"type\":\"OPEN_DIRECT_CONVERSATION\",\"sessionToken\":\"tok-a\",\"userId\":20,\"peerUsername\":\"userb\"}");
+        assertFalse((Boolean) openCross.get("ok"));
+        assertEquals("FORBIDDEN", openCross.get("errorCode"));
+
+        Map<String, Object> openBlocked = server.processJsonLine(
+                "{\"type\":\"OPEN_DIRECT_CONVERSATION\",\"sessionToken\":\"tok-a\",\"peerUsername\":\"blockeduser\"}");
+        assertFalse((Boolean) openBlocked.get("ok"));
+        assertEquals("OPEN_DIRECT_CONVERSATION_RESULT", openBlocked.get("type"));
+        assertTrue(openBlocked.get("error").toString().contains("chặn"));
+
+        Map<String, Object> openOk = server.processJsonLine(
+                "{\"type\":\"OPEN_DIRECT_CONVERSATION\",\"sessionToken\":\"tok-a\",\"peerUsername\":\"userb\"}");
+        assertTrue((Boolean) openOk.get("ok"));
+        assertEquals("OPEN_DIRECT_CONVERSATION_RESULT", openOk.get("type"));
+        verify(dmService).openDirectConversation("usera", "userb");
     }
 }

@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Validates and persists 1-to-1 private messages between existing friends,
@@ -105,6 +106,69 @@ public class DirectMessageService {
             ));
         }
         return result;
+    }
+
+    /**
+     * Validates opening a 1-to-1 private conversation (including a first conversation with zero
+     * persisted messages) against the authoritative server rules: active unlocked accounts,
+     * no self-chat, no block in either direction, and existing friendship messaging rule.
+     * Does not insert any placeholder row into {@code direct_messages}.
+     */
+    @Transactional(readOnly = true)
+    public DirectConversationDto openDirectConversation(String rawActingUsername, String rawPeerUsername) {
+        String actingUsername = normalizeUsername(rawActingUsername);
+        String peerUsername = normalizeUsername(rawPeerUsername);
+
+        if (actingUsername.isEmpty() || peerUsername.isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng chọn một người dùng hợp lệ để mở cuộc trò chuyện.");
+        }
+        if (actingUsername.equalsIgnoreCase(peerUsername)) {
+            throw new IllegalArgumentException("Không thể mở cuộc trò chuyện riêng với chính mình.");
+        }
+
+        UserRecord acting = repository.findActiveUserByUsername(actingUsername)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản hiện tại: @" + actingUsername));
+        UserRecord peer = repository.findActiveUserByUsername(peerUsername)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản đối thoại: @" + peerUsername));
+
+        if (acting.locked()) {
+            throw new IllegalStateException("Tài khoản @" + acting.username() + " đang bị khóa.");
+        }
+        if (peer.locked()) {
+            throw new IllegalStateException("Tài khoản đối thoại @" + peer.username() + " đang bị khóa.");
+        }
+        if (repository.isBlockedEitherWay(acting.id(), peer.id())) {
+            throw new IllegalStateException("Không thể mở cuộc trò chuyện do tồn tại trạng thái chặn giữa hai tài khoản.");
+        }
+        if (!repository.areFriends(acting.id(), peer.id())) {
+            throw new IllegalStateException("Hai tài khoản chưa là bạn bè nên không thể nhắn tin riêng.");
+        }
+
+        boolean online = presenceService != null && presenceService.isOnlineByUsername(peer.username());
+        Optional<DirectConversationRow> latest = repository.findLatestDirectConversationWithPeer(acting.id(), peer.id());
+        if (latest.isPresent()) {
+            DirectConversationRow row = latest.get();
+            return new DirectConversationDto(
+                    row.peerUserId(),
+                    row.peerUsername(),
+                    row.peerFullName(),
+                    row.lastMessageId(),
+                    row.lastMessageContent(),
+                    row.lastMessageSentAt(),
+                    row.lastMessageOutgoing(),
+                    online
+            );
+        }
+        return new DirectConversationDto(
+                peer.id(),
+                peer.username(),
+                peer.fullName(),
+                0L,
+                "",
+                "",
+                false,
+                online
+        );
     }
 
     private static String normalizeUsername(String raw) {

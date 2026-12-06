@@ -209,6 +209,50 @@ public class DirectMessageRepository {
         );
     }
 
+    public Optional<DirectConversationRow> findLatestDirectConversationWithPeer(long viewerId, long peerId) {
+        List<DirectConversationRow> rows = jdbcTemplate.query(
+                """
+                SELECT peer.id            AS peer_user_id,
+                       peer.username      AS peer_username,
+                       peer.full_name     AS peer_full_name,
+                       dm.id              AS last_message_id,
+                       dm.content         AS last_message_content,
+                       dm.sent_at         AS last_message_sent_at,
+                       (dm.sender_id = ?) AS last_message_outgoing
+                FROM direct_messages dm
+                JOIN users peer
+                  ON peer.id = ?
+                LEFT JOIN direct_message_hidden dmh
+                       ON dmh.message_id = dm.id
+                      AND dmh.user_id = ?
+                WHERE ((dm.sender_id = ? AND dm.receiver_id = ?)
+                    OR (dm.sender_id = ? AND dm.receiver_id = ?))
+                  AND dmh.message_id IS NULL
+                  AND peer.deleted_at IS NULL
+                ORDER BY dm.sent_at DESC, dm.id DESC
+                LIMIT 1
+                """,
+                (rs, rowNum) -> new DirectConversationRow(
+                        rs.getLong("peer_user_id"),
+                        rs.getString("peer_username"),
+                        rs.getString("peer_full_name"),
+                        rs.getLong("last_message_id"),
+                        rs.getString("last_message_content"),
+                        formatTimestamp(rs.getObject("last_message_sent_at", OffsetDateTime.class),
+                                rs.getTimestamp("last_message_sent_at")),
+                        rs.getBoolean("last_message_outgoing")
+                ),
+                viewerId,
+                peerId,
+                viewerId,
+                viewerId,
+                peerId,
+                peerId,
+                viewerId
+        );
+        return rows.stream().findFirst();
+    }
+
     private static String formatTimestamp(OffsetDateTime odt, Timestamp fallback) {
         OffsetDateTime resolved = odt != null
                 ? odt.atZoneSameInstant(VN_ZONE).toOffsetDateTime()

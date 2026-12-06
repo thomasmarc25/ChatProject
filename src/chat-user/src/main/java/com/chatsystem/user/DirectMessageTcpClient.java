@@ -701,19 +701,47 @@ public final class DirectMessageTcpClient {
         JsonNode arr = resp.path("conversations");
         if (arr.isArray()) {
             for (JsonNode item : arr) {
-                result.add(new DirectConversationPayload(
-                        item.path("peerUserId").asLong(),
-                        item.path("peerUsername").asText(""),
-                        item.path("peerFullName").asText(""),
-                        item.path("lastMessageId").asLong(),
-                        item.path("lastMessageContent").asText(""),
-                        item.path("lastMessageSentAt").asText(""),
-                        item.path("lastMessageOutgoing").asBoolean(false),
-                        item.path("online").asBoolean(false)
-                ));
+                result.add(parseDirectConversation(item));
             }
         }
         return result;
+    }
+
+    /**
+     * Requests the TCP server to validate and open a 1-to-1 private conversation with
+     * {@code peerUsername} (including a first conversation absent from the current list).
+     * Enforces server-side block, lock, and friendship messaging rules without writing
+     * any placeholder message row.
+     */
+    public DirectConversationPayload openDirectConversation(String peerUsername) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "OPEN_DIRECT_CONVERSATION");
+        attachSessionToken(req);
+        req.put("peerUsername", peerUsername == null ? "" : peerUsername.strip().replace("@", ""));
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể mở cuộc trò chuyện riêng với người dùng này.");
+            throw new IOException(err);
+        }
+        JsonNode conv = resp.path("conversation");
+        if (conv.isMissingNode() || conv.isNull()) {
+            throw new IOException("Phản hồi từ máy chủ thiếu thông tin cuộc trò chuyện.");
+        }
+        return parseDirectConversation(conv);
+    }
+
+    private static DirectConversationPayload parseDirectConversation(JsonNode item) {
+        return new DirectConversationPayload(
+                item.path("peerUserId").asLong(),
+                item.path("peerUsername").asText(""),
+                item.path("peerFullName").asText(""),
+                item.path("lastMessageId").asLong(),
+                item.path("lastMessageContent").asText(""),
+                item.path("lastMessageSentAt").asText(""),
+                item.path("lastMessageOutgoing").asBoolean(false),
+                item.path("online").asBoolean(false)
+        );
     }
 
     private void attachSessionToken(Map<String, Object> req) {
