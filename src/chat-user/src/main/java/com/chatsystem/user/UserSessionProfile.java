@@ -1,5 +1,7 @@
 package com.chatsystem.user;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 /**
@@ -76,6 +78,70 @@ public record UserSessionProfile(
                 );
             }
         };
+    }
+
+    public static UserSessionProfile fromAuthenticatedPayload(DirectMessageTcpClient.AuthenticatedAccountPayload payload) {
+        if (payload == null) {
+            throw new IllegalArgumentException("Authenticated payload is required");
+        }
+        return fromServerFields(
+                payload.username(),
+                payload.fullName(),
+                payload.email(),
+                payload.address(),
+                payload.dateOfBirth(),
+                payload.gender(),
+                payload.role()
+        );
+    }
+
+    public static UserSessionProfile fromRegisteredPayload(DirectMessageTcpClient.RegisteredAccountPayload payload) {
+        if (payload == null) {
+            throw new IllegalArgumentException("Profile payload is required");
+        }
+        return fromServerFields(
+                payload.username(),
+                payload.fullName(),
+                payload.email(),
+                payload.address(),
+                payload.dateOfBirth(),
+                payload.gender(),
+                payload.role()
+        );
+    }
+
+    private static UserSessionProfile fromServerFields(
+            String username,
+            String fullName,
+            String email,
+            String address,
+            String rawDob,
+            String rawGender,
+            String role
+    ) {
+        String formattedDob = "";
+        if (rawDob != null && !rawDob.isBlank()) {
+            try {
+                formattedDob = LocalDate.parse(rawDob.strip())
+                        .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+            } catch (Exception ignored) {
+                formattedDob = rawDob.strip();
+            }
+        }
+        String genderLabel = switch (rawGender == null ? "OTHER" : rawGender.strip().toUpperCase(Locale.ROOT)) {
+            case "MALE" -> "Nam";
+            case "FEMALE" -> "Nữ";
+            default -> "Khác";
+        };
+        return new UserSessionProfile(
+                username,
+                fullName,
+                email,
+                address != null ? address : "",
+                formattedDob,
+                genderLabel,
+                "ADMIN".equalsIgnoreCase(role)
+        );
     }
 
     public String displayLabel() {

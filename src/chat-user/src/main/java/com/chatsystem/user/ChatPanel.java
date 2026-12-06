@@ -70,7 +70,7 @@ final class ChatPanel extends JPanel {
         super(new BorderLayout(12, 0));
         this.session = session != null ? session : UserSessionProfile.DEMO_USER;
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
-        live = this.tcpClient.authenticated();
+        live = this.tcpClient.isAuthenticated();
         groupClient = this.tcpClient.groups();
         List<ChatData.Conversation> userConversations = live ? List.of() : ChatData.conversationsFor(this.session.username());
         this.current = live ? new ChatData.Conversation("", "Chọn cuộc trò chuyện", "?", Ui.BLUE,

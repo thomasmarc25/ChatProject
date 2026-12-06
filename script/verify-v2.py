@@ -17,7 +17,8 @@ class Client:
         self.lines = self.connection.makefile("rwb")
         result = exchange(self.lines, "LOGIN", username=username, password=password)
         assert result["ok"], result
-        self.token = result["token"]
+        self.token = result["sessionToken"]
+        assert exchange(self.lines, "ATTACH_PRESENCE", sessionToken=self.token)["ok"]
 
     def __enter__(self):
         return self
@@ -29,7 +30,7 @@ class Client:
     def call(self, operation, allow=True, **fields):
         # Keep the authenticated connection alive independently of short-lived commands.
         assert exchange(self.lines, "HEARTBEAT")["ok"]
-        result = raw(self.port, operation, token=self.token, **fields)
+        result = raw(self.port, operation, sessionToken=self.token, **fields)
         assert result["ok"] == allow, (self.username, operation, result)
         return result
 
@@ -72,7 +73,9 @@ def check(port, llm):
         a = sessions.enter_context(Client(port, a_name))
         assert not a.friends()[b_name]
         base = {"receiverUsername": b_name, "content": marker, "requestId": fresh_id()}
-        first = a.call("SEND_DIRECT_MESSAGE", senderUsername=c_name, **base)["message"]
+        spoof = a.call("SEND_DIRECT_MESSAGE", allow=False, senderUsername=c_name, **base)
+        assert spoof["errorCode"] == "FORBIDDEN"
+        first = a.call("SEND_DIRECT_MESSAGE", **base)["message"]
         assert first["senderUsername"] == a_name
         assert a.call("SEND_DIRECT_MESSAGE", **base)["message"]["id"] == first["id"]
 
@@ -85,8 +88,8 @@ def check(port, llm):
         assert b_name in a.people("@TRANThibich")
 
         with ThreadPoolExecutor() as pool:
-            invite_a = pool.submit(raw, port, "SEND_FRIEND_REQUEST", token=a.token, peerUsername=d_name)
-            invite_d = pool.submit(raw, port, "SEND_FRIEND_REQUEST", token=d.token, peerUsername=a_name)
+            invite_a = pool.submit(raw, port, "SEND_FRIEND_REQUEST", sessionToken=a.token, peerUsername=d_name)
+            invite_d = pool.submit(raw, port, "SEND_FRIEND_REQUEST", sessionToken=d.token, peerUsername=a_name)
             success_a, success_d = invite_a.result()["ok"], invite_d.result()["ok"]
         assert success_a != success_d
         actor, sender = (d, a) if success_a else (a, d)

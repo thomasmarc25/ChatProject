@@ -2,6 +2,7 @@ package com.chatsystem.server.service;
 
 import com.chatsystem.server.repository.DirectMessageRepository;
 import com.chatsystem.server.repository.DirectMessageRepository.UserRecord;
+import com.chatsystem.server.security.AuthSessionManager;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,9 +17,9 @@ public class SocialService {
 
     private final JdbcTemplate db;
     private final DirectMessageRepository users;
-    private final TcpSessions sessions;
+    private final AuthSessionManager sessions;
 
-    public SocialService(JdbcTemplate db, DirectMessageRepository users, TcpSessions sessions) {
+    public SocialService(JdbcTemplate db, DirectMessageRepository users, AuthSessionManager sessions) {
         this.db = db;
         this.users = users;
         this.sessions = sessions;
@@ -32,7 +33,7 @@ public class SocialService {
                 WHERE ? IN (f.user_low_id, f.user_high_id) AND u.deleted_at IS NULL
                 ORDER BY lower(u.full_name), u.id
                 """, (rs, row) -> new Person(rs.getLong(1), rs.getString(2), rs.getString(3),
-                !rs.getBoolean(4) && sessions.online(rs.getLong(1))), viewer, viewer);
+                !rs.getBoolean(4) && sessions.isUserOnline(rs.getLong(1))), viewer, viewer);
     }
 
     public List<Person> search(long viewer, String keyword) {
@@ -48,7 +49,7 @@ public class SocialService {
                 ORDER BY lower(u.full_name), u.id
                 LIMIT 200
                 """, (rs, row) -> new Person(rs.getLong(1), rs.getString(2), rs.getString(3),
-                sessions.online(rs.getLong(1))), viewer, query, query, viewer, viewer);
+                sessions.isUserOnline(rs.getLong(1))), viewer, query, query, viewer, viewer);
     }
 
     public List<Request> incoming(long viewer) {
@@ -66,7 +67,7 @@ public class SocialService {
         if (users.isBlockedEitherWay(viewer, user.id())) {
             throw new IllegalStateException("Không thể mở cuộc trò chuyện với tài khoản này.");
         }
-        return new Person(user.id(), user.username(), user.fullName(), !user.locked() && sessions.online(user.id()));
+        return new Person(user.id(), user.username(), user.fullName(), !user.locked() && sessions.isUserOnline(user.id()));
     }
 
     public List<Person> directPeers(long viewer) {
@@ -80,7 +81,7 @@ public class SocialService {
                 ) p ON p.peer = u.id
                 WHERE u.deleted_at IS NULL ORDER BY lower(u.full_name), u.id
                 """, (rs, row) -> new Person(rs.getLong(1), rs.getString(2), rs.getString(3),
-                !rs.getBoolean(4) && sessions.online(rs.getLong(1))), viewer, viewer, viewer, viewer);
+                !rs.getBoolean(4) && sessions.isUserOnline(rs.getLong(1))), viewer, viewer, viewer, viewer);
     }
 
     @Transactional

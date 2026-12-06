@@ -1,6 +1,7 @@
 package com.chatsystem.admin.components;
 
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
 import com.chatsystem.user.MockLoginFrame;
 import com.chatsystem.user.UserSessionProfile;
 import com.chatsystem.user.UserWorkspaceHost;
@@ -17,6 +18,7 @@ import javax.swing.JSeparator;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -67,11 +69,19 @@ public class SidebarPanel extends JPanel {
     private static final int NAV_BUTTON_HEIGHT = 38;
 
     private final Map<String, JButton> navigationButtons = new LinkedHashMap<>();
+    private final UserSessionProfile session;
+    private final DirectMessageTcpClient tcpClient;
     private String selectedItem = NAV_USERS;
     private Consumer<String> navigationListener;
 
     public SidebarPanel() {
+        this(UserSessionProfile.DEMO_ADMIN, DirectMessageTcpClient.fromEnvironment().withoutSession());
+    }
+
+    public SidebarPanel(UserSessionProfile session, DirectMessageTcpClient tcpClient) {
         super(new BorderLayout());
+        this.session = session != null ? session : UserSessionProfile.DEMO_ADMIN;
+        this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment().withoutSession();
         setBackground(AppTheme.SIDEBAR_BG);
         setPreferredSize(new Dimension(AppTheme.SIDEBAR_WIDTH, 0));
         setMinimumSize(new Dimension(AppTheme.SIDEBAR_WIDTH, 0));
@@ -257,11 +267,13 @@ public class SidebarPanel extends JPanel {
         logout.setHorizontalAlignment(SwingConstants.LEFT);
         logout.addActionListener(e -> handleLogout());
 
-        JLabel who = new JLabel(UserSessionProfile.DEMO_ADMIN.fullName() + " · Phiên bản 1");
+        JLabel who = new JLabel(this.session.displayLabel());
         who.setForeground(AppTheme.SIDEBAR_FOOTER_TEXT);
         who.setFont(AppTheme.FONT_CAPTION);
 
-        JLabel note = new JLabel("Dữ liệu mẫu · Swing UI");
+        JLabel note = new JLabel(this.tcpClient.isAuthenticated()
+                ? "TCP " + this.tcpClient.endpoint() + " · ADMIN đã xác thực"
+                : "TCP " + this.tcpClient.endpoint() + " · Xem trước (chưa xác thực)");
         note.setForeground(AppTheme.SIDEBAR_TEXT_MUTED);
         note.setFont(AppTheme.FONT_SIDEBAR_NOTE);
 
@@ -273,8 +285,25 @@ public class SidebarPanel extends JPanel {
     }
 
     private void handleLogout() {
+        DirectMessageTcpClient activeClient = this.tcpClient;
+        DirectMessageTcpClient cleanClient = activeClient.withoutSession();
         Window owner = SwingUtilities.getWindowAncestor(this);
-        MockLoginFrame loginFrame = new MockLoginFrame();
+        if (owner instanceof com.chatsystem.admin.ui.AdminMainFrame adminFrame) {
+            adminFrame.closeSessionNow(false);
+        } else if (activeClient.isAuthenticated()) {
+            new SwingWorker<Void, Void>() {
+                @Override
+                protected Void doInBackground() {
+                    try {
+                        activeClient.logout();
+                    } catch (Exception ignored) {
+                        // Best-effort server session cleanup
+                    }
+                    return null;
+                }
+            }.execute();
+        }
+        MockLoginFrame loginFrame = new MockLoginFrame(cleanClient);
         loginFrame.setVisible(true);
         if (owner != null) {
             owner.dispose();

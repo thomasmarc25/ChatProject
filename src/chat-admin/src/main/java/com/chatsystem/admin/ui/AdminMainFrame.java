@@ -4,21 +4,26 @@ import com.chatsystem.admin.components.HeaderPanel;
 import com.chatsystem.admin.components.SidebarPanel;
 import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
 import com.chatsystem.user.UserSessionProfile;
 import com.chatsystem.user.UserWorkspaceHost;
 
 import javax.swing.JFrame;
 import javax.swing.JPanel;
+import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Main application frame for ChatSystem Admin (Version 1 Mock-Data Preview).
+ * Main application frame for ChatSystem Admin.
  * Hosts the dark {@link SidebarPanel} organized into {@code Cá nhân} (6 embedded User pages
- * reused directly from {@code com.chatsystem.user.UserWorkspaceHost}) and {@code Quản trị}
- * (all 9 Administrator screens), the 64px white {@link HeaderPanel}, and the {@link CardLayout}
- * content deck preserving active conversation and draft state across switches.
+ * reused directly from {@code com.chatsystem.user.UserWorkspaceHost}, preserving the integrated
+ * chat UI with the active authenticated session) and {@code Quản trị} (all 9 Administrator screens),
+ * the 64px white {@link HeaderPanel}, and the {@link CardLayout} content deck.
  */
 public class AdminMainFrame extends JFrame {
 
@@ -33,6 +38,11 @@ public class AdminMainFrame extends JFrame {
     private static final String CARD_USER_ACTIVITY = "USER_ACTIVITY";
     private static final String CARD_ACTIVITY_CHART = "ACTIVITY_CHART";
 
+    private final UserSessionProfile session;
+    private final DirectMessageTcpClient tcpClient;
+    private final DirectMessageTcpClient.PresenceConnection presenceConnection;
+    private final AtomicBoolean sessionClosed = new AtomicBoolean(false);
+    private final Thread shutdownHook;
     private final SidebarPanel sidebarPanel;
     private final HeaderPanel headerPanel;
     private final CardLayout contentCardLayout;
@@ -43,15 +53,56 @@ public class AdminMainFrame extends JFrame {
     private ActivityChartPanel activityChartPanel;
 
     public AdminMainFrame() {
-        super("ChatSystem Admin (Version 1 Mock Preview) — Quản lý người dùng");
-        this.sidebarPanel = new SidebarPanel();
-        this.headerPanel = new HeaderPanel();
+        this(UserSessionProfile.DEMO_ADMIN, DirectMessageTcpClient.fromEnvironment().withoutSession());
+    }
+
+    public AdminMainFrame(UserSessionProfile session, DirectMessageTcpClient tcpClient) {
+        super(buildFrameTitle(session, tcpClient, SidebarPanel.NAV_USERS));
+        UserSessionProfile resolvedSession = session != null ? session : UserSessionProfile.DEMO_ADMIN;
+        if (!resolvedSession.adminRole()) {
+            throw new IllegalArgumentException("Chỉ tài khoản quản trị viên (ADMIN) mới được mở giao diện Quản trị.");
+        }
+        this.session = resolvedSession;
+        this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment().withoutSession();
+        this.presenceConnection = this.tcpClient.isAuthenticated() ? this.tcpClient.openPresenceChannel() : null;
+        this.shutdownHook = this.tcpClient.isAuthenticated()
+                ? new Thread(() -> closeSessionNow(true), "chat-admin-presence-shutdown")
+                : null;
+        if (this.shutdownHook != null) {
+            try {
+                Runtime.getRuntime().addShutdownHook(this.shutdownHook);
+            } catch (IllegalStateException ignored) {
+                // JVM already shutting down
+            }
+        }
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                closeSessionNow(true);
+            }
+
+            @Override
+            public void windowClosed(WindowEvent e) {
+                closeSessionNow(false);
+            }
+        });
+        this.sidebarPanel = new SidebarPanel(this.session, this.tcpClient);
+        this.headerPanel = new HeaderPanel(this.session, this.tcpClient.isAuthenticated());
         this.contentCardLayout = new CardLayout();
         this.contentDeckPanel = new JPanel(contentCardLayout);
 
         initWindow();
         initShellLayout();
         bindNavigation();
+    }
+
+    private static String buildFrameTitle(UserSessionProfile session, DirectMessageTcpClient tcpClient, String section) {
+        UserSessionProfile resolved = session != null ? session : UserSessionProfile.DEMO_ADMIN;
+        boolean authenticated = tcpClient != null && tcpClient.isAuthenticated();
+        if (authenticated) {
+            return "ChatSystem Admin (" + resolved.displayLabel() + ") — " + section;
+        }
+        return "ChatSystem Admin (Xem trước) — " + section;
     }
 
     private void initWindow() {
@@ -69,10 +120,11 @@ public class AdminMainFrame extends JFrame {
         JPanel mainColumn = new JPanel(new BorderLayout());
         mainColumn.setBackground(AppTheme.PAGE_BG);
 
-        // Reuse Member 1's actual Swing panels for all 6 personal destinations
+        // Reuse Member 1's actual Swing panels for all 6 personal destinations with the active session & TCP client
         this.personalWorkspace = new UserWorkspaceHost(
-                UserSessionProfile.DEMO_ADMIN,
+                this.session,
                 true,
+                this.tcpClient,
                 this::navigateTo,
                 null
         );
@@ -118,7 +170,7 @@ public class AdminMainFrame extends JFrame {
         sidebarPanel.setSelectedItem(selectedSection);
         boolean isPersonal = SidebarPanel.isPersonalDestination(selectedSection);
         headerPanel.setSection(isPersonal ? "Cá nhân" : "Quản trị", selectedSection);
-        setTitle("ChatSystem Admin (Version 1 Mock Preview) — " + selectedSection);
+        setTitle(buildFrameTitle(this.session, this.tcpClient, selectedSection));
 
         if (isPersonal) {
             personalWorkspace.showPersonalPage(selectedSection);
@@ -137,6 +189,56 @@ public class AdminMainFrame extends JFrame {
             case SidebarPanel.NAV_USER_ACTIVITY -> contentCardLayout.show(contentDeckPanel, CARD_USER_ACTIVITY);
             case SidebarPanel.NAV_ACTIVITY_CHART -> contentCardLayout.show(contentDeckPanel, CARD_ACTIVITY_CHART);
             default -> contentCardLayout.show(contentDeckPanel, CARD_USER_MANAGEMENT);
+        }
+    }
+
+    public UserSessionProfile getSessionProfile() {
+        return session;
+    }
+
+    public DirectMessageTcpClient getTcpClient() {
+        return tcpClient;
+    }
+
+    public DirectMessageTcpClient.PresenceConnection getPresenceConnection() {
+        return presenceConnection;
+    }
+
+    public void closeSessionNow(boolean synchronous) {
+        if (!sessionClosed.compareAndSet(false, true)) {
+            return;
+        }
+        if (shutdownHook != null) {
+            try {
+                Runtime.getRuntime().removeShutdownHook(shutdownHook);
+            } catch (IllegalStateException ignored) {
+                // Already executing shutdown hook
+            }
+        }
+        if (presenceConnection != null) {
+            presenceConnection.close();
+        }
+        if (!tcpClient.isAuthenticated()) {
+            return;
+        }
+        if (synchronous) {
+            try {
+                tcpClient.logout();
+            } catch (Exception ignored) {
+                // Best-effort cleanup
+            }
+        } else {
+            new SwingWorker<Void, Void>() {
+                @Override
+                protected Void doInBackground() {
+                    try {
+                        tcpClient.logout();
+                    } catch (Exception ignored) {
+                        // Best-effort cleanup
+                    }
+                    return null;
+                }
+            }.execute();
         }
     }
 

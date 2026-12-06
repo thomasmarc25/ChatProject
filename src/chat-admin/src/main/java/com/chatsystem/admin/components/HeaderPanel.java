@@ -1,6 +1,7 @@
 package com.chatsystem.admin.components;
 
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.UserSessionProfile;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -27,7 +28,12 @@ public class HeaderPanel extends JPanel {
     private final JLabel breadcrumbLabel;
 
     public HeaderPanel() {
+        this(UserSessionProfile.DEMO_ADMIN, false);
+    }
+
+    public HeaderPanel(UserSessionProfile session, boolean authenticated) {
         super(new BorderLayout());
+        UserSessionProfile activeSession = session != null ? session : UserSessionProfile.DEMO_ADMIN;
         setBackground(AppTheme.SURFACE_CARD);
         setPreferredSize(new Dimension(0, AppTheme.HEADER_HEIGHT));
         setMinimumSize(new Dimension(0, AppTheme.HEADER_HEIGHT));
@@ -57,10 +63,10 @@ public class HeaderPanel extends JPanel {
         titleStack.add(sectionTitleLabel);
         titleStack.add(Box.createVerticalGlue());
 
-        // Right: Version 1 Mock Badge + Administrator Avatar & Presence Indicator
+        // Right: Session Status Badge + Administrator Avatar & Presence Indicator
         JPanel rightContainer = new JPanel(new GridBagLayout());
         rightContainer.setOpaque(false);
-        rightContainer.add(createProfileIndicator());
+        rightContainer.add(createProfileIndicator(activeSession, authenticated));
 
         add(titleStack, BorderLayout.WEST);
         add(rightContainer, BorderLayout.EAST);
@@ -75,26 +81,30 @@ public class HeaderPanel extends JPanel {
         breadcrumbLabel.setText("ChatSystem Admin  /  " + groupLabel + "  /  " + sectionName);
     }
 
-    private JPanel createProfileIndicator() {
+    private JPanel createProfileIndicator(UserSessionProfile session, boolean authenticated) {
         JPanel container = new JPanel();
         container.setLayout(new BoxLayout(container, BoxLayout.X_AXIS));
         container.setOpaque(false);
 
-        JLabel mockPreviewBadge = new JLabel("Phiên bản 1 · Dữ liệu mẫu");
-        mockPreviewBadge.setFont(AppTheme.FONT_CAPTION_BOLD);
-        mockPreviewBadge.setForeground(AppTheme.PRIMARY);
-        mockPreviewBadge.setOpaque(true);
-        mockPreviewBadge.setBackground(AppTheme.PRIMARY_SOFT_BG);
-        mockPreviewBadge.setBorder(BorderFactory.createCompoundBorder(
+        JLabel statusBadge = new JLabel(authenticated ? "Phiên quản trị · Đã xác thực" : "Phiên bản 1 · Xem trước");
+        statusBadge.setFont(AppTheme.FONT_CAPTION_BOLD);
+        statusBadge.setForeground(authenticated ? AppTheme.SUCCESS : AppTheme.PRIMARY);
+        statusBadge.setOpaque(true);
+        statusBadge.setBackground(AppTheme.PRIMARY_SOFT_BG);
+        statusBadge.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(AppTheme.PRIMARY_BORDER, 1, true),
                 BorderFactory.createEmptyBorder(4, 10, 4, 10)
         ));
-        mockPreviewBadge.setToolTipText(
-                "Phiên bản 1: Ứng dụng giao diện quản trị sử dụng dữ liệu mẫu cố định trong bộ nhớ (In-memory mock fixtures)"
-        );
-        mockPreviewBadge.setAlignmentY(Component.CENTER_ALIGNMENT);
+        statusBadge.setToolTipText(authenticated
+                ? "Phiên làm việc quản trị viên đã được xác thực qua máy chủ TCP"
+                : "Chế độ xem trước giao diện (chưa đăng nhập xác thực với máy chủ)");
+        statusBadge.setAlignmentY(Component.CENTER_ALIGNMENT);
 
-        AvatarCircle avatar = new AvatarCircle("A", 38);
+        String displayName = (session.fullName() == null || session.fullName().isBlank())
+                ? "Quản trị viên"
+                : session.fullName();
+        String initial = displayName.substring(0, 1).toUpperCase();
+        AvatarCircle avatar = new AvatarCircle(initial, 38);
         avatar.setAlignmentY(Component.CENTER_ALIGNMENT);
 
         JPanel textColumn = new JPanel();
@@ -102,14 +112,14 @@ public class HeaderPanel extends JPanel {
         textColumn.setOpaque(false);
         textColumn.setAlignmentY(Component.CENTER_ALIGNMENT);
 
-        JLabel nameLabel = new JLabel("Quản trị viên");
+        JLabel nameLabel = new JLabel(displayName);
         nameLabel.setFont(AppTheme.FONT_BODY_BOLD);
         nameLabel.setForeground(AppTheme.TEXT_PRIMARY);
         nameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel statusLabel = new JLabel("● Đang hoạt động");
+        JLabel statusLabel = new JLabel(authenticated ? "● ADMIN (@" + session.username() + ")" : "● Xem trước");
         statusLabel.setFont(AppTheme.FONT_CAPTION);
-        statusLabel.setForeground(AppTheme.SUCCESS);
+        statusLabel.setForeground(authenticated ? AppTheme.SUCCESS : AppTheme.TEXT_SECONDARY);
         statusLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         textColumn.add(Box.createVerticalGlue());
@@ -118,7 +128,7 @@ public class HeaderPanel extends JPanel {
         textColumn.add(statusLabel);
         textColumn.add(Box.createVerticalGlue());
 
-        container.add(mockPreviewBadge);
+        container.add(statusBadge);
         container.add(Box.createHorizontalStrut(AppTheme.SPACING_MD));
         container.add(avatar);
         container.add(Box.createHorizontalStrut(AppTheme.SPACING_SM + 2));

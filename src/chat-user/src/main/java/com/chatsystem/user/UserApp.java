@@ -2,22 +2,29 @@ package com.chatsystem.user;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Java Swing user workspace using the team's dark-sidebar reference. */
 public final class UserApp extends JFrame {
     final CardLayout cards = new CardLayout();
     final JPanel content = new JPanel(cards);
-    final UserSessionProfile session;
+    UserSessionProfile session;
     final DirectMessageTcpClient tcpClient;
+    final DirectMessageTcpClient.PresenceConnection presenceConnection;
     final ChatPanel chat;
     final AccountPanel account;
     final PeoplePanel friends;
     private final FriendRequestsPanel requests;
     private final PeoplePanel people;
+    private final JLabel whoLabel;
     private final Map<String, JButton> navigation = new LinkedHashMap<>();
+    private final AtomicBoolean sessionClosed = new AtomicBoolean(false);
+    private final Thread shutdownHook;
 
     public UserApp() {
         this(UserSessionProfile.DEMO_USER, DirectMessageTcpClient.fromEnvironment());
@@ -31,10 +38,39 @@ public final class UserApp extends JFrame {
         super("ChatSystem User — Màn hình chat chính (" + (session != null ? session.fullName() : ChatData.CURRENT_FULL_NAME) + ")");
         this.session = session != null ? session : UserSessionProfile.DEMO_USER;
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
+        this.presenceConnection = this.tcpClient.isAuthenticated() ? this.tcpClient.openPresenceChannel() : null;
+        this.shutdownHook = this.tcpClient.isAuthenticated()
+                ? new Thread(() -> closeSessionNow(true), "chat-user-presence-shutdown")
+                : null;
+        if (this.shutdownHook != null) {
+            try {
+                Runtime.getRuntime().addShutdownHook(this.shutdownHook);
+            } catch (IllegalStateException ignored) {
+                // JVM already shutting down
+            }
+        }
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                closeSessionNow(true);
+            }
+
+            @Override
+            public void windowClosed(WindowEvent e) {
+                closeSessionNow(false);
+            }
+        });
         this.chat = new ChatPanel(this.session, this.tcpClient);
         this.chat.setOnGroupOpened(() -> showPage("Tin nhắn"));
-        this.account = new AccountPanel(this.session, false, () -> showPage("Tin nhắn"), this::switchToAdminWorkspace);
-        boolean authenticated = this.tcpClient.authenticated();
+        this.account = new AccountPanel(
+                this.session,
+                false,
+                this.tcpClient,
+                this::handleAuthenticatedSwitch,
+                () -> showPage("Tin nhắn"),
+                this::switchToAdminWorkspace
+        );
+        boolean authenticated = this.tcpClient.isAuthenticated();
         var personalClient = authenticated ? this.tcpClient : null;
         this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog, personalClient);
         this.requests = authenticated
@@ -78,25 +114,29 @@ public final class UserApp extends JFrame {
         addNavigation(top, "Cài đặt", "settings", () -> showPage("Tài khoản"));
         sidebar.add(top, BorderLayout.NORTH);
         JPanel footer = new JPanel(new GridLayout(0, 1, 0, 7)); footer.setOpaque(false);
-        JLabel who = new JLabel(this.session.fullName() + " (@" + this.session.username() + ")");
-        who.setForeground(new Color(0xCBD5E1)); who.setFont(who.getFont().deriveFont(12f));
-        JLabel note = new JLabel(authenticated ? "TCP " + this.tcpClient.endpoint() : "Xem trước · Dữ liệu mẫu");
+        this.whoLabel = new JLabel(this.session.fullName() + " (@" + this.session.username() + ")");
+        this.whoLabel.setForeground(new Color(0xCBD5E1)); this.whoLabel.setFont(this.whoLabel.getFont().deriveFont(12f));
+        this.account.setOnProfileUpdated(updated -> {
+            this.session = updated;
+            setTitle("ChatSystem User — Màn hình chat chính (" + updated.fullName() + ")");
+            this.whoLabel.setText(updated.fullName() + " (@" + updated.username() + ")");
+        });
+        JLabel note = new JLabel(this.tcpClient.isAuthenticated()
+                ? "TCP " + this.tcpClient.endpoint() + " · Đã xác thực"
+                : "TCP " + this.tcpClient.endpoint() + " · Xem trước (chưa xác thực)");
         note.setForeground(new Color(0x9CA3AF)); note.setFont(note.getFont().deriveFont(11f));
         JButton logout = new JButton("Đăng xuất");
         logout.setForeground(new Color(0xCBD5E1)); logout.setBorderPainted(false);
         logout.setContentAreaFilled(false); logout.setHorizontalAlignment(SwingConstants.LEFT);
-        logout.addActionListener(e -> {
-            new MockLoginFrame(this.tcpClient.endpointClient()).setVisible(true);
-            dispose();
-        });
-        footer.add(logout); footer.add(who); footer.add(note); sidebar.add(footer, BorderLayout.SOUTH);
+        logout.addActionListener(e -> performLogout());
+        footer.add(logout); footer.add(this.whoLabel); footer.add(note); sidebar.add(footer, BorderLayout.SOUTH);
         add(sidebar, BorderLayout.WEST); add(content);
         showPage("Tin nhắn");
     }
 
     @Override
     public void dispose() {
-        tcpClient.close();
+        closeSessionNow(false);
         super.dispose();
     }
 
@@ -106,8 +146,66 @@ public final class UserApp extends JFrame {
         showPage("Tin nhắn");
     }
 
+    private void handleAuthenticatedSwitch(DirectMessageTcpClient.AuthenticatedAccountPayload payload) {
+        DirectMessageTcpClient authenticatedClient = this.tcpClient.withSessionToken(payload.sessionToken());
+        UserSessionProfile newProfile = UserSessionProfile.fromAuthenticatedPayload(payload);
+        if ("ADMIN".equalsIgnoreCase(payload.role())) {
+            if (MockLoginFrame.launchAdminWorkspace(this, newProfile, authenticatedClient) != null) {
+                dispose();
+            }
+            return;
+        }
+        new UserApp(newProfile, authenticatedClient).setVisible(true);
+        dispose();
+    }
+
+    private void performLogout() {
+        DirectMessageTcpClient cleanClient = this.tcpClient.withoutSession();
+        closeSessionNow(false);
+        new MockLoginFrame(cleanClient).setVisible(true);
+        dispose();
+    }
+
+    void closeSessionNow(boolean synchronous) {
+        if (!sessionClosed.compareAndSet(false, true)) {
+            return;
+        }
+        if (shutdownHook != null) {
+            try {
+                Runtime.getRuntime().removeShutdownHook(shutdownHook);
+            } catch (IllegalStateException ignored) {
+                // Already executing shutdown hook
+            }
+        }
+        if (presenceConnection != null) {
+            presenceConnection.close();
+        }
+        if (!tcpClient.isAuthenticated()) {
+            return;
+        }
+        if (synchronous) {
+            try {
+                tcpClient.logout();
+            } catch (Exception ignored) {
+                // Best-effort server session cleanup
+            }
+        } else {
+            new SwingWorker<Void, Void>() {
+                @Override
+                protected Void doInBackground() {
+                    try {
+                        tcpClient.logout();
+                    } catch (Exception ignored) {
+                        // Best-effort server session cleanup when server is unreachable
+                    }
+                    return null;
+                }
+            }.execute();
+        }
+    }
+
     private void switchToAdminWorkspace() {
-        if (MockLoginFrame.launchAdminWorkspace(this)) {
+        if (MockLoginFrame.launchAdminWorkspace(this, this.session, this.tcpClient) != null) {
             dispose();
         }
     }
@@ -139,6 +237,7 @@ public final class UserApp extends JFrame {
             if (name.equals("Bạn bè")) friends.refreshFriends();
             if (name.equals("Yêu cầu kết bạn") && requests != null) requests.refresh();
             if (name.equals("Tìm người")) people.refreshFriends();
+            if (name.equals("Tài khoản") && tcpClient.isAuthenticated()) account.refreshProfile();
         }
         String selected = switch (name) { case "Tìm người" -> "Tìm kiếm"; case "Tài khoản" -> "Cài đặt"; default -> name; };
         navigation.forEach((label, button) -> {
