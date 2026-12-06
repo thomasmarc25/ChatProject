@@ -79,6 +79,11 @@ public final class UserWorkspaceHost extends JPanel {
         return tcpClient;
     }
 
+    /** Delivers a server-pushed direct message safely onto the embedded Swing chat panel. */
+    public void onLiveDirectMessageReceived(DirectMessageTcpClient.DirectMessagePayload payload) {
+        chat.onLiveDirectMessageReceived(payload);
+    }
+
     /**
      * Switches the visible personal page while preserving the active conversation
      * and any unsent message draft in {@link ChatPanel}.

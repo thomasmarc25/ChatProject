@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -26,6 +27,8 @@ final class MessageListPanel extends JScrollPane {
     private ChatData.Conversation currentConversation = ChatData.CONVERSATIONS.get(0);
     private List<ChatData.Message> messages = List.of();
     private final Map<String, List<ChatData.Message>> liveMessagesByConversation = new HashMap<>();
+    private final Map<String, Map<String, Long>> livePushSeqByConversation = new HashMap<>();
+    private final AtomicLong livePushSequence = new AtomicLong(0);
     private final Set<String> selectedMessageIds = new LinkedHashSet<>();
     private final Map<String, Set<String>> hiddenByConversation = new HashMap<>();
     private final Map<String, JComponent> renderedRowsById = new LinkedHashMap<>();
@@ -100,11 +103,24 @@ final class MessageListPanel extends JScrollPane {
         notifySelectionChanged();
     }
 
+    long currentLivePushSequence() {
+        return livePushSequence.get();
+    }
+
     /**
      * Replaces the conversation's transcript with authoritative messages fetched from PostgreSQL
      * via the TCP server, deduplicated by message ID so reopening never creates duplicates.
      */
     void setLiveMessages(String conversationUsername, List<ChatData.Message> fetched) {
+        mergeLiveMessages(conversationUsername, fetched, Long.MAX_VALUE);
+    }
+
+    /**
+     * Merges authoritative history fetched from PostgreSQL with any live TCP messages that arrived
+     * while the fetch was in flight ({@code pushSeq > fetchStartSeq}), deduplicating strictly by
+     * message ID so overlapping live delivery and history reloads never drop or duplicate rows.
+     */
+    void mergeLiveMessages(String conversationUsername, List<ChatData.Message> fetched, long fetchStartSeq) {
         if (conversationUsername == null || conversationUsername.isBlank()) {
             return;
         }
@@ -114,6 +130,18 @@ final class MessageListPanel extends JScrollPane {
             for (ChatData.Message m : fetched) {
                 if (m != null && m.id() != null) {
                     dedup.put(m.id(), m);
+                }
+            }
+        }
+        List<ChatData.Message> existing = liveMessagesByConversation.get(key);
+        Map<String, Long> pushSeqs = livePushSeqByConversation.get(key);
+        if (existing != null && pushSeqs != null && fetchStartSeq < Long.MAX_VALUE) {
+            for (ChatData.Message m : existing) {
+                if (m != null && m.id() != null && !dedup.containsKey(m.id())) {
+                    Long seq = pushSeqs.get(m.id());
+                    if (seq != null && seq > fetchStartSeq) {
+                        dedup.put(m.id(), m);
+                    }
                 }
             }
         }
@@ -130,18 +158,30 @@ final class MessageListPanel extends JScrollPane {
     }
 
     /**
-     * Appends one newly persisted message (deduplicated by ID) after the TCP server confirms the save.
+     * Appends one newly persisted or live-pushed message (deduplicated by ID) without creating
+     * duplicate rows even if the same message also arrives via history reload or RPC reply.
      */
     void appendLiveMessage(String conversationUsername, ChatData.Message message) {
-        if (conversationUsername == null || conversationUsername.isBlank() || message == null) {
+        if (conversationUsername == null || conversationUsername.isBlank() || message == null || message.id() == null) {
             return;
         }
         String key = conversationUsername.toLowerCase(Locale.ROOT);
+        long seq = livePushSequence.incrementAndGet();
+        livePushSeqByConversation
+                .computeIfAbsent(key, k -> new LinkedHashMap<>())
+                .put(message.id(), seq);
+
         List<ChatData.Message> existing = liveMessagesByConversation.get(key);
         Map<String, ChatData.Message> dedup = new LinkedHashMap<>();
+        boolean alreadyPresent = false;
         if (existing != null) {
             for (ChatData.Message m : existing) {
-                dedup.put(m.id(), m);
+                if (m != null && m.id() != null) {
+                    if (m.id().equals(message.id())) {
+                        alreadyPresent = true;
+                    }
+                    dedup.put(m.id(), m);
+                }
             }
         }
         dedup.put(message.id(), message);
@@ -150,7 +190,9 @@ final class MessageListPanel extends JScrollPane {
         if (currentConversation != null && currentConversation.username().equalsIgnoreCase(conversationUsername)) {
             this.messages = updated;
             render();
-            scrollToBottom();
+            if (!alreadyPresent) {
+                scrollToBottom();
+            }
             notifySelectionChanged();
         }
     }

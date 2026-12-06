@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Regular TCP socket + UTF-8 JSON client communicating with the Spring Boot server.
@@ -163,25 +164,35 @@ public final class DirectMessageTcpClient {
     }
 
     /**
-     * Persistent TCP presence channel sending {@code ATTACH_PRESENCE} followed by periodic
-     * {@code HEARTBEAT} frames. Closing this channel (or terminating the client process)
+     * Persistent full-duplex TCP channel sending {@code ATTACH_PRESENCE} followed by periodic
+     * {@code HEARTBEAT} frames while continuously reading server-pushed events such as
+     * {@code DIRECT_MESSAGE_RECEIVED}. Closing this channel (or terminating the client process)
      * closes the underlying socket so the server immediately ends that session's presence.
      */
     public final class PresenceConnection implements AutoCloseable {
         private static final long HEARTBEAT_INTERVAL_MS = 5_000L;
+        private static final int LIVE_READ_TIMEOUT_MS = 15_000;
 
         private final String token;
         private final AtomicBoolean closed = new AtomicBoolean(false);
         private final CountDownLatch attachedLatch = new CountDownLatch(1);
+        private final Object writeLock = new Object();
         private volatile boolean attached;
         private volatile Socket activeSocket;
+        private volatile Thread heartbeatThread;
+        private volatile Consumer<DirectMessagePayload> directMessageListener;
         private final Thread worker;
 
-        private PresenceConnection(String token) {
+        private PresenceConnection(String token, Consumer<DirectMessagePayload> initialListener) {
             this.token = token;
+            this.directMessageListener = initialListener;
             this.worker = new Thread(this::runLoop, "chat-presence-" + endpoint());
             this.worker.setDaemon(true);
             this.worker.start();
+        }
+
+        public void setDirectMessageListener(Consumer<DirectMessagePayload> listener) {
+            this.directMessageListener = listener;
         }
 
         public boolean isAttached() {
@@ -206,35 +217,40 @@ public final class DirectMessageTcpClient {
                 Map<String, Object> attachReq = new LinkedHashMap<>();
                 attachReq.put("type", "ATTACH_PRESENCE");
                 attachReq.put("sessionToken", token);
-                writer.write(objectMapper.writeValueAsString(attachReq));
-                writer.newLine();
-                writer.flush();
+                writeFrame(writer, attachReq);
 
                 String attachLine = reader.readLine();
                 if (attachLine == null || !objectMapper.readTree(attachLine).path("ok").asBoolean(false)) {
                     return;
                 }
+                socket.setSoTimeout(LIVE_READ_TIMEOUT_MS);
                 this.attached = true;
                 this.attachedLatch.countDown();
 
-                while (!closed.get() && !socket.isClosed()) {
-                    try {
-                        Thread.sleep(HEARTBEAT_INTERVAL_MS);
-                    } catch (InterruptedException ex) {
-                        break;
-                    }
-                    if (closed.get() || socket.isClosed()) {
-                        break;
-                    }
-                    Map<String, Object> hbReq = new LinkedHashMap<>();
-                    hbReq.put("type", "HEARTBEAT");
-                    hbReq.put("sessionToken", token);
-                    writer.write(objectMapper.writeValueAsString(hbReq));
-                    writer.newLine();
-                    writer.flush();
+                Thread hb = new Thread(() -> heartbeatLoop(socket, writer), "chat-presence-hb-" + endpoint());
+                hb.setDaemon(true);
+                this.heartbeatThread = hb;
+                hb.start();
 
-                    String hbResp = reader.readLine();
-                    if (hbResp == null || !objectMapper.readTree(hbResp).path("ok").asBoolean(false)) {
+                String line;
+                while (!closed.get() && !socket.isClosed() && (line = reader.readLine()) != null) {
+                    if (line.isBlank()) {
+                        continue;
+                    }
+                    JsonNode frame = objectMapper.readTree(line);
+                    String type = frame.path("type").asText("");
+                    if ("DIRECT_MESSAGE_RECEIVED".equals(type)) {
+                        JsonNode msgNode = frame.path("message");
+                        Consumer<DirectMessagePayload> listener = this.directMessageListener;
+                        if (listener != null && !msgNode.isMissingNode() && !msgNode.isNull()) {
+                            DirectMessagePayload payload = parsePayload(msgNode);
+                            try {
+                                listener.accept(payload);
+                            } catch (Exception ignored) {
+                                // Listener failures must never tear down the live presence socket
+                            }
+                        }
+                    } else if ("HEARTBEAT_RESULT".equals(type) && !frame.path("ok").asBoolean(false)) {
                         break;
                     }
                 }
@@ -243,7 +259,42 @@ public final class DirectMessageTcpClient {
             } finally {
                 this.attached = false;
                 this.attachedLatch.countDown();
+                Thread hb = this.heartbeatThread;
+                this.heartbeatThread = null;
+                if (hb != null) {
+                    hb.interrupt();
+                }
                 this.activeSocket = null;
+            }
+        }
+
+        private void heartbeatLoop(Socket socket, BufferedWriter writer) {
+            while (!closed.get() && !socket.isClosed()) {
+                try {
+                    Thread.sleep(HEARTBEAT_INTERVAL_MS);
+                } catch (InterruptedException ex) {
+                    break;
+                }
+                if (closed.get() || socket.isClosed()) {
+                    break;
+                }
+                try {
+                    Map<String, Object> hbReq = new LinkedHashMap<>();
+                    hbReq.put("type", "HEARTBEAT");
+                    hbReq.put("sessionToken", token);
+                    writeFrame(writer, hbReq);
+                } catch (IOException ex) {
+                    break;
+                }
+            }
+        }
+
+        private void writeFrame(BufferedWriter writer, Map<String, Object> payload) throws IOException {
+            String json = objectMapper.writeValueAsString(payload);
+            synchronized (writeLock) {
+                writer.write(json);
+                writer.newLine();
+                writer.flush();
             }
         }
 
@@ -253,6 +304,10 @@ public final class DirectMessageTcpClient {
                 return;
             }
             this.attached = false;
+            Thread hb = this.heartbeatThread;
+            if (hb != null) {
+                hb.interrupt();
+            }
             Socket socket = this.activeSocket;
             if (socket != null) {
                 try {
@@ -527,11 +582,15 @@ public final class DirectMessageTcpClient {
      * Returns {@code null} if this client does not hold a server session token.
      */
     public PresenceConnection openPresenceChannel() {
+        return openPresenceChannel(null);
+    }
+
+    public PresenceConnection openPresenceChannel(Consumer<DirectMessagePayload> onDirectMessage) {
         String token = this.sessionToken;
         if (token == null || token.isBlank()) {
             return null;
         }
-        return new PresenceConnection(token);
+        return new PresenceConnection(token, onDirectMessage);
     }
 
     public void logout() throws IOException {

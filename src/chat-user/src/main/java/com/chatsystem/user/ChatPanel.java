@@ -431,6 +431,7 @@ final class ChatPanel extends JPanel {
             return;
         }
         final long requestId = loadSequence.incrementAndGet();
+        final long fetchStartSeq = messages.currentLivePushSequence();
         final String viewerUsername = session.username();
         final String peerUsername = conversation.username();
 
@@ -451,9 +452,10 @@ final class ChatPanel extends JPanel {
                     for (DirectMessageTcpClient.DirectMessagePayload payload : payloads) {
                         mapped.add(payload.toChatMessage(viewerUsername));
                     }
-                    messages.setLiveMessages(peerUsername, mapped);
-                    if (!mapped.isEmpty()) {
-                        ChatData.Message latest = mapped.get(mapped.size() - 1);
+                    messages.mergeLiveMessages(peerUsername, mapped, fetchStartSeq);
+                    List<ChatData.Message> mergedCurrent = messages.currentMessages();
+                    if (!mergedCurrent.isEmpty()) {
+                        ChatData.Message latest = mergedCurrent.get(mergedCurrent.size() - 1);
                         String previewText = (authenticatedDirectMode && latest.outgoing())
                                 ? "Bạn: " + latest.text()
                                 : latest.text();
@@ -464,6 +466,66 @@ final class ChatPanel extends JPanel {
                 }
             }
         }.execute();
+    }
+
+    /**
+     * Handles a server-pushed {@code DIRECT_MESSAGE_RECEIVED} payload safely on the Swing EDT.
+     * Updates the live transcript (deduplicated by message ID) and the conversation list card
+     * without requiring a manual refresh, while remaining safe against concurrent history reloads.
+     */
+    void onLiveDirectMessageReceived(DirectMessageTcpClient.DirectMessagePayload payload) {
+        if (payload == null) {
+            return;
+        }
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(() -> onLiveDirectMessageReceived(payload));
+            return;
+        }
+        String viewerUsername = session.username();
+        String sender = payload.senderUsername() == null ? "" : payload.senderUsername().strip();
+        String receiver = payload.receiverUsername() == null ? "" : payload.receiverUsername().strip();
+        if (sender.isEmpty() || receiver.isEmpty()) {
+            return;
+        }
+        boolean outgoing = sender.equalsIgnoreCase(viewerUsername);
+        if (!outgoing && !receiver.equalsIgnoreCase(viewerUsername)) {
+            return;
+        }
+        String peerUsername = outgoing ? receiver : sender;
+        String peerDisplayName;
+        if (!outgoing && payload.senderFullName() != null && !payload.senderFullName().isBlank()) {
+            peerDisplayName = payload.senderFullName().strip();
+        } else {
+            String existingName = conversationList.findDirectConversationName(peerUsername);
+            peerDisplayName = (existingName != null && !existingName.isBlank()) ? existingName : peerUsername;
+        }
+
+        ChatData.Message chatMessage = payload.toChatMessage(viewerUsername);
+        String previewText = outgoing ? "Bạn: " + chatMessage.text() : chatMessage.text();
+        ChatData.Conversation peerCard = new ChatData.Conversation(
+                peerUsername,
+                peerDisplayName,
+                DirectMessageTcpClient.DirectConversationPayload.deriveInitial(peerDisplayName, peerUsername),
+                DirectMessageTcpClient.DirectConversationPayload.deriveAvatarColor(peerUsername),
+                previewText,
+                chatMessage.time(),
+                !outgoing,
+                false,
+                false,
+                List.of()
+        );
+
+        boolean hadOpenConversation = current != null;
+        boolean sameAsCurrent = hadOpenConversation && !group && current.username().equalsIgnoreCase(peerUsername);
+
+        messages.appendLiveMessage(peerUsername, chatMessage);
+        conversationList.upsertIncomingDirectConversation(peerCard, !hadOpenConversation);
+        messages.setAvailableConversations(conversationList.conversations());
+
+        if (sameAsCurrent && !outgoing) {
+            status.setText("● Đang hoạt động");
+            status.setForeground(Ui.SUCCESS);
+        }
     }
 
     private void setSendStatus(String message, Color color) {

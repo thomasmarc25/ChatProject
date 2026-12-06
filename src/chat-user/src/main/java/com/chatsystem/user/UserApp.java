@@ -37,7 +37,10 @@ public final class UserApp extends JFrame {
         super("ChatSystem User — Màn hình chat chính (" + (session != null ? session.fullName() : ChatData.CURRENT_FULL_NAME) + ")");
         this.session = session != null ? session : UserSessionProfile.DEMO_USER;
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
-        this.presenceConnection = this.tcpClient.isAuthenticated() ? this.tcpClient.openPresenceChannel() : null;
+        this.chat = new ChatPanel(this.session, this.tcpClient);
+        this.presenceConnection = this.tcpClient.isAuthenticated()
+                ? this.tcpClient.openPresenceChannel(this.chat::onLiveDirectMessageReceived)
+                : null;
         this.shutdownHook = this.tcpClient.isAuthenticated()
                 ? new Thread(() -> closeSessionNow(true), "chat-user-presence-shutdown")
                 : null;
@@ -59,7 +62,6 @@ public final class UserApp extends JFrame {
                 closeSessionNow(false);
             }
         });
-        this.chat = new ChatPanel(this.session, this.tcpClient);
         this.account = new AccountPanel(
                 this.session,
                 false,

@@ -37,7 +37,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -61,8 +65,12 @@ public class TcpSocketServer implements SmartLifecycle {
     private static final class ConnectionContext {
         String sessionToken;
         String presenceSessionToken;
+        String presenceUsername;
+        String pendingPresenceUsername;
         String remoteIp;
         Socket socket;
+        BufferedWriter writer;
+        final Object writeLock = new Object();
     }
 
     private final DirectMessageService directMessageService;
@@ -78,6 +86,7 @@ public class TcpSocketServer implements SmartLifecycle {
     private final int presenceTimeoutMs;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final ConcurrentMap<String, Set<ConnectionContext>> liveConnectionsByUsername = new ConcurrentHashMap<>();
     private volatile ServerSocket serverSocket;
     private volatile ExecutorService clientExecutor;
     private volatile Thread acceptThread;
@@ -155,6 +164,7 @@ public class TcpSocketServer implements SmartLifecycle {
         try (socket;
              BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
              BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
+            context.writer = writer;
             socket.setSoTimeout(DEFAULT_RPC_TIMEOUT_MS);
             String line;
             while ((line = reader.readLine()) != null) {
@@ -162,13 +172,17 @@ public class TcpSocketServer implements SmartLifecycle {
                     continue;
                 }
                 Map<String, Object> response = processJsonLine(line, context);
-                writer.write(objectMapper.writeValueAsString(response));
-                writer.newLine();
-                writer.flush();
+                writeJsonLine(context, response);
+                if (context.pendingPresenceUsername != null) {
+                    registerLiveConnection(context, context.pendingPresenceUsername);
+                    context.pendingPresenceUsername = null;
+                }
             }
         } catch (IOException ex) {
             log.debug("Client connection closed: {}", ex.getMessage());
         } finally {
+            unregisterLiveConnection(context);
+            context.writer = null;
             String disconnectedToken = context.presenceSessionToken;
             if (disconnectedToken != null && !disconnectedToken.isBlank()) {
                 try {
@@ -313,6 +327,7 @@ public class TcpSocketServer implements SmartLifecycle {
         if (context != null) {
             context.sessionToken = token;
             context.presenceSessionToken = token;
+            context.pendingPresenceUsername = actingUser.username().toLowerCase(Locale.ROOT);
             if (context.socket != null) {
                 context.socket.setSoTimeout(presenceTimeoutMs);
             }
@@ -480,6 +495,7 @@ public class TcpSocketServer implements SmartLifecycle {
         String token = resolveSessionToken(root, context);
         authService.logout(token);
         if (context != null) {
+            unregisterLiveConnection(context);
             context.sessionToken = null;
             context.presenceSessionToken = null;
         }
@@ -519,10 +535,98 @@ public class TcpSocketServer implements SmartLifecycle {
         }
         String receiverUsername = root.path("receiverUsername").asText("");
         String content = root.path("content").asText("");
+        // 1. Persist in PostgreSQL inside @Transactional DirectMessageService BEFORE notifying any online client.
         DirectMessageDto saved = directMessageService.sendDirectMessage(actingUser.username(), receiverUsername, content);
+        // 2. Push real-time notification to online recipient (and any other live sessions of sender).
+        pushDirectMessageToOnlineUsers(saved);
         Map<String, Object> resp = okResponse("SEND_DIRECT_MESSAGE_RESULT");
         resp.put("message", saved);
         return resp;
+    }
+
+    private void registerLiveConnection(ConnectionContext context, String normalizedUsername) {
+        if (context == null || normalizedUsername == null || normalizedUsername.isBlank()) {
+            return;
+        }
+        unregisterLiveConnection(context);
+        context.presenceUsername = normalizedUsername;
+        liveConnectionsByUsername
+                .computeIfAbsent(normalizedUsername, key -> ConcurrentHashMap.newKeySet())
+                .add(context);
+    }
+
+    private void unregisterLiveConnection(ConnectionContext context) {
+        if (context == null) {
+            return;
+        }
+        String username = context.presenceUsername;
+        context.presenceUsername = null;
+        context.pendingPresenceUsername = null;
+        if (username != null && !username.isBlank()) {
+            Set<ConnectionContext> set = liveConnectionsByUsername.get(username);
+            if (set != null) {
+                set.remove(context);
+                if (set.isEmpty()) {
+                    liveConnectionsByUsername.remove(username, set);
+                }
+            }
+        }
+    }
+
+    private void pushDirectMessageToOnlineUsers(DirectMessageDto saved) {
+        if (saved == null) {
+            return;
+        }
+        Map<String, Object> pushEvent = okResponse("DIRECT_MESSAGE_RECEIVED");
+        pushEvent.put("message", saved);
+
+        pushEventToUser(saved.receiverUsername(), pushEvent);
+        if (saved.senderUsername() != null && !saved.senderUsername().equalsIgnoreCase(saved.receiverUsername())) {
+            pushEventToUser(saved.senderUsername(), pushEvent);
+        }
+    }
+
+    private void pushEventToUser(String username, Map<String, Object> event) {
+        if (username == null || username.isBlank()) {
+            return;
+        }
+        String key = username.strip().replace("@", "").toLowerCase(Locale.ROOT);
+        Set<ConnectionContext> contexts = liveConnectionsByUsername.get(key);
+        if (contexts == null || contexts.isEmpty()) {
+            return;
+        }
+        for (ConnectionContext target : List.copyOf(contexts)) {
+            try {
+                writeJsonLine(target, event);
+            } catch (IOException ex) {
+                log.debug("Failed to push live event to @{}: {}", key, ex.getMessage());
+                unregisterLiveConnection(target);
+                Socket s = target.socket;
+                if (s != null && !s.isClosed()) {
+                    try {
+                        s.close();
+                    } catch (IOException ignored) {
+                        // Best-effort cleanup of dead live socket
+                    }
+                }
+            }
+        }
+    }
+
+    private void writeJsonLine(ConnectionContext context, Map<String, Object> payload) throws IOException {
+        if (context == null) {
+            return;
+        }
+        String serialized = objectMapper.writeValueAsString(payload);
+        synchronized (context.writeLock) {
+            BufferedWriter w = context.writer;
+            if (w == null) {
+                throw new IOException("Client writer is closed.");
+            }
+            w.write(serialized);
+            w.newLine();
+            w.flush();
+        }
     }
 
     private Map<String, Object> handleGetDirectMessages(JsonNode root, ConnectionContext context) {

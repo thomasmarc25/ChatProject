@@ -93,6 +93,14 @@ public class AdminMainFrame extends JFrame {
 
         initWindow();
         initShellLayout();
+        if (this.presenceConnection != null) {
+            this.presenceConnection.setDirectMessageListener(payload -> {
+                UserWorkspaceHost host = this.personalWorkspace;
+                if (host != null) {
+                    host.onLiveDirectMessageReceived(payload);
+                }
+            });
+        }
         bindNavigation();
     }
 

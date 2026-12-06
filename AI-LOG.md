@@ -2992,3 +2992,52 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `open_first_before_send.png`, `open_first_after_send.png`, and `open_first_bob_received.png`.
    - **Pending Student Checks:** Manual Windows test against Trọng's local PostgreSQL database verifying blocked/non-friend rejection, opening a first conversation from Friends/Search, sending the first message so both accounts see it, and reopening without duplicates.
+
+
+---
+
+## Entry 41 — Real-Time TCP Direct-Message Delivery to Online Recipients with Persist-Before-Notify and Overlap Deduplication (Prompt 12)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 12 received: `2026-12-06 20:45:41 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-06 20:45:58 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 12 (2026-12-06 20:45:41 +07:00) — Verbatim:**
+     ```text
+     Extend the existing offline direct-message flow to deliver new messages over TCP to an online recipient. Persist the message before notifying clients, update Swing safely, and avoid duplicate messages when live delivery overlaps a history reload. Verify with two clients: B sees A's message without refreshing; B then closes the app, A sends another message, and B reads it exactly once after reopening.
+     ```
+4. **Purpose:**
+   - Extend the existing `TcpSocketServer` persistent `ATTACH_PRESENCE` connection registry to push `DIRECT_MESSAGE_RECEIVED` JSON frames to online recipients (and any other live sessions) strictly AFTER `DirectMessageService.sendDirectMessage(...)` commits the message to PostgreSQL; upgrade `DirectMessageTcpClient.PresenceConnection` to a full-duplex continuous reader + heartbeat loop; safely marshal incoming pushes onto the Swing EDT in `ChatPanel` / `ConversationListPanel` / `MessageListPanel` (and `AdminMainFrame` / `UserWorkspaceHost`) with ID-based overlap-safe deduplication against concurrent `GET_DIRECT_MESSAGES` history reloads; and verify live delivery, offline persistence after closing client B, and single delivery upon reopening B.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: added thread-safe `liveConnectionsByUsername` registry and per-connection `writeLock` synchronizing RPC replies and async server pushes; registered live sockets strictly after `ATTACH_PRESENCE_RESULT` is flushed and unregistered on logout/disconnect; updated `handleSendDirectMessage(...)` to push `DIRECT_MESSAGE_RECEIVED` to online recipient (and sender's other live sessions) strictly AFTER `DirectMessageService.sendDirectMessage(...)` commits the row in PostgreSQL, cleaning up dead sockets without failing the sender's response.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpLiveDirectMessageDeliveryTest.java`: real TCP socket test verifying online recipient receives `DIRECT_MESSAGE_RECEIVED` immediately after persistence and receives NO push when persistence fails.
+   - **User Swing client (`src/chat-user/`) & integrated Admin client (`src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: upgraded `PresenceConnection` to full-duplex continuous reader + dedicated daemon heartbeat thread (`writeLock`-synchronized), parsing `DIRECT_MESSAGE_RECEIVED` events and dispatching them to `directMessageListener`, with backward-compatible `openPresenceChannel()` and `openPresenceChannel(Consumer<DirectMessagePayload>)`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/MessageListPanel.java`: added `livePushSequence` tracking and `mergeLiveMessages(conversationUsername, fetched, fetchStartSeq)` so live TCP pushes arriving while a `GET_DIRECT_MESSAGES` history reload is in flight are never dropped AND overlapping messages are strictly deduplicated by `db-<id>`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/ConversationListPanel.java`: added `upsertIncomingDirectConversation(incoming, selectIfEmpty)` and `findDirectConversationName(username)` to add/promote/update live conversation cards without stealing selection from another open conversation (auto-selecting when the list was empty) and without duplicates.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/ChatPanel.java`: added EDT-safe `onLiveDirectMessageReceived(DirectMessagePayload)` updating transcript, preview card, and online status immediately without refresh, and updated `loadPrivateConversationHistory(...)` to pass `fetchStartSeq` into `mergeLiveMessages(...)`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java`, `UserWorkspaceHost.java`, and `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: connected `PresenceConnection` live direct-message listener to `ChatPanel.onLiveDirectMessageReceived(...)` in both standalone User and integrated Admin workspaces.
+   - **Updated `AI-LOG.md` (`Entry 41`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual two-client Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `live_b_received_no_refresh.png` and `live_b_reopened_3_messages.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `12.579 s`, 22 main Java files + 13 test files; 26/26 JUnit tests passed including `TcpLiveDirectMessageDeliveryTest` 1/1)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `3.670 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `4.162 s`, 34 Java files)**.
+   - **Live Two-Client End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55453` loaded with `script/01_schema.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19101`, two simultaneous Swing `UserApp` clients `@live_alice` & `@live_bob`):**
+     - **PASS [Step 1 — Live Delivery Without Refresh]:** With both clients attached, `@live_alice` sent `Tin nhắn 1` from the Swing composer; `@live_bob` immediately received and displayed `Tin nhắn 1` (`1` message, `1` conversation card, `● Online` / `● Đang hoạt động`) with zero manual refresh.
+     - **PASS [Step 2 — Overlap Deduplication]:** Triggering `loadPrivateConversationHistory` on `@live_bob` concurrently while `@live_alice` sent `Tin nhắn 2`, followed by an extra history reload and conversation list refresh, kept strictly `2` messages in order and `1` conversation card (zero duplicates, zero dropped messages).
+     - **PASS [Step 3 — Close Client B -> Offline Send -> Reopen Exactly Once]:** `@live_bob` closed the app; `@live_alice` sent `Tin nhắn 3` while B was offline (`DB_DIRECT_MESSAGE_COUNT_VERIFIED=3`); reopening a fresh `UserApp` for `@live_bob` loaded all `3` messages in exact order with `Tin nhắn 3` appearing **exactly once** even after an additional history reload.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `live_b_received_no_refresh.png` and `live_b_reopened_3_messages.png`.
+   - **Pending Student Checks:** Manual interactive two-client test on Trọng's own local PostgreSQL database (B sees A's message live without refreshing -> B closes app -> A sends another message -> B reopens and reads it exactly once).

@@ -284,6 +284,83 @@ final class ConversationListPanel extends JPanel {
     }
 
     /**
+     * Inserts or updates a direct conversation card when a live TCP message arrives, moving it
+     * to the top without stealing selection from another active conversation (unless the list
+     * was empty and {@code selectIfEmpty} is true). Never creates duplicate cards.
+     */
+    ChatData.Conversation upsertIncomingDirectConversation(ChatData.Conversation incoming, boolean selectIfEmpty) {
+        if (incoming == null || incoming.username() == null || incoming.username().isBlank()) {
+            return null;
+        }
+        this.loading = false;
+        this.loadError = null;
+        if (refreshButton != null) {
+            refreshButton.setEnabled(true);
+        }
+        String clean = incoming.username().strip().replace("@", "");
+        ChatData.Conversation previouslySelected = list.getSelectedValue();
+        boolean hadNoSelection = previouslySelected == null;
+
+        ChatData.Conversation resolved = incoming;
+        int existingIndex = -1;
+        for (int i = 0; i < conversations.size(); i++) {
+            ChatData.Conversation c = conversations.get(i);
+            if (!c.group() && c.username().equalsIgnoreCase(clean)) {
+                existingIndex = i;
+                String resolvedName = (incoming.name() != null && !incoming.name().isBlank()
+                        && !incoming.name().equalsIgnoreCase(clean))
+                        ? incoming.name()
+                        : c.name();
+                resolved = new ChatData.Conversation(
+                        clean,
+                        resolvedName,
+                        DirectMessageTcpClient.DirectConversationPayload.deriveInitial(resolvedName, clean),
+                        c.color(),
+                        incoming.preview(),
+                        (incoming.time() == null || incoming.time().isBlank()) ? c.time() : incoming.time(),
+                        incoming.online() || c.online(),
+                        false,
+                        false,
+                        List.of()
+                );
+                conversations.remove(i);
+                conversations.add(0, resolved);
+                break;
+            }
+        }
+        if (existingIndex < 0) {
+            conversations.add(0, resolved);
+        }
+
+        if (!groupsOnly) {
+            filter(false);
+            if (hadNoSelection && selectIfEmpty) {
+                suppressSelectionEvents = true;
+                try {
+                    list.setSelectedValue(resolved, true);
+                } finally {
+                    suppressSelectionEvents = false;
+                }
+                onSelect.accept(resolved);
+            }
+        }
+        return resolved;
+    }
+
+    String findDirectConversationName(String username) {
+        if (username == null || username.isBlank()) {
+            return null;
+        }
+        String clean = username.strip().replace("@", "");
+        for (ChatData.Conversation c : conversations) {
+            if (!c.group() && c.username().equalsIgnoreCase(clean)) {
+                return c.name();
+            }
+        }
+        return null;
+    }
+
+    /**
      * Ensures a direct conversation card exists for {@code username} (e.g. when starting a new
      * chat with a friend who has no prior persisted messages yet) and selects it.
      */
