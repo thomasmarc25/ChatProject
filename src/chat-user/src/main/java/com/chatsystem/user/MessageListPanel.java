@@ -33,6 +33,8 @@ final class MessageListPanel extends JScrollPane {
     private String highlightedMessageId;
     private int visibleCount, lastWidth;
     private boolean global;
+    private boolean authenticatedDirectMode;
+    private String emptyConversationMessage = "Chưa có cuộc trò chuyện riêng nào. Hãy chọn một người bạn ở mục Bạn bè để bắt đầu nhắn tin.";
     private Runnable onSelectionChanged;
     private Consumer<ChatData.MessageTarget> onJumpToMessage;
 
@@ -59,10 +61,26 @@ final class MessageListPanel extends JScrollPane {
         }
     }
 
+    void setAuthenticatedDirectMode(boolean authenticatedDirectMode) {
+        this.authenticatedDirectMode = authenticatedDirectMode;
+    }
+
     void setAvailableConversations(List<ChatData.Conversation> conversations) {
-        if (conversations != null && !conversations.isEmpty()) {
-            this.availableConversations = conversations;
+        if (conversations != null) {
+            this.availableConversations = List.copyOf(conversations);
         }
+    }
+
+    void showEmptyConversationState(String message) {
+        this.currentConversation = null;
+        this.messages = List.of();
+        this.selectedMessageIds.clear();
+        this.highlightedMessageId = null;
+        if (message != null && !message.isBlank()) {
+            this.emptyConversationMessage = message;
+        }
+        render();
+        notifySelectionChanged();
     }
 
     void setOnSelectionChanged(Runnable listener) {
@@ -147,8 +165,17 @@ final class MessageListPanel extends JScrollPane {
     }
 
     private List<ChatData.Message> resolveMessages(ChatData.Conversation conversation) {
+        if (conversation == null) {
+            return List.of();
+        }
         List<ChatData.Message> live = liveMessagesByConversation.get(conversation.username().toLowerCase(Locale.ROOT));
-        return live != null ? live : ChatData.messages(conversation);
+        if (live != null) {
+            return live;
+        }
+        if (authenticatedDirectMode && !conversation.group()) {
+            return List.of();
+        }
+        return ChatData.messages(conversation);
     }
 
     void filter(String query, boolean allHistory) {
@@ -185,7 +212,7 @@ final class MessageListPanel extends JScrollPane {
 
     int hideSelectedMessages() {
         int count = selectedMessageIds.size();
-        if (count == 0) return 0;
+        if (count == 0 || currentConversation == null) return 0;
         hiddenByConversation
                 .computeIfAbsent(currentConversation.username(), k -> new LinkedHashSet<>())
                 .addAll(selectedMessageIds);
@@ -197,6 +224,7 @@ final class MessageListPanel extends JScrollPane {
     }
 
     void hideAllInCurrentConversation() {
+        if (currentConversation == null) return;
         Set<String> hidden = hiddenByConversation.computeIfAbsent(currentConversation.username(), k -> new LinkedHashSet<>());
         for (ChatData.Message m : messages) {
             hidden.add(m.id());
@@ -260,11 +288,33 @@ final class MessageListPanel extends JScrollPane {
         boolean searchMode = !term.isEmpty();
         boolean isLive = currentConversation != null && hasLiveMessages(currentConversation.username());
 
+        if (currentConversation == null && !global) {
+            visibleCount = 0;
+            JLabel empty = new JLabel(
+                    "<html><div style='text-align:center;width:360px;'>"
+                            + emptyConversationMessage.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                            + "</div></html>",
+                    SwingConstants.CENTER
+            );
+            empty.setForeground(Ui.MUTED);
+            empty.setFont(empty.getFont().deriveFont(14f));
+            JPanel row = new JPanel(new FlowLayout(FlowLayout.CENTER));
+            row.setOpaque(false);
+            row.setBorder(BorderFactory.createEmptyBorder(48, 16, 16, 16));
+            row.add(empty);
+            append(row);
+            transcript.revalidate();
+            transcript.repaint();
+            return;
+        }
+
         JLabel day = new JLabel(
             global && searchMode ? "Kết quả trong toàn bộ lịch sử"
                 : searchMode ? "Kết quả trong cuộc trò chuyện này"
                 : isLive ? "Lịch sử trò chuyện từ máy chủ PostgreSQL"
-                : "Hôm nay"
+                : (authenticatedDirectMode && currentConversation != null && !currentConversation.group())
+                    ? "Trò chuyện riêng (PostgreSQL)"
+                    : "Hôm nay"
         );
         day.setForeground(Ui.MUTED);
         day.setFont(day.getFont().deriveFont(12f));
@@ -286,7 +336,7 @@ final class MessageListPanel extends JScrollPane {
                     }
                 }
             }
-        } else {
+        } else if (currentConversation != null) {
             for (int i = 0; i < messages.size(); i++) {
                 ChatData.Message m = messages.get(i);
                 if (!isHidden(currentConversation.username(), m.id()) && matches(m)) {

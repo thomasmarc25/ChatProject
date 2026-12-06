@@ -3,6 +3,7 @@ package com.chatsystem.user;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.awt.Color;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -50,6 +51,70 @@ public final class DirectMessageTcpClient {
         public ChatData.Message toChatMessage(String viewerUsername) {
             boolean outgoing = senderUsername != null && senderUsername.equalsIgnoreCase(viewerUsername);
             return new ChatData.Message("db-" + id, content, formatDisplayTime(sentAt), outgoing);
+        }
+    }
+
+    public record DirectConversationPayload(
+            long peerUserId,
+            String peerUsername,
+            String peerFullName,
+            long lastMessageId,
+            String lastMessageContent,
+            String lastMessageSentAt,
+            boolean lastMessageOutgoing,
+            boolean online
+    ) {
+        private static final Color[] AVATAR_PALETTE = {
+                Ui.BLUE,
+                new Color(0x7C3AED),
+                new Color(0x0F766E),
+                new Color(0xEA580C),
+                new Color(0x0284C7),
+                new Color(0x4F46E5),
+                new Color(0x059669),
+                new Color(0xDC2626)
+        };
+
+        public ChatData.Conversation toChatConversation() {
+            String safeUsername = peerUsername == null ? "" : peerUsername.strip();
+            String displayName = (peerFullName == null || peerFullName.isBlank()) ? safeUsername : peerFullName.strip();
+            String safeContent = lastMessageContent == null ? "" : lastMessageContent.strip();
+            String preview = safeContent.isEmpty()
+                    ? "Chưa có tin nhắn"
+                    : (lastMessageOutgoing ? "Bạn: " + safeContent : safeContent);
+            return new ChatData.Conversation(
+                    safeUsername,
+                    displayName,
+                    deriveInitial(displayName, safeUsername),
+                    deriveAvatarColor(safeUsername),
+                    preview,
+                    formatDisplayTime(lastMessageSentAt),
+                    online,
+                    false,
+                    false,
+                    List.of()
+            );
+        }
+
+        static String deriveInitial(String displayName, String fallbackUsername) {
+            String source = (displayName != null && !displayName.isBlank()) ? displayName.strip() : fallbackUsername;
+            if (source == null || source.isBlank()) {
+                return "?";
+            }
+            String[] parts = source.split("\\s+");
+            String token = parts[parts.length - 1];
+            if (token.isEmpty()) {
+                token = source;
+            }
+            return token.substring(0, 1).toUpperCase(java.util.Locale.ROOT);
+        }
+
+        static Color deriveAvatarColor(String username) {
+            if (username == null || username.isBlank()) {
+                return Ui.BLUE;
+            }
+            int hash = Math.abs(username.toLowerCase(java.util.Locale.ROOT).hashCode());
+            return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
         }
     }
 
@@ -613,6 +678,39 @@ public final class DirectMessageTcpClient {
         if (arr.isArray()) {
             for (JsonNode item : arr) {
                 result.add(parsePayload(item));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Fetches the authenticated user's persisted 1-to-1 direct conversations from PostgreSQL via TCP.
+     * Ordered newest-activity-first, enriched with live server-side online status.
+     */
+    public List<DirectConversationPayload> fetchDirectConversations() throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "GET_DIRECT_CONVERSATIONS");
+        attachSessionToken(req);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể tải danh sách cuộc trò chuyện từ máy chủ.");
+            throw new IOException(err);
+        }
+        List<DirectConversationPayload> result = new ArrayList<>();
+        JsonNode arr = resp.path("conversations");
+        if (arr.isArray()) {
+            for (JsonNode item : arr) {
+                result.add(new DirectConversationPayload(
+                        item.path("peerUserId").asLong(),
+                        item.path("peerUsername").asText(""),
+                        item.path("peerFullName").asText(""),
+                        item.path("lastMessageId").asLong(),
+                        item.path("lastMessageContent").asText(""),
+                        item.path("lastMessageSentAt").asText(""),
+                        item.path("lastMessageOutgoing").asBoolean(false),
+                        item.path("online").asBoolean(false)
+                ));
             }
         }
         return result;

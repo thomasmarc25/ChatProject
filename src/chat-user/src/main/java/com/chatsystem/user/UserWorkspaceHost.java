@@ -120,11 +120,11 @@ public final class UserWorkspaceHost extends JPanel {
     }
 
     public String getSelectedConversationName() {
-        return chat.current.name();
+        return chat.current != null ? chat.current.name() : "";
     }
 
     public List<String> getSelectedConversationMembers() {
-        return chat.current.members();
+        return chat.current != null ? chat.current.members() : List.of();
     }
 
     public String getDraftText() {

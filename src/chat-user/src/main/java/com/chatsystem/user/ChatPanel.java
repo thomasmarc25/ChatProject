@@ -36,7 +36,10 @@ final class ChatPanel extends JPanel {
     final ConversationListPanel conversationList;
     final UserSessionProfile session;
     final DirectMessageTcpClient tcpClient;
+    private final boolean authenticatedDirectMode;
     private final AtomicLong loadSequence = new AtomicLong(0);
+    private final AtomicLong conversationListLoadSequence = new AtomicLong(0);
+    private volatile boolean directConversationsLoaded;
     boolean showModalErrorOnSendFailure = true;
     ChatData.Conversation current;
     boolean group;
@@ -53,9 +56,17 @@ final class ChatPanel extends JPanel {
         super(new BorderLayout(12, 0));
         this.session = session != null ? session : UserSessionProfile.DEMO_USER;
         this.tcpClient = tcpClient != null ? tcpClient : DirectMessageTcpClient.fromEnvironment();
-        List<ChatData.Conversation> userConversations = ChatData.conversationsFor(this.session.username());
-        this.current = userConversations.get(0);
-        this.messages.setAvailableConversations(userConversations);
+        this.authenticatedDirectMode = this.tcpClient.isAuthenticated();
+        this.messages.setAuthenticatedDirectMode(this.authenticatedDirectMode);
+        List<ChatData.Conversation> previewConversations = ChatData.conversationsFor(this.session.username());
+        List<ChatData.Conversation> groupPreviewConversations = previewConversations.stream()
+                .filter(ChatData.Conversation::group)
+                .toList();
+        List<ChatData.Conversation> initialConversations = this.authenticatedDirectMode
+                ? List.of()
+                : previewConversations;
+        this.current = initialConversations.isEmpty() ? null : initialConversations.get(0);
+        this.messages.setAvailableConversations(initialConversations);
 
         setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
         setBackground(Ui.BG);
@@ -168,11 +179,74 @@ final class ChatPanel extends JPanel {
         messages.setOnSelectionChanged(this::updateSelectionBar);
         messages.setOnJumpToMessage(this::jumpToMessage);
 
-        conversationList = new ConversationListPanel(userConversations, this::applyConversation);
+        conversationList = this.authenticatedDirectMode
+                ? new ConversationListPanel(
+                        initialConversations,
+                        true,
+                        groupPreviewConversations,
+                        this::applyConversation,
+                        this::refreshDirectConversations
+                )
+                : new ConversationListPanel(initialConversations, this::applyConversation);
         add(conversationList, BorderLayout.WEST);
         add(conversation);
         applyConversation(current);
         updateSelectionBar();
+        if (this.authenticatedDirectMode) {
+            refreshDirectConversations();
+        }
+    }
+
+    boolean isDirectConversationsLoaded() {
+        return directConversationsLoaded;
+    }
+
+    /**
+     * Loads the authenticated user's persisted 1-to-1 direct conversations from PostgreSQL
+     * via the TCP server ({@code GET_DIRECT_CONVERSATIONS}), replacing any mock direct list.
+     */
+    void refreshDirectConversations() {
+        if (!authenticatedDirectMode) {
+            return;
+        }
+        final long reqId = conversationListLoadSequence.incrementAndGet();
+        directConversationsLoaded = false;
+        conversationList.setLoadingState();
+
+        new SwingWorker<List<DirectMessageTcpClient.DirectConversationPayload>, Void>() {
+            @Override
+            protected List<DirectMessageTcpClient.DirectConversationPayload> doInBackground() throws Exception {
+                return tcpClient.fetchDirectConversations();
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != conversationListLoadSequence.get()) {
+                    return;
+                }
+                try {
+                    List<DirectMessageTcpClient.DirectConversationPayload> payloads = get();
+                    List<ChatData.Conversation> mapped = new ArrayList<>(payloads.size());
+                    for (DirectMessageTcpClient.DirectConversationPayload payload : payloads) {
+                        mapped.add(payload.toChatConversation());
+                    }
+                    messages.setAvailableConversations(mapped);
+                    conversationList.setDirectConversations(mapped);
+                    directConversationsLoaded = true;
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    conversationList.setLoadError("Yêu cầu tải danh sách cuộc trò chuyện bị gián đoạn.");
+                    directConversationsLoaded = true;
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = cause.getMessage();
+                    conversationList.setLoadError((msg == null || msg.isBlank())
+                            ? "Không thể tải danh sách cuộc trò chuyện từ máy chủ."
+                            : msg);
+                    directConversationsLoaded = true;
+                }
+            }
+        }.execute();
     }
 
     /**
@@ -183,7 +257,11 @@ final class ChatPanel extends JPanel {
      * - For group conversations: keeps the existing Version 1 preview dialog.
      */
     void handleSendButton() {
-        if (group || current == null) {
+        if (current == null) {
+            setSendStatus("Chưa có cuộc trò chuyện nào được chọn.", Ui.MUTED);
+            return;
+        }
+        if (group) {
             Ui.demo(this);
             return;
         }
@@ -218,7 +296,8 @@ final class ChatPanel extends JPanel {
                     composer.setText("");
                     boolean hadLive = messages.hasLiveMessages(receiverUsername);
                     messages.appendLiveMessage(receiverUsername, savedMsg);
-                    conversationList.updatePreview(receiverUsername, savedMsg.text(), savedMsg.time());
+                    String previewText = authenticatedDirectMode ? "Bạn: " + savedMsg.text() : savedMsg.text();
+                    conversationList.updatePreview(receiverUsername, previewText, savedMsg.time());
                     setSendStatus("Đã gửi và lưu tin nhắn thành công lúc " + savedMsg.time() + " (ID #" + saved.id() + ").", Ui.SUCCESS);
 
                     if (!hadLive) {
@@ -284,7 +363,10 @@ final class ChatPanel extends JPanel {
                     messages.setLiveMessages(peerUsername, mapped);
                     if (!mapped.isEmpty()) {
                         ChatData.Message latest = mapped.get(mapped.size() - 1);
-                        conversationList.updatePreview(peerUsername, latest.text(), latest.time());
+                        String previewText = (authenticatedDirectMode && latest.outgoing())
+                                ? "Bạn: " + latest.text()
+                                : latest.text();
+                        conversationList.updatePreview(peerUsername, previewText, latest.time());
                     }
                 } catch (Exception ignored) {
                     // Server is not running (e.g. offline UI preview / PreviewCapture): keep Version 1 mock fixtures.
@@ -351,17 +433,48 @@ final class ChatPanel extends JPanel {
     void selectConversationByTarget(String usernameOrName) {
         if (usernameOrName == null || usernameOrName.isBlank()) return;
         String clean = usernameOrName.strip().replace("@", "").toLowerCase(Locale.ROOT);
-        conversationList.selectByUsernameOrName(clean);
+        if (!conversationList.selectByUsernameOrName(clean) && authenticatedDirectMode) {
+            ChatData.Conversation opened = conversationList.ensureDirectConversation(
+                    clean,
+                    ChatData.fullNameForUsername(clean)
+            );
+            if (opened != null) {
+                messages.setAvailableConversations(conversationList.conversations());
+            }
+        }
     }
 
     void showGroups() { conversationList.groupsOnly(true); }
 
     private void applyConversation(ChatData.Conversation conversation) {
-        boolean sameThread = conversation != null
-                && current != null
+        if (conversation == null) {
+            current = null;
+            group = false;
+            title.setText("Chưa có cuộc trò chuyện");
+            avatar.setIcon(new AvatarIcon("?", Ui.MUTED, 46));
+            status.setText("● Chưa chọn cuộc trò chuyện");
+            status.setForeground(Ui.MUTED);
+            search.setText("");
+            searchSummary.setVisible(false);
+            setSendStatus("", Ui.MUTED);
+            composer.setEnabled(false);
+            sendButton.setEnabled(false);
+            messages.showEmptyConversationState(
+                    "Bạn chưa có cuộc trò chuyện riêng nào. Hãy chọn một người bạn ở mục Bạn bè để bắt đầu nhắn tin."
+            );
+            return;
+        }
+        composer.setEnabled(true);
+        sendButton.setEnabled(true);
+        boolean sameThread = current != null
                 && conversation.username().equalsIgnoreCase(current.username())
                 && conversation.name().equals(title.getText());
         if (sameThread) {
+            current = conversation;
+            status.setText(conversation.encrypted() ? "● E2EE · " + conversation.members().size() + " thành viên · Dữ liệu mẫu"
+                    : conversation.group() ? "● " + conversation.members().size() + " thành viên"
+                    : conversation.online() ? "● Đang hoạt động" : "● Ngoại tuyến");
+            status.setForeground(conversation.online() ? Ui.SUCCESS : Ui.MUTED);
             if (!conversation.group()) {
                 loadPrivateConversationHistory(conversation);
             }
@@ -408,7 +521,7 @@ final class ChatPanel extends JPanel {
         searchBar.setVisible(false);
         searchSummary.setVisible(false);
 
-        if (!current.username().equalsIgnoreCase(target.conversationUsername())) {
+        if (current == null || !current.username().equalsIgnoreCase(target.conversationUsername())) {
             conversationList.groupsOnly(false);
             selectConversationByTarget(target.conversationUsername());
         }
@@ -419,6 +532,15 @@ final class ChatPanel extends JPanel {
     }
 
     private void showDetails(JButton anchor) {
+        if (current == null) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Chưa có cuộc trò chuyện nào được chọn.",
+                    "Chi tiết cuộc trò chuyện",
+                    JOptionPane.INFORMATION_MESSAGE
+            );
+            return;
+        }
         JPopupMenu menu = new JPopupMenu();
         if (group) item(menu, "Quản lý nhóm / Thành viên / Mã hóa", () -> openDialog("group"));
         else item(menu, "Thông tin người dùng", () -> JOptionPane.showMessageDialog(this,
@@ -467,9 +589,11 @@ final class ChatPanel extends JPanel {
             Ui.field(p, 3, "", Ui.button("Đưa vào ô soạn tin", () -> { composer.setText(suggestion.getText()); d.dispose(); }));
             Ui.field(p, 4, "Lưu ý", new JLabel("Mẫu tĩnh; chưa kết nối LLM, không gửi dữ liệu."));
         } else if (type.equals("spam")) {
-            boolean isSampleSpamThread = ChatData.SAMPLE_SPAM_REPORTED_USERNAME.equals(current.username());
+            String targetUsername = current != null ? current.username() : "";
+            String targetName = current != null ? current.name() : "(Chưa chọn)";
+            boolean isSampleSpamThread = ChatData.SAMPLE_SPAM_REPORTED_USERNAME.equals(targetUsername);
             Ui.field(p, 0, "Người báo cáo", new JLabel(session.displayLabel()));
-            Ui.field(p, 1, "Người bị báo cáo", new JLabel(current.name() + " (@" + current.username() + ")"));
+            Ui.field(p, 1, "Người bị báo cáo", new JLabel(targetName + " (@" + targetUsername + ")"));
             JComboBox<String> reasonBox = new JComboBox<>(new String[]{"Tin nhắn quảng cáo", "Lừa đảo", "Quấy rối", "Khác"});
             if (isSampleSpamThread) reasonBox.setSelectedItem("Lừa đảo");
             Ui.field(p, 2, "Lý do", reasonBox);
@@ -481,7 +605,7 @@ final class ChatPanel extends JPanel {
             Ui.field(p, 3, "Mô tả & Bản chụp", new JScrollPane(desc));
             Ui.field(p, 4, "", Ui.primaryButton("Gửi báo cáo", () -> Ui.demo(d)));
         } else {
-            boolean createMode = type.equals("create");
+            boolean createMode = type.equals("create") || current == null;
             JTextField name = Ui.input("Tên nhóm");
             name.setText(createMode ? "" : current.name());
             Ui.field(p, 0, "Tên nhóm", name);
@@ -531,7 +655,7 @@ final class ChatPanel extends JPanel {
     }
 
     private String[] buildGroupMemberItems(boolean createMode, String initialMemberUsername) {
-        if (!createMode && !current.members().isEmpty()) {
+        if (!createMode && current != null && !current.members().isEmpty()) {
             return current.members().toArray(new String[0]);
         }
         List<String> items = new ArrayList<>();

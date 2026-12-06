@@ -24,6 +24,17 @@ public class DirectMessageRepository {
     public record UserRecord(long id, String username, String fullName, boolean locked) {
     }
 
+    public record DirectConversationRow(
+            long peerUserId,
+            String peerUsername,
+            String peerFullName,
+            long lastMessageId,
+            String lastMessageContent,
+            String lastMessageSentAt,
+            boolean lastMessageOutgoing
+    ) {
+    }
+
     private final JdbcTemplate jdbcTemplate;
 
     public DirectMessageRepository(JdbcTemplate jdbcTemplate) {
@@ -144,6 +155,56 @@ public class DirectMessageRepository {
                 viewerId,
                 peerId,
                 peerId,
+                viewerId
+        );
+    }
+
+    public List<DirectConversationRow> findDirectConversationsForUser(long viewerId) {
+        return jdbcTemplate.query(
+                """
+                SELECT latest.peer_user_id,
+                       latest.peer_username,
+                       latest.peer_full_name,
+                       latest.last_message_id,
+                       latest.last_message_content,
+                       latest.last_message_sent_at,
+                       latest.last_message_outgoing
+                FROM (
+                    SELECT DISTINCT ON (peer.id)
+                           peer.id            AS peer_user_id,
+                           peer.username      AS peer_username,
+                           peer.full_name     AS peer_full_name,
+                           dm.id              AS last_message_id,
+                           dm.content         AS last_message_content,
+                           dm.sent_at         AS last_message_sent_at,
+                           (dm.sender_id = ?) AS last_message_outgoing
+                    FROM direct_messages dm
+                    JOIN users peer
+                      ON peer.id = CASE WHEN dm.sender_id = ? THEN dm.receiver_id ELSE dm.sender_id END
+                    LEFT JOIN direct_message_hidden dmh
+                           ON dmh.message_id = dm.id
+                          AND dmh.user_id = ?
+                    WHERE (dm.sender_id = ? OR dm.receiver_id = ?)
+                      AND dmh.message_id IS NULL
+                      AND peer.deleted_at IS NULL
+                    ORDER BY peer.id, dm.sent_at DESC, dm.id DESC
+                ) latest
+                ORDER BY latest.last_message_sent_at DESC, latest.last_message_id DESC
+                """,
+                (rs, rowNum) -> new DirectConversationRow(
+                        rs.getLong("peer_user_id"),
+                        rs.getString("peer_username"),
+                        rs.getString("peer_full_name"),
+                        rs.getLong("last_message_id"),
+                        rs.getString("last_message_content"),
+                        formatTimestamp(rs.getObject("last_message_sent_at", OffsetDateTime.class),
+                                rs.getTimestamp("last_message_sent_at")),
+                        rs.getBoolean("last_message_outgoing")
+                ),
+                viewerId,
+                viewerId,
+                viewerId,
+                viewerId,
                 viewerId
         );
     }

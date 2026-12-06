@@ -10,92 +10,276 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
-/** Searchable middle column of conversation cards. */
+/**
+ * Searchable middle column of conversation cards.
+ * In authenticated mode, displays the signed-in user's real persisted 1-to-1 direct conversations
+ * loaded from the TCP server (with a proper Vietnamese empty state when the account has no messages),
+ * while preserving group-chat preview items under "Nhóm chat" and offline preview fixtures.
+ */
 final class ConversationListPanel extends JPanel {
+    private static final String CARD_LIST = "LIST";
+    private static final String CARD_EMPTY = "EMPTY";
+
     final JTextField search = Ui.input("Tìm cuộc trò chuyện...");
     final JList<ChatData.Conversation> list = new JList<>() {
         public boolean getScrollableTracksViewportWidth() { return true; }
     };
+    final JLabel emptyTitleLabel = new JLabel("", SwingConstants.CENTER);
+    final JLabel emptySubtitleLabel = new JLabel("", SwingConstants.CENTER);
+    final JButton refreshButton;
+
     private final DefaultListModel<ChatData.Conversation> model = new DefaultListModel<>();
     private final List<ChatData.Conversation> conversations;
+    private final List<ChatData.Conversation> groupConversations;
+    private final boolean authenticatedDirectMode;
     private final Consumer<ChatData.Conversation> onSelect;
+    private final CardLayout centerCards = new CardLayout();
+    private final JPanel centerPanel = new JPanel(centerCards);
     private boolean groupsOnly;
+    private boolean loading;
+    private String loadError;
+    private boolean showingEmptyState;
+    private boolean suppressSelectionEvents;
 
     ConversationListPanel(Consumer<ChatData.Conversation> onSelect) {
-        this(ChatData.CONVERSATIONS, onSelect);
+        this(ChatData.CONVERSATIONS, false, List.of(), onSelect, null);
     }
 
     ConversationListPanel(List<ChatData.Conversation> initialConversations, Consumer<ChatData.Conversation> onSelect) {
+        this(initialConversations, false, List.of(), onSelect, null);
+    }
+
+    ConversationListPanel(
+            List<ChatData.Conversation> initialConversations,
+            boolean authenticatedDirectMode,
+            List<ChatData.Conversation> groupPreviewConversations,
+            Consumer<ChatData.Conversation> onSelect,
+            Runnable onRefresh
+    ) {
         super(new BorderLayout(0, 14));
-        this.conversations = new ArrayList<>(
-                initialConversations == null || initialConversations.isEmpty()
-                        ? ChatData.CONVERSATIONS
-                        : initialConversations
-        );
+        this.authenticatedDirectMode = authenticatedDirectMode;
+        if (authenticatedDirectMode) {
+            this.conversations = new ArrayList<>(initialConversations == null ? List.of() : initialConversations);
+            this.groupConversations = new ArrayList<>(groupPreviewConversations == null ? List.of() : groupPreviewConversations);
+        } else {
+            this.conversations = new ArrayList<>(
+                    initialConversations == null || initialConversations.isEmpty()
+                            ? ChatData.CONVERSATIONS
+                            : initialConversations
+            );
+            this.groupConversations = List.of();
+        }
         this.onSelect = onSelect;
         setBackground(Ui.BG);
         setPreferredSize(new Dimension(295, 0));
         setMinimumSize(new Dimension(245, 0));
-        JPanel heading = new JPanel(new BorderLayout(0, 14));
+
+        JPanel heading = new JPanel(new BorderLayout(0, 12));
         heading.setOpaque(false);
-        JPanel titles = new JPanel(new GridLayout(0, 1, 0, 6));
-        titles.setOpaque(false);
+        JPanel titleHeader = new JPanel(new BorderLayout(0, 4));
+        titleHeader.setOpaque(false);
+        JPanel titleBar = new JPanel(new BorderLayout(8, 0));
+        titleBar.setOpaque(false);
         JLabel title = new JLabel("Trò chuyện");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 24));
-        JLabel subtitle = new JLabel("Danh sách cuộc trò chuyện");
+        titleBar.add(title, BorderLayout.CENTER);
+
+        if (onRefresh != null) {
+            refreshButton = new JButton("Làm mới");
+            refreshButton.putClientProperty("JButton.minimumWidth", 0);
+            refreshButton.setMargin(new Insets(4, 10, 4, 10));
+            refreshButton.setPreferredSize(new Dimension(refreshButton.getPreferredSize().width + 12, 32));
+            refreshButton.addActionListener(e -> onRefresh.run());
+            JPanel btnWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 2));
+            btnWrap.setOpaque(false);
+            btnWrap.add(refreshButton);
+            titleBar.add(btnWrap, BorderLayout.EAST);
+        } else {
+            refreshButton = null;
+        }
+
+        JLabel subtitle = new JLabel(authenticatedDirectMode
+                ? "Cuộc trò chuyện riêng từ máy chủ"
+                : "Danh sách cuộc trò chuyện");
         subtitle.setForeground(Ui.MUTED);
-        titles.add(title); titles.add(subtitle);
-        heading.add(titles, BorderLayout.NORTH);
+        titleHeader.add(titleBar, BorderLayout.NORTH);
+        titleHeader.add(subtitle, BorderLayout.SOUTH);
+
+        heading.add(titleHeader, BorderLayout.NORTH);
         search.setPreferredSize(new Dimension(0, 44));
         heading.add(search, BorderLayout.SOUTH);
         add(heading, BorderLayout.NORTH);
+
         list.setModel(model);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setFixedCellHeight(96);
         list.setCellRenderer(new ConversationRenderer());
         list.addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting() && list.getSelectedValue() != null) onSelect.accept(list.getSelectedValue());
+            if (!suppressSelectionEvents && !e.getValueIsAdjusting() && list.getSelectedValue() != null) {
+                onSelect.accept(list.getSelectedValue());
+            }
         });
+
         JScrollPane scroll = new JScrollPane(list);
         scroll.setBorder(BorderFactory.createLineBorder(Ui.BORDER));
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        add(scroll);
+
+        JPanel emptyPanel = buildEmptyStatePanel();
+        centerPanel.setOpaque(false);
+        centerPanel.add(scroll, CARD_LIST);
+        centerPanel.add(emptyPanel, CARD_EMPTY);
+        add(centerPanel, BorderLayout.CENTER);
+
         search.getDocument().addDocumentListener(new DocumentListener() {
-            public void insertUpdate(DocumentEvent e) { filter(); }
-            public void removeUpdate(DocumentEvent e) { filter(); }
-            public void changedUpdate(DocumentEvent e) { filter(); }
+            public void insertUpdate(DocumentEvent e) { filter(false); }
+            public void removeUpdate(DocumentEvent e) { filter(false); }
+            public void changedUpdate(DocumentEvent e) { filter(false); }
         });
-        filter();
+        filter(false);
+    }
+
+    private JPanel buildEmptyStatePanel() {
+        JPanel card = new JPanel(new GridBagLayout());
+        card.setBackground(Color.WHITE);
+        card.setBorder(BorderFactory.createLineBorder(Ui.BORDER));
+
+        JPanel stack = new JPanel();
+        stack.setOpaque(false);
+        stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
+        stack.setBorder(BorderFactory.createEmptyBorder(24, 18, 24, 18));
+
+        emptyTitleLabel.setFont(emptyTitleLabel.getFont().deriveFont(Font.BOLD, 15f));
+        emptyTitleLabel.setForeground(Ui.TEXT);
+        emptyTitleLabel.setAlignmentX(CENTER_ALIGNMENT);
+
+        emptySubtitleLabel.setFont(emptySubtitleLabel.getFont().deriveFont(12.5f));
+        emptySubtitleLabel.setForeground(Ui.MUTED);
+        emptySubtitleLabel.setAlignmentX(CENTER_ALIGNMENT);
+
+        stack.add(emptyTitleLabel);
+        stack.add(Box.createVerticalStrut(8));
+        stack.add(emptySubtitleLabel);
+        card.add(stack);
+        return card;
     }
 
     List<ChatData.Conversation> conversations() {
-        return Collections.unmodifiableList(conversations);
+        return Collections.unmodifiableList(activeSourceList());
+    }
+
+    boolean isShowingEmptyState() {
+        return showingEmptyState;
+    }
+
+    void setLoadingState() {
+        this.loading = true;
+        this.loadError = null;
+        if (refreshButton != null) {
+            refreshButton.setEnabled(false);
+        }
+        if (conversations.isEmpty() && !groupsOnly) {
+            showEmptyCard(
+                    "Đang tải cuộc trò chuyện...",
+                    "Đang lấy danh sách tin nhắn riêng từ máy chủ TCP."
+            );
+        }
+    }
+
+    void setLoadError(String message) {
+        this.loading = false;
+        this.loadError = (message == null || message.isBlank())
+                ? "Không thể kết nối máy chủ để tải danh sách cuộc trò chuyện."
+                : message;
+        if (refreshButton != null) {
+            refreshButton.setEnabled(true);
+        }
+        filter(false);
+    }
+
+    /**
+     * Replaces the authenticated user's direct-conversation list with the authoritative
+     * server-loaded conversations (newest activity first). Preserves selection when possible,
+     * or triggers {@code onSelect.accept(null)} when the list is empty.
+     */
+    void setDirectConversations(List<ChatData.Conversation> serverDirectConversations) {
+        this.loading = false;
+        this.loadError = null;
+        if (refreshButton != null) {
+            refreshButton.setEnabled(true);
+        }
+        conversations.clear();
+        if (serverDirectConversations != null) {
+            conversations.addAll(serverDirectConversations);
+        }
+        filter(true);
+    }
+
+    /**
+     * Ensures a direct conversation card exists for {@code username} (e.g. when starting a new
+     * chat with a friend who has no prior persisted messages yet) and selects it.
+     */
+    ChatData.Conversation ensureDirectConversation(String username, String fullName) {
+        if (username == null || username.isBlank()) {
+            return null;
+        }
+        String clean = username.strip().replace("@", "");
+        for (int i = 0; i < conversations.size(); i++) {
+            ChatData.Conversation c = conversations.get(i);
+            if (!c.group() && c.username().equalsIgnoreCase(clean)) {
+                select(i);
+                return c;
+            }
+        }
+        String displayName = (fullName == null || fullName.isBlank()) ? clean : fullName.strip();
+        ChatData.Conversation created = new ChatData.Conversation(
+                clean,
+                displayName,
+                DirectMessageTcpClient.DirectConversationPayload.deriveInitial(displayName, clean),
+                DirectMessageTcpClient.DirectConversationPayload.deriveAvatarColor(clean),
+                "Chưa có tin nhắn",
+                "",
+                false,
+                false,
+                false,
+                List.of()
+        );
+        conversations.add(0, created);
+        groupsOnly = false;
+        search.setText("");
+        filter(true);
+        list.setSelectedValue(created, true);
+        return created;
     }
 
     void groupsOnly(boolean value) {
-        if (groupsOnly == value && model.getSize() > 0) {
+        if (groupsOnly == value && !loading) {
             return;
         }
         groupsOnly = value;
-        filter();
+        filter(true);
     }
 
     void select(int index) {
-        if (index < 0 || index >= conversations.size()) {
+        List<ChatData.Conversation> source = activeSourceList();
+        if (index < 0 || index >= source.size()) {
             return;
         }
-        groupsOnly = false;
+        if (!authenticatedDirectMode) {
+            groupsOnly = false;
+        }
         search.setText("");
-        filter();
-        list.setSelectedValue(conversations.get(index), true);
+        filter(false);
+        ChatData.Conversation target = activeSourceList().get(index);
+        list.setSelectedValue(target, true);
     }
 
     boolean selectByUsernameOrName(String cleanTarget) {
         if (cleanTarget == null || cleanTarget.isBlank()) {
             return false;
         }
-        for (int i = 0; i < conversations.size(); i++) {
-            ChatData.Conversation c = conversations.get(i);
+        List<ChatData.Conversation> source = activeSourceList();
+        for (int i = 0; i < source.size(); i++) {
+            ChatData.Conversation c = source.get(i);
             if (c.username().equalsIgnoreCase(cleanTarget)
                     || c.name().toLowerCase(Locale.ROOT).contains(cleanTarget)) {
                 select(i);
@@ -115,13 +299,19 @@ final class ConversationListPanel extends JPanel {
             if (c.username().equalsIgnoreCase(conversationUsername)) {
                 String nextPreview = preview == null ? c.preview() : preview;
                 String nextTime = (time == null || time.isBlank()) ? c.time() : time;
-                if (nextPreview.equals(c.preview()) && nextTime.equals(c.time())) {
+                if (nextPreview.equals(c.preview()) && nextTime.equals(c.time()) && (!authenticatedDirectMode || i == 0)) {
                     return;
                 }
                 ChatData.Conversation updated = new ChatData.Conversation(
                         c.username(), c.name(), c.initials(), c.color(),
                         nextPreview, nextTime, c.online(), c.group(), c.encrypted(), c.groupMembers()
                 );
+                if (authenticatedDirectMode && !c.group() && i > 0) {
+                    conversations.remove(i);
+                    conversations.add(0, updated);
+                    filter(false);
+                    return;
+                }
                 conversations.set(i, updated);
                 for (int m = 0; m < model.getSize(); m++) {
                     if (model.getElementAt(m).username().equalsIgnoreCase(conversationUsername)) {
@@ -135,22 +325,101 @@ final class ConversationListPanel extends JPanel {
         }
     }
 
-    private void filter() {
+    private List<ChatData.Conversation> activeSourceList() {
+        if (authenticatedDirectMode && groupsOnly) {
+            return groupConversations;
+        }
+        return conversations;
+    }
+
+    private void filter(boolean notifyEmptyOrReselected) {
         ChatData.Conversation selected = list.getSelectedValue();
         String selectedUsername = selected != null ? selected.username() : null;
         String term = search.getText().strip().toLowerCase(Locale.ROOT);
-        model.clear();
-        ChatData.Conversation toReselect = null;
-        for (var c : conversations) {
-            if ((!groupsOnly || c.group()) && c.name().toLowerCase(Locale.ROOT).contains(term)) {
-                model.addElement(c);
-                if (selectedUsername != null && c.username().equalsIgnoreCase(selectedUsername)) {
-                    toReselect = c;
+
+        suppressSelectionEvents = true;
+        ChatData.Conversation nextSelected = null;
+        try {
+            model.clear();
+            List<ChatData.Conversation> source = activeSourceList();
+            ChatData.Conversation toReselect = null;
+            for (var c : source) {
+                boolean groupFilterOk = authenticatedDirectMode || !groupsOnly || c.group();
+                boolean searchOk = term.isEmpty()
+                        || c.name().toLowerCase(Locale.ROOT).contains(term)
+                        || c.username().toLowerCase(Locale.ROOT).contains(term);
+                if (groupFilterOk && searchOk) {
+                    model.addElement(c);
+                    if (selectedUsername != null && c.username().equalsIgnoreCase(selectedUsername)) {
+                        toReselect = c;
+                    }
                 }
             }
+            if (toReselect != null) {
+                list.setSelectedValue(toReselect, true);
+                nextSelected = toReselect;
+            } else if (!model.isEmpty()) {
+                list.setSelectedIndex(0);
+                nextSelected = model.getElementAt(0);
+            } else {
+                list.clearSelection();
+            }
+        } finally {
+            suppressSelectionEvents = false;
         }
-        if (toReselect != null) list.setSelectedValue(toReselect, true);
-        else if (!model.isEmpty()) list.setSelectedIndex(0);
+
+        if (model.isEmpty()) {
+            if (loading && !groupsOnly) {
+                showEmptyCard(
+                        "Đang tải cuộc trò chuyện...",
+                        "Đang lấy danh sách tin nhắn riêng từ máy chủ TCP."
+                );
+            } else if (loadError != null && !groupsOnly && conversations.isEmpty()) {
+                showEmptyCard("Không thể tải danh sách", loadError);
+            } else if (!term.isEmpty()) {
+                showEmptyCard(
+                        "Không tìm thấy cuộc trò chuyện",
+                        "Thử tìm bằng tên hiển thị hoặc tên đăng nhập khác."
+                );
+            } else if (groupsOnly) {
+                showEmptyCard(
+                        "Chưa có nhóm chat nào",
+                        "Nhấn + Tạo nhóm để tạo cuộc trò chuyện nhóm mới."
+                );
+            } else {
+                showEmptyCard(
+                        "Chưa có cuộc trò chuyện nào",
+                        "Bạn chưa có tin nhắn riêng nào. Chọn một người bạn ở mục Bạn bè để bắt đầu trò chuyện."
+                );
+            }
+            if (notifyEmptyOrReselected) {
+                onSelect.accept(null);
+            }
+        } else {
+            showingEmptyState = false;
+            centerCards.show(centerPanel, CARD_LIST);
+            if (notifyEmptyOrReselected && nextSelected != null) {
+                onSelect.accept(nextSelected);
+            } else if (nextSelected != null && (selected == null || !nextSelected.username().equalsIgnoreCase(selectedUsername))) {
+                onSelect.accept(nextSelected);
+            }
+        }
+    }
+
+    private void showEmptyCard(String titleText, String subtitleText) {
+        showingEmptyState = true;
+        emptyTitleLabel.setText("<html><div style='text-align:center;width:210px;'>"
+                + escapeHtml(titleText) + "</div></html>");
+        emptySubtitleLabel.setText("<html><div style='text-align:center;width:210px;'>"
+                + escapeHtml(subtitleText) + "</div></html>");
+        centerCards.show(centerPanel, CARD_EMPTY);
+        centerPanel.revalidate();
+        centerPanel.repaint();
+    }
+
+    private static String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private static final class ConversationRenderer extends JPanel implements ListCellRenderer<ChatData.Conversation> {

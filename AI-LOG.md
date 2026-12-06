@@ -2888,3 +2888,55 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `forgot_password_mail_fail.png`, `forgot_password_success.png`, and `forgot_password_dialog.png` (refined label wrap width to `330px` and dialog size to `680x420` after initial visual inspection).
    - **Pending Student Checks:** Manual Windows test with Trọng's own runtime SMTP configuration (`CHAT_SMTP_*`) to confirm a real email arrives in an actual test mailbox / personal inbox.
+
+
+---
+
+## Entry 39 — Authenticated Direct-Conversation List Loaded via TCP Server from PostgreSQL (Prompt 10)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 10 received: `2026-12-06 16:33:50 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-06 16:34:03 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 10 (2026-12-06 16:33:50 +07:00) — Verbatim:**
+     ```text
+     Replace the mock direct-conversation list with conversations belonging to the authenticated user, loaded from the TCP server. Reuse persisted direct messages and the existing list UI. Verify that two accounts see their respective conversations after restarting the app and that an account with no messages gets a proper empty state.
+     ```
+4. **Purpose:**
+   - Replace the mock direct-conversation list for authenticated Swing sessions with real 1-to-1 direct conversations queried from PostgreSQL `direct_messages` (respecting `direct_message_hidden` and live `PresenceService` status) via a new authenticated TCP command (`GET_DIRECT_CONVERSATIONS` -> `GET_DIRECT_CONVERSATIONS_RESULT`), reusing the existing `ConversationListPanel` / `ChatPanel` UI and displaying a proper Vietnamese empty state when an authenticated account has no direct messages, while preserving offline UI preview compatibility (`PreviewCapture`), group-chat preview items, and Admin/User entry points.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/dto/DirectConversationDto.java`: typed summary record for one 1-to-1 direct conversation (`peerUserId`, `peerUsername`, `peerFullName`, `lastMessageId`, `lastMessageContent`, `lastMessageSentAt`, `lastMessageOutgoing`, `online`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/DirectMessageRepository.java`: added `DirectConversationRow` and `findDirectConversationsForUser(long viewerId)` querying PostgreSQL `direct_messages` joined with active `users` and left-joined with `direct_message_hidden` via `DISTINCT ON (peer.id)` ordered newest-activity-first (`last_message_sent_at DESC, last_message_id DESC`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/DirectMessageService.java`: injected `PresenceService` and added transactional read-only `getDirectConversations(long viewerId)` enriching each conversation with live `PresenceService.isOnlineByUsername(...)`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `GET_DIRECT_CONVERSATIONS` -> `GET_DIRECT_CONVERSATIONS_RESULT` requiring an authenticated session (`authService.requireAuthenticatedUser(...)`) and rejecting cross-user targeting (`rejectCrossUserTargeting(...)`).
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/DirectConversationServiceTest.java` (2 JUnit 5 tests) and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpDirectConversationsTest.java` (1 JUnit 5 test verifying `UNAUTHENTICATED`, `FORBIDDEN`, and authenticated `GET_DIRECT_CONVERSATIONS_RESULT`).
+   - **User Swing client (`src/chat-user/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `DirectConversationPayload` (with `toChatConversation()`, Vietnamese initial derivation, and deterministic avatar colors) and `fetchDirectConversations()` (`GET_DIRECT_CONVERSATIONS`).
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/ConversationListPanel.java`: added `authenticatedDirectMode` loading only real server direct conversations in `"Tin nhắn"` (no mock fallback), `CardLayout` switching between the conversation `JList` and a Vietnamese empty-state card (`"Chưa có cuộc trò chuyện nào"` / search empty / loading / error states), `"Làm mới"` refresh button, `setDirectConversations(...)`, `ensureDirectConversation(...)` (for starting a new direct chat with a friend who has no messages yet), and moving newly messaged threads to the top while preserving group-chat preview items under `"Nhóm chat"` and offline preview mode.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/MessageListPanel.java`: added `authenticatedDirectMode` (never falls back to mock direct messages for authenticated accounts), `showEmptyConversationState(String)` rendering a clean Vietnamese empty conversation state, and null-safe guards when `currentConversation == null`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/ChatPanel.java` & `UserWorkspaceHost.java`: initialized authenticated `ChatPanel` with server-loaded direct conversations via `refreshDirectConversations()` (`SwingWorker`), handled `current == null` safely across header/composer/dialogs/search, disabled composer & send button when no conversation is selected, and preserved unauthenticated `PreviewCapture` behavior.
+   - **Updated `AI-LOG.md` (`Entry 39`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing with two real accounts and one empty account against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `e2e_alice_conversations.png`, `e2e_bob_conversations.png`, and `e2e_empty_conversations.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `15.560 s`, 22 main Java files + 12 test files; 23/23 JUnit tests passed including `DirectConversationServiceTest` 2/2 and `TcpDirectConversationsTest` 1/1)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.827 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `4.987 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55451` loaded with `script/01_schema.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19099`, fresh restarted Swing `UserApp` windows):**
+     - **SETUP:** Registered 4 dedicated test accounts (`@conv_alice`, `@conv_bob`, `@conv_charlie`, `@conv_empty`), created friendships `(conv_alice, conv_bob)` and `(conv_bob, conv_charlie)`, persisted real direct messages (`conv_alice` -> `conv_bob` offline, `conv_bob` -> `conv_alice`, `conv_bob` -> `conv_charlie`), and logged both accounts out.
+     - **PASS [Account 1 Restart — `@conv_alice`]:** Fresh `UserApp` loaded exactly 1 direct conversation (`@conv_bob`, no mock users/groups, no `@conv_charlie`) and 2 persisted PostgreSQL messages.
+     - **PASS [Account 2 Restart — `@conv_bob`]:** Fresh `UserApp` loaded exactly 2 direct conversations ordered newest-first (`@conv_charlie`, then `@conv_alice`) with `"Bạn: ..."` previews and persisted PostgreSQL messages.
+     - **PASS [Empty Account — `@conv_empty`]:** Fresh `UserApp` loaded 0 direct conversations, displayed the Vietnamese empty-state card (`"Chưa có cuộc trò chuyện nào"`) in the list column and centered empty state in the transcript pane, kept `current == null`, and disabled composer & send button (zero mock conversations or mock messages).
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `e2e_alice_conversations.png`, `e2e_bob_conversations.png`, and `e2e_empty_conversations.png` (refined full-width subtitle layout under `"Trò chuyện"` so no text truncation occurs).
+   - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL database with 2 accounts that exchanged messages (verify after closing/reopening the app) and 1 fresh account with no messages.

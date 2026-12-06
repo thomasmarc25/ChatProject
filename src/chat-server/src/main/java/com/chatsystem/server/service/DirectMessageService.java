@@ -1,24 +1,30 @@
 package com.chatsystem.server.service;
 
+import com.chatsystem.server.dto.DirectConversationDto;
 import com.chatsystem.server.dto.DirectMessageDto;
 import com.chatsystem.server.repository.DirectMessageRepository;
+import com.chatsystem.server.repository.DirectMessageRepository.DirectConversationRow;
 import com.chatsystem.server.repository.DirectMessageRepository.UserRecord;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Validates and persists 1-to-1 private messages between existing friends,
- * including offline delivery (saving to {@code direct_messages} while the recipient is offline).
+ * including offline delivery (saving to {@code direct_messages} while the recipient is offline)
+ * and loading the authenticated user's persisted direct conversations.
  */
 @Service
 public class DirectMessageService {
 
     private final DirectMessageRepository repository;
+    private final PresenceService presenceService;
 
-    public DirectMessageService(DirectMessageRepository repository) {
+    public DirectMessageService(DirectMessageRepository repository, PresenceService presenceService) {
         this.repository = repository;
+        this.presenceService = presenceService;
     }
 
     @Transactional
@@ -76,6 +82,29 @@ public class DirectMessageService {
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản đối thoại: @" + peerUsername));
 
         return repository.findConversationMessages(viewer.id(), peer.id());
+    }
+
+    @Transactional(readOnly = true)
+    public List<DirectConversationDto> getDirectConversations(long viewerId) {
+        if (viewerId <= 0) {
+            throw new IllegalArgumentException("Thiếu mã tài khoản hợp lệ khi tải danh sách cuộc trò chuyện.");
+        }
+        List<DirectConversationRow> rows = repository.findDirectConversationsForUser(viewerId);
+        List<DirectConversationDto> result = new ArrayList<>(rows.size());
+        for (DirectConversationRow row : rows) {
+            boolean online = presenceService != null && presenceService.isOnlineByUsername(row.peerUsername());
+            result.add(new DirectConversationDto(
+                    row.peerUserId(),
+                    row.peerUsername(),
+                    row.peerFullName(),
+                    row.lastMessageId(),
+                    row.lastMessageContent(),
+                    row.lastMessageSentAt(),
+                    row.lastMessageOutgoing(),
+                    online
+            ));
+        }
+        return result;
     }
 
     private static String normalizeUsername(String raw) {

@@ -1,5 +1,6 @@
 package com.chatsystem.server.tcp;
 
+import com.chatsystem.server.dto.DirectConversationDto;
 import com.chatsystem.server.dto.DirectMessageDto;
 import com.chatsystem.server.dto.FriendPresenceDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
@@ -208,6 +209,7 @@ public class TcpSocketServer implements SmartLifecycle {
                 case "CHANGE_PASSWORD" -> handleChangePassword(root, context);
                 case "SEND_DIRECT_MESSAGE" -> handleSendDirectMessage(root, context);
                 case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, context);
+                case "GET_DIRECT_CONVERSATIONS" -> handleGetDirectConversations(root, context);
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
             };
         } catch (RegistrationException ex) {
@@ -535,6 +537,15 @@ public class TcpSocketServer implements SmartLifecycle {
         return resp;
     }
 
+    private Map<String, Object> handleGetDirectConversations(JsonNode root, ConnectionContext context) {
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(resolveSessionToken(root, context));
+        rejectCrossUserTargeting(root, actingUser);
+        List<DirectConversationDto> conversations = directMessageService.getDirectConversations(actingUser.id());
+        Map<String, Object> resp = okResponse("GET_DIRECT_CONVERSATIONS_RESULT");
+        resp.put("conversations", conversations);
+        return resp;
+    }
+
     private static String resolveSessionToken(JsonNode root, ConnectionContext context) {
         if (root.has("sessionToken") && !root.get("sessionToken").isNull()) {
             String fromPayload = root.get("sessionToken").asText("");
@@ -568,6 +579,7 @@ public class TcpSocketServer implements SmartLifecycle {
             case "CHANGE_PASSWORD" -> "CHANGE_PASSWORD_RESULT";
             case "SEND_DIRECT_MESSAGE" -> "SEND_DIRECT_MESSAGE_RESULT";
             case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
+            case "GET_DIRECT_CONVERSATIONS" -> "GET_DIRECT_CONVERSATIONS_RESULT";
             default -> "ERROR";
         };
     }
