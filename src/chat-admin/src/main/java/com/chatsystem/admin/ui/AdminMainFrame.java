@@ -49,6 +49,7 @@ public class AdminMainFrame extends JFrame {
     private final JPanel contentDeckPanel;
 
     private UserWorkspaceHost personalWorkspace;
+    private UserManagementPanel userManagementPanel;
     private RegistrationChartPanel registrationChartPanel;
     private ActivityChartPanel activityChartPanel;
 
@@ -138,7 +139,7 @@ public class AdminMainFrame extends JFrame {
         );
 
         MockUserRepository userRepository = new MockUserRepository();
-        UserManagementPanel userManagementPanel = new UserManagementPanel(userRepository);
+        this.userManagementPanel = new UserManagementPanel(userRepository, this.tcpClient);
         LoginHistoryPanel loginHistoryPanel = new LoginHistoryPanel(userRepository);
         ChatGroupManagementPanel chatGroupManagementPanel = new ChatGroupManagementPanel(userRepository);
         SpamReportPanel spamReportPanel = new SpamReportPanel(userRepository);
@@ -187,7 +188,12 @@ public class AdminMainFrame extends JFrame {
         }
 
         switch (selectedSection) {
-            case SidebarPanel.NAV_USERS -> contentCardLayout.show(contentDeckPanel, CARD_USER_MANAGEMENT);
+            case SidebarPanel.NAV_USERS -> {
+                contentCardLayout.show(contentDeckPanel, CARD_USER_MANAGEMENT);
+                if (this.tcpClient.isAuthenticated() && this.userManagementPanel != null) {
+                    this.userManagementPanel.refreshFromServer();
+                }
+            }
             case SidebarPanel.NAV_LOGIN_HISTORY -> contentCardLayout.show(contentDeckPanel, CARD_LOGIN_HISTORY);
             case SidebarPanel.NAV_GROUPS -> contentCardLayout.show(contentDeckPanel, CARD_CHAT_GROUPS);
             case SidebarPanel.NAV_SPAM -> contentCardLayout.show(contentDeckPanel, CARD_SPAM_REPORTS);
@@ -252,6 +258,10 @@ public class AdminMainFrame extends JFrame {
 
     public UserWorkspaceHost getPersonalWorkspace() {
         return personalWorkspace;
+    }
+
+    public UserManagementPanel getUserManagementPanel() {
+        return userManagementPanel;
     }
 
     public RegistrationChartPanel getRegistrationChartPanel() {

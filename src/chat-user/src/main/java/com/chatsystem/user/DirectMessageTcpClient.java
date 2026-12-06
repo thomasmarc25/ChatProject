@@ -163,6 +163,35 @@ public final class DirectMessageTcpClient {
     ) {
     }
 
+    public record AdminUserItemPayload(
+            long id,
+            String username,
+            String fullName,
+            String address,
+            String dateOfBirth,
+            String gender,
+            String email,
+            String role,
+            boolean locked,
+            boolean online,
+            String accountStatus,
+            String createdAt
+    ) {
+    }
+
+    public record AdminUserListPayload(
+            List<AdminUserItemPayload> users,
+            int totalMatched,
+            int systemTotal,
+            int systemOnline,
+            int systemOffline,
+            int systemLocked,
+            int page,
+            int pageSize,
+            int totalPages
+    ) {
+    }
+
     /**
      * Persistent full-duplex TCP channel sending {@code ATTACH_PRESENCE} followed by periodic
      * {@code HEARTBEAT} frames while continuously reading server-pushed events such as
@@ -517,6 +546,67 @@ public final class DirectMessageTcpClient {
             throw new IOException("Phản hồi xác thực quyền quản trị thiếu thông tin tài khoản.");
         }
         return parseRegisteredUser(user);
+    }
+
+    /**
+     * Queries the Admin User Management directory from PostgreSQL via the Admin-only
+     * TCP operation {@code ADMIN_LIST_USERS}, preserving search, account-status filter,
+     * live presence filter, sorting, and pagination.
+     */
+    public AdminUserListPayload fetchAdminUsers(
+            String search,
+            String statusFilter,
+            String presenceFilter,
+            String sortBy,
+            int page,
+            int pageSize
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_LIST_USERS");
+        attachSessionToken(req);
+        req.put("search", search == null ? "" : search.strip());
+        req.put("statusFilter", (statusFilter == null || statusFilter.isBlank()) ? "ALL" : statusFilter);
+        req.put("presenceFilter", (presenceFilter == null || presenceFilter.isBlank()) ? "ALL" : presenceFilter);
+        req.put("sortBy", (sortBy == null || sortBy.isBlank()) ? "CREATED_ASC" : sortBy);
+        req.put("page", Math.max(1, page));
+        req.put("pageSize", pageSize > 0 ? pageSize : 10);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể tải danh sách người dùng từ máy chủ.");
+            throw new IOException(err);
+        }
+        List<AdminUserItemPayload> items = new ArrayList<>();
+        JsonNode arr = resp.path("users");
+        if (arr.isArray()) {
+            for (JsonNode item : arr) {
+                items.add(new AdminUserItemPayload(
+                        item.path("id").asLong(),
+                        item.path("username").asText(""),
+                        item.path("fullName").asText(""),
+                        item.path("address").isNull() ? "" : item.path("address").asText(""),
+                        item.path("dateOfBirth").isNull() ? null : item.path("dateOfBirth").asText(null),
+                        item.path("gender").asText("OTHER"),
+                        item.path("email").asText(""),
+                        item.path("role").asText("USER"),
+                        item.path("locked").asBoolean(false),
+                        item.path("online").asBoolean(false),
+                        item.path("accountStatus").asText("ACTIVE"),
+                        item.path("createdAt").asText("")
+                ));
+            }
+        }
+        return new AdminUserListPayload(
+                items,
+                resp.path("totalMatched").asInt(items.size()),
+                resp.path("systemTotal").asInt(items.size()),
+                resp.path("systemOnline").asInt(0),
+                resp.path("systemOffline").asInt(0),
+                resp.path("systemLocked").asInt(0),
+                resp.path("page").asInt(1),
+                resp.path("pageSize").asInt(pageSize > 0 ? pageSize : 10),
+                resp.path("totalPages").asInt(1)
+        );
     }
 
     /**

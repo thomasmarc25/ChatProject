@@ -1,5 +1,6 @@
 package com.chatsystem.server.tcp;
 
+import com.chatsystem.server.dto.AdminUserListResultDto;
 import com.chatsystem.server.dto.DirectConversationDto;
 import com.chatsystem.server.dto.DirectMessageDto;
 import com.chatsystem.server.dto.FriendPresenceDto;
@@ -7,6 +8,7 @@ import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.repository.AppOpenEventRepository.AppOpenRecord;
 import com.chatsystem.server.service.AccountRegistrationService;
 import com.chatsystem.server.service.AccountRegistrationService.RegistrationException;
+import com.chatsystem.server.service.AdminUserService;
 import com.chatsystem.server.service.AuthService;
 import com.chatsystem.server.service.AuthService.AuthException;
 import com.chatsystem.server.service.AuthService.LoginResult;
@@ -79,6 +81,7 @@ public class TcpSocketServer implements SmartLifecycle {
     private final PresenceService presenceService;
     private final UserProfileService userProfileService;
     private final ForgotPasswordService forgotPasswordService;
+    private final AdminUserService adminUserService;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
@@ -99,6 +102,7 @@ public class TcpSocketServer implements SmartLifecycle {
             PresenceService presenceService,
             UserProfileService userProfileService,
             ForgotPasswordService forgotPasswordService,
+            AdminUserService adminUserService,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
@@ -111,6 +115,7 @@ public class TcpSocketServer implements SmartLifecycle {
         this.presenceService = presenceService;
         this.userProfileService = userProfileService;
         this.forgotPasswordService = forgotPasswordService;
+        this.adminUserService = adminUserService;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
@@ -523,8 +528,33 @@ public class TcpSocketServer implements SmartLifecycle {
                 resp.put("user", actingAdmin);
                 yield resp;
             }
+            case "ADMIN_LIST_USERS" -> handleAdminListUsers(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminListUsers(JsonNode root) {
+        String search = root.path("search").asText("");
+        String statusFilter = root.path("statusFilter").asText("ALL");
+        String presenceFilter = root.path("presenceFilter").asText("ALL");
+        String sortBy = root.path("sortBy").asText("CREATED_ASC");
+        int page = root.path("page").asInt(1);
+        int pageSize = root.path("pageSize").asInt(AdminUserService.DEFAULT_PAGE_SIZE);
+
+        AdminUserListResultDto result = adminUserService.listUsers(
+                search, statusFilter, presenceFilter, sortBy, page, pageSize
+        );
+        Map<String, Object> resp = okResponse("ADMIN_LIST_USERS_RESULT");
+        resp.put("users", result.users());
+        resp.put("totalMatched", result.totalMatched());
+        resp.put("systemTotal", result.systemTotal());
+        resp.put("systemOnline", result.systemOnline());
+        resp.put("systemOffline", result.systemOffline());
+        resp.put("systemLocked", result.systemLocked());
+        resp.put("page", result.page());
+        resp.put("pageSize", result.pageSize());
+        resp.put("totalPages", result.totalPages());
+        return resp;
     }
 
     private Map<String, Object> handleSendDirectMessage(JsonNode root, ConnectionContext context) {

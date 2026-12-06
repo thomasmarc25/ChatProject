@@ -5,6 +5,7 @@ import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.model.User;
 import com.chatsystem.admin.table.UserTableModel;
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -21,6 +22,8 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableCellRenderer;
@@ -48,10 +51,14 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
 import java.text.Collator;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Main User Management screen panel.
@@ -80,9 +87,15 @@ public class UserManagementPanel extends JPanel {
             "Tên Z–A"
     };
 
+    public static final int DEFAULT_PAGE_SIZE = 10;
+
     private final MockUserRepository userRepository;
+    private final DirectMessageTcpClient tcpClient;
+    private final boolean liveServerMode;
     private final UserTableModel tableModel;
     private final JTable userTable;
+    private final AtomicLong loadSequence = new AtomicLong(0);
+    private final Timer searchDebounceTimer;
 
     private StatCard totalCard;
     private StatCard onlineCard;
@@ -93,13 +106,33 @@ public class UserManagementPanel extends JPanel {
     private JComboBox<String> accountStatusCombo;
     private JComboBox<String> presenceCombo;
     private JComboBox<String> sortCombo;
+    private JButton refreshButton;
     private JLabel recordCountLabel;
+    private JPanel paginationButtonsPanel;
+
+    private int currentPage = 1;
+    private int totalPages = 1;
+    private int lastTotalMatched = 0;
+    private int lastSystemTotal = 0;
+    private volatile boolean liveLoadFinished = false;
+    private boolean suppressFilterEvents = false;
 
     public UserManagementPanel(MockUserRepository userRepository) {
+        this(userRepository, null);
+    }
+
+    public UserManagementPanel(MockUserRepository userRepository, DirectMessageTcpClient tcpClient) {
         super(new BorderLayout(0, AppTheme.SPACING_MD));
         this.userRepository = userRepository;
-        this.tableModel = new UserTableModel(userRepository.getUsers());
+        this.tcpClient = tcpClient;
+        this.liveServerMode = tcpClient != null && tcpClient.isAuthenticated();
+        this.tableModel = new UserTableModel(this.liveServerMode ? List.of() : userRepository.getUsers());
         this.userTable = new JTable(tableModel);
+        this.searchDebounceTimer = new Timer(180, e -> {
+            currentPage = 1;
+            loadOrFilterUsers();
+        });
+        this.searchDebounceTimer.setRepeats(false);
 
         setBackground(AppTheme.PAGE_BG);
         setBorder(BorderFactory.createEmptyBorder(
@@ -117,8 +150,10 @@ public class UserManagementPanel extends JPanel {
         add(topSection, BorderLayout.NORTH);
         add(createMainTableCard(), BorderLayout.CENTER);
 
-        this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
-        applyFiltersAndSort();
+        if (!this.liveServerMode) {
+            this.userRepository.addDataChangeListener(this::applyMockFiltersAndSort);
+        }
+        loadOrFilterUsers();
     }
 
     private JPanel createPageIntroBar() {
@@ -134,7 +169,9 @@ public class UserManagementPanel extends JPanel {
         titleLabel.setForeground(AppTheme.TEXT_PRIMARY);
         titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel subtitleLabel = new JLabel("Quản lý tài khoản và thông tin người dùng trong hệ thống");
+        JLabel subtitleLabel = new JLabel(liveServerMode
+                ? "Quản lý tài khoản và thông tin người dùng · Dữ liệu PostgreSQL (TCP " + tcpClient.endpoint() + ")"
+                : "Quản lý tài khoản và thông tin người dùng trong hệ thống");
         subtitleLabel.setFont(AppTheme.FONT_BODY);
         subtitleLabel.setForeground(AppTheme.TEXT_SECONDARY);
         subtitleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -235,18 +272,23 @@ public class UserManagementPanel extends JPanel {
         searchField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                onSearchChanged();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                onSearchChanged();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                onSearchChanged();
             }
+        });
+        searchField.addActionListener(e -> {
+            searchDebounceTimer.stop();
+            currentPage = 1;
+            loadOrFilterUsers();
         });
 
         // Account status filter dropdown (Hoạt động vs Đã khóa)
@@ -255,7 +297,7 @@ public class UserManagementPanel extends JPanel {
         accountStatusCombo.setPreferredSize(new Dimension(118, AppTheme.CONTROL_HEIGHT));
         accountStatusCombo.setMinimumSize(new Dimension(110, AppTheme.CONTROL_HEIGHT));
         accountStatusCombo.setToolTipText("Lọc theo trạng thái khóa/mở của tài khoản");
-        accountStatusCombo.addActionListener(e -> applyFiltersAndSort());
+        accountStatusCombo.addActionListener(e -> onFilterOrSortChanged());
 
         // Online presence filter dropdown (Trực tuyến vs Ngoại tuyến)
         presenceCombo = new JComboBox<>(PRESENCE_FILTER_OPTIONS);
@@ -263,7 +305,7 @@ public class UserManagementPanel extends JPanel {
         presenceCombo.setPreferredSize(new Dimension(126, AppTheme.CONTROL_HEIGHT));
         presenceCombo.setMinimumSize(new Dimension(118, AppTheme.CONTROL_HEIGHT));
         presenceCombo.setToolTipText("Lọc theo trạng thái phiên kết nối trực tuyến/ngoại tuyến");
-        presenceCombo.addActionListener(e -> applyFiltersAndSort());
+        presenceCombo.addActionListener(e -> onFilterOrSortChanged());
 
         // Sort dropdown
         sortCombo = new JComboBox<>(SORT_OPTIONS);
@@ -271,11 +313,17 @@ public class UserManagementPanel extends JPanel {
         sortCombo.setPreferredSize(new Dimension(116, AppTheme.CONTROL_HEIGHT));
         sortCombo.setMinimumSize(new Dimension(110, AppTheme.CONTROL_HEIGHT));
         sortCombo.setToolTipText("Sắp xếp danh sách theo họ tên hoặc ngày tạo");
-        sortCombo.addActionListener(e -> applyFiltersAndSort());
+        sortCombo.addActionListener(e -> onFilterOrSortChanged());
 
-        // Refresh / reset filters button
-        JButton refreshButton = AppTheme.createSecondaryButton("Làm mới", 88);
-        refreshButton.addActionListener(e -> resetFilters());
+        // Refresh button (reloads fresh rows from PostgreSQL in live mode; resets filters in mock preview)
+        refreshButton = AppTheme.createSecondaryButton("Làm mới", 88);
+        refreshButton.addActionListener(e -> {
+            if (liveServerMode) {
+                refreshFromServer();
+            } else {
+                resetFilters();
+            }
+        });
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridy = 0;
@@ -333,15 +381,281 @@ public class UserManagementPanel extends JPanel {
         return toolbar;
     }
 
-    private void resetFilters() {
-        searchField.setText("");
-        accountStatusCombo.setSelectedIndex(0);
-        presenceCombo.setSelectedIndex(0);
-        sortCombo.setSelectedIndex(0);
-        applyFiltersAndSort();
+    private void onSearchChanged() {
+        if (suppressFilterEvents) {
+            return;
+        }
+        if (liveServerMode) {
+            searchDebounceTimer.restart();
+        } else {
+            currentPage = 1;
+            applyMockFiltersAndSort();
+        }
     }
 
-    private void applyFiltersAndSort() {
+    private void onFilterOrSortChanged() {
+        if (suppressFilterEvents) {
+            return;
+        }
+        searchDebounceTimer.stop();
+        currentPage = 1;
+        loadOrFilterUsers();
+    }
+
+    public void refreshFromServer() {
+        searchDebounceTimer.stop();
+        loadOrFilterUsers();
+    }
+
+    public void goToPage(int page) {
+        if (page < 1 || page > totalPages || page == currentPage) {
+            return;
+        }
+        searchDebounceTimer.stop();
+        currentPage = page;
+        loadOrFilterUsers();
+    }
+
+    public boolean isLiveLoadFinished() {
+        return liveLoadFinished;
+    }
+
+    public int getLastTotalMatched() {
+        return lastTotalMatched;
+    }
+
+    public int getLastSystemTotal() {
+        return lastSystemTotal;
+    }
+
+    public int getCurrentPage() {
+        return currentPage;
+    }
+
+    public int getTotalPages() {
+        return totalPages;
+    }
+
+    public JTable getUserTable() {
+        return userTable;
+    }
+
+    public JTextField getSearchField() {
+        return searchField;
+    }
+
+    public JComboBox<String> getAccountStatusCombo() {
+        return accountStatusCombo;
+    }
+
+    public JComboBox<String> getPresenceCombo() {
+        return presenceCombo;
+    }
+
+    public JComboBox<String> getSortCombo() {
+        return sortCombo;
+    }
+
+    public JButton getRefreshButton() {
+        return refreshButton;
+    }
+
+    public JLabel getRecordCountLabel() {
+        return recordCountLabel;
+    }
+
+    private void resetFilters() {
+        suppressFilterEvents = true;
+        try {
+            searchField.setText("");
+            accountStatusCombo.setSelectedIndex(0);
+            presenceCombo.setSelectedIndex(0);
+            sortCombo.setSelectedIndex(0);
+            currentPage = 1;
+        } finally {
+            suppressFilterEvents = false;
+        }
+        loadOrFilterUsers();
+    }
+
+    private void loadOrFilterUsers() {
+        if (liveServerMode) {
+            loadUsersFromServer();
+        } else {
+            applyMockFiltersAndSort();
+        }
+    }
+
+    private void loadUsersFromServer() {
+        final long reqId = loadSequence.incrementAndGet();
+        liveLoadFinished = false;
+        final String keyword = searchField != null ? searchField.getText().trim() : "";
+        final String statusFilter = mapAccountStatusToProtocol(
+                accountStatusCombo != null ? (String) accountStatusCombo.getSelectedItem() : ACCOUNT_STATUS_OPTIONS[0]
+        );
+        final String presenceFilter = mapPresenceToProtocol(
+                presenceCombo != null ? (String) presenceCombo.getSelectedItem() : PRESENCE_FILTER_OPTIONS[0]
+        );
+        final String sortBy = mapSortToProtocol(
+                sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0]
+        );
+        final int requestedPage = Math.max(1, currentPage);
+
+        if (refreshButton != null) {
+            refreshButton.setEnabled(false);
+        }
+        if (recordCountLabel != null) {
+            recordCountLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            recordCountLabel.setText("Đang tải danh sách người dùng từ PostgreSQL...");
+        }
+
+        new SwingWorker<DirectMessageTcpClient.AdminUserListPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.AdminUserListPayload doInBackground() throws Exception {
+                return tcpClient.fetchAdminUsers(
+                        keyword,
+                        statusFilter,
+                        presenceFilter,
+                        sortBy,
+                        requestedPage,
+                        DEFAULT_PAGE_SIZE
+                );
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != loadSequence.get()) {
+                    return;
+                }
+                if (refreshButton != null) {
+                    refreshButton.setEnabled(true);
+                }
+                try {
+                    DirectMessageTcpClient.AdminUserListPayload payload = get();
+                    List<User> mapped = new ArrayList<>(payload.users().size());
+                    for (DirectMessageTcpClient.AdminUserItemPayload item : payload.users()) {
+                        mapped.add(toAdminUser(item));
+                    }
+                    currentPage = payload.page();
+                    totalPages = Math.max(1, payload.totalPages());
+                    lastTotalMatched = payload.totalMatched();
+                    lastSystemTotal = payload.systemTotal();
+
+                    int offset = (currentPage - 1) * payload.pageSize();
+                    tableModel.setUsers(mapped, offset);
+                    if (tableModel.getRowCount() > 0) {
+                        userTable.setRowSelectionInterval(0, 0);
+                    }
+                    if (totalCard != null) {
+                        totalCard.setCount(payload.systemTotal());
+                        onlineCard.setCount(payload.systemOnline());
+                        offlineCard.setCount(payload.systemOffline());
+                        lockedCard.setCount(payload.systemLocked());
+                    }
+                    updateFooterAndPagination(mapped.size(), offset, payload.totalMatched(), payload.systemTotal());
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showLoadError("Yêu cầu tải danh sách người dùng bị gián đoạn.");
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải danh sách người dùng từ máy chủ TCP."
+                            : cause.getMessage();
+                    showLoadError(msg);
+                } finally {
+                    liveLoadFinished = true;
+                }
+            }
+        }.execute();
+    }
+
+    private void showLoadError(String message) {
+        if (recordCountLabel != null) {
+            recordCountLabel.setForeground(AppTheme.DANGER);
+            recordCountLabel.setText("Lỗi tải dữ liệu: " + message);
+        }
+    }
+
+    private static String mapAccountStatusToProtocol(String uiLabel) {
+        if ("Hoạt động".equals(uiLabel)) {
+            return "ACTIVE";
+        }
+        if ("Đã khóa".equals(uiLabel)) {
+            return "LOCKED";
+        }
+        return "ALL";
+    }
+
+    private static String mapPresenceToProtocol(String uiLabel) {
+        if ("Trực tuyến".equals(uiLabel)) {
+            return "ONLINE";
+        }
+        if ("Ngoại tuyến".equals(uiLabel)) {
+            return "OFFLINE";
+        }
+        return "ALL";
+    }
+
+    private static String mapSortToProtocol(String uiLabel) {
+        if ("Mới nhất".equals(uiLabel)) {
+            return "CREATED_DESC";
+        }
+        if ("Tên A–Z".equals(uiLabel)) {
+            return "NAME_ASC";
+        }
+        if ("Tên Z–A".equals(uiLabel)) {
+            return "NAME_DESC";
+        }
+        return "CREATED_ASC";
+    }
+
+    private static User toAdminUser(DirectMessageTcpClient.AdminUserItemPayload item) {
+        LocalDate dob = parseIsoDate(item.dateOfBirth());
+        LocalDate createdDate = parseCreatedDate(item.createdAt());
+        String genderLabel = switch (item.gender() == null ? "" : item.gender().strip().toUpperCase(Locale.ROOT)) {
+            case "MALE" -> "Nam";
+            case "FEMALE" -> "Nữ";
+            default -> "Khác";
+        };
+        return new User(
+                item.id(),
+                item.username(),
+                item.fullName(),
+                item.address() == null ? "" : item.address(),
+                dob,
+                genderLabel,
+                item.email(),
+                createdDate,
+                item.online(),
+                item.locked()
+        );
+    }
+
+    private static LocalDate parseIsoDate(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(raw.strip().substring(0, Math.min(10, raw.strip().length())));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static LocalDate parseCreatedDate(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return LocalDate.now();
+        }
+        String trimmed = raw.strip();
+        try {
+            return LocalDateTime.parse(trimmed).toLocalDate();
+        } catch (Exception ignored) {
+            LocalDate dateOnly = parseIsoDate(trimmed);
+            return dateOnly != null ? dateOnly : LocalDate.now();
+        }
+    }
+
+    private void applyMockFiltersAndSort() {
         String keyword = searchField != null ? searchField.getText().trim().toLowerCase(Locale.ROOT) : "";
         String accountFilter = accountStatusCombo != null
                 ? (String) accountStatusCombo.getSelectedItem()
@@ -395,31 +709,85 @@ public class UserManagementPanel extends JPanel {
         };
         filtered.sort(comparator);
 
-        tableModel.setUsers(filtered);
+        int systemTotal = userRepository.getTotalCount();
+        lastTotalMatched = filtered.size();
+        lastSystemTotal = systemTotal;
+        totalPages = Math.max(1, (int) Math.ceil((double) filtered.size() / DEFAULT_PAGE_SIZE));
+        currentPage = Math.min(Math.max(1, currentPage), totalPages);
+        int offset = Math.min((currentPage - 1) * DEFAULT_PAGE_SIZE, filtered.size());
+        int toIndex = Math.min(offset + DEFAULT_PAGE_SIZE, filtered.size());
+        List<User> pageSlice = filtered.subList(offset, toIndex);
+
+        tableModel.setUsers(pageSlice, offset);
         if (tableModel.getRowCount() > 0) {
             userTable.setRowSelectionInterval(0, 0);
         }
 
-        refreshSummaryCardsAndFooter(filtered.size());
-    }
-
-    private void refreshSummaryCardsAndFooter(int displayedCount) {
         if (totalCard != null) {
-            totalCard.setCount(userRepository.getTotalCount());
+            totalCard.setCount(systemTotal);
             onlineCard.setCount(userRepository.getActiveOnlineCount());
             offlineCard.setCount(userRepository.getOfflineCount());
             lockedCard.setCount(userRepository.getLockedCount());
         }
+        updateFooterAndPagination(pageSlice.size(), offset, filtered.size(), systemTotal);
+        liveLoadFinished = true;
+    }
+
+    private void updateFooterAndPagination(int displayedCount, int offset, int totalMatched, int systemTotal) {
         if (recordCountLabel != null) {
-            int total = userRepository.getTotalCount();
-            if (displayedCount == 0) {
-                recordCountLabel.setText("Không tìm thấy người dùng phù hợp (Tổng hệ thống: " + total + ")");
+            recordCountLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            if (totalMatched == 0) {
+                recordCountLabel.setText("Không tìm thấy người dùng phù hợp (Tổng hệ thống: " + systemTotal + ")");
             } else {
-                recordCountLabel.setText(
-                        "Hiển thị 1–" + displayedCount + " trên tổng số " + total + " người dùng  •  Trang 1 / 2"
-                );
+                int from = offset + 1;
+                int to = offset + displayedCount;
+                if (totalMatched == systemTotal) {
+                    recordCountLabel.setText(
+                            "Hiển thị " + from + "–" + to + " trên tổng số " + totalMatched
+                                    + " người dùng  •  Trang " + currentPage + " / " + totalPages
+                    );
+                } else {
+                    recordCountLabel.setText(
+                            "Hiển thị " + from + "–" + to + " trên " + totalMatched
+                                    + " kết quả (Tổng hệ thống: " + systemTotal + ")  •  Trang "
+                                    + currentPage + " / " + totalPages
+                    );
+                }
             }
         }
+        rebuildPaginationButtons();
+    }
+
+    private void rebuildPaginationButtons() {
+        if (paginationButtonsPanel == null) {
+            return;
+        }
+        paginationButtonsPanel.removeAll();
+
+        JButton prevBtn = createPageButton("« Trước", false, 72);
+        prevBtn.setEnabled(currentPage > 1);
+        prevBtn.addActionListener(e -> goToPage(currentPage - 1));
+        paginationButtonsPanel.add(prevBtn);
+
+        int maxVisiblePages = 5;
+        int startPage = Math.max(1, currentPage - 2);
+        int endPage = Math.min(totalPages, startPage + maxVisiblePages - 1);
+        startPage = Math.max(1, endPage - maxVisiblePages + 1);
+
+        for (int p = startPage; p <= endPage; p++) {
+            final int targetPage = p;
+            JButton pageBtn = createPageButton(String.valueOf(p), p == currentPage, 34);
+            pageBtn.addActionListener(e -> goToPage(targetPage));
+            paginationButtonsPanel.add(pageBtn);
+        }
+
+        JButton nextBtn = createPageButton("Sau »", false, 68);
+        nextBtn.setEnabled(currentPage < totalPages);
+        nextBtn.addActionListener(e -> goToPage(currentPage + 1));
+        paginationButtonsPanel.add(nextBtn);
+
+        paginationButtonsPanel.revalidate();
+        paginationButtonsPanel.repaint();
     }
 
     private JScrollPane createTableScrollPane() {
@@ -620,31 +988,18 @@ public class UserManagementPanel extends JPanel {
                 )
         ));
 
-        int total = userRepository.getTotalCount();
-        recordCountLabel = new JLabel(
-                "Hiển thị 1–" + total + " trên tổng số " + total + " người dùng  •  Trang 1 / 2"
-        );
+        recordCountLabel = new JLabel(liveServerMode
+                ? "Đang tải danh sách người dùng từ PostgreSQL..."
+                : "Hiển thị 1–" + Math.min(DEFAULT_PAGE_SIZE, userRepository.getTotalCount())
+                        + " trên tổng số " + userRepository.getTotalCount() + " người dùng");
         recordCountLabel.setFont(AppTheme.FONT_CAPTION);
         recordCountLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
-        JPanel rightControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        rightControls.setOpaque(false);
-
-        JButton prevBtn = createPageButton("« Trước", false, 72);
-        prevBtn.setEnabled(false);
-        JButton page1Btn = createPageButton("1", true, 34);
-        JButton page2Btn = createPageButton("2", false, 34);
-        JButton page3Btn = createPageButton("3", false, 34);
-        JButton nextBtn = createPageButton("Sau »", false, 68);
-
-        rightControls.add(prevBtn);
-        rightControls.add(page1Btn);
-        rightControls.add(page2Btn);
-        rightControls.add(page3Btn);
-        rightControls.add(nextBtn);
+        paginationButtonsPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        paginationButtonsPanel.setOpaque(false);
 
         footer.add(recordCountLabel, BorderLayout.WEST);
-        footer.add(rightControls, BorderLayout.EAST);
+        footer.add(paginationButtonsPanel, BorderLayout.EAST);
         return footer;
     }
 
@@ -704,7 +1059,7 @@ public class UserManagementPanel extends JPanel {
                                 email
                         );
                     }
-                    applyFiltersAndSort();
+                    loadOrFilterUsers();
                 }
         );
         dialog.setVisible(true);
@@ -714,7 +1069,7 @@ public class UserManagementPanel extends JPanel {
         Window owner = SwingUtilities.getWindowAncestor(this);
         if (ConfirmActionDialog.showDeleteUserConfirm(owner, user)) {
             userRepository.deleteUser(user.getId());
-            applyFiltersAndSort();
+            loadOrFilterUsers();
         }
     }
 
@@ -722,7 +1077,7 @@ public class UserManagementPanel extends JPanel {
         Window owner = SwingUtilities.getWindowAncestor(this);
         if (ConfirmActionDialog.showLockToggleConfirm(owner, user)) {
             userRepository.toggleLockUser(user.getId());
-            applyFiltersAndSort();
+            loadOrFilterUsers();
         }
     }
 

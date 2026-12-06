@@ -1,7 +1,9 @@
 package com.chatsystem.server.tcp;
 
+import com.chatsystem.server.dto.AdminUserListResultDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.service.AccountRegistrationService;
+import com.chatsystem.server.service.AdminUserService;
 import com.chatsystem.server.service.AuthService;
 import com.chatsystem.server.service.AuthService.AuthException;
 import com.chatsystem.server.service.DirectMessageService;
@@ -37,9 +39,13 @@ class TcpAdminAuthorizationTest {
                         null, "1998-01-01", "OTHER", "ADMIN", "2025-12-31T23:00:00+07:00"
                 ));
 
+        AdminUserService adminUserService = mock(AdminUserService.class);
+        when(adminUserService.listUsers("", "ALL", "ALL", "CREATED_ASC", 1, 10))
+                .thenReturn(new AdminUserListResultDto(java.util.List.of(), 0, 0, 0, 0, 0, 1, 10, 1));
+
         TcpSocketServer server = new TcpSocketServer(
                 dmService, regService, authService, mock(PresenceService.class), mock(UserProfileService.class),
-                mock(ForgotPasswordService.class), new ObjectMapper(), "127.0.0.1", 0, false, 25_000
+                mock(ForgotPasswordService.class), adminUserService, new ObjectMapper(), "127.0.0.1", 0, false, 25_000
         );
 
         Map<String, Object> unauth = server.processJsonLine("{\"type\":\"ADMIN_VERIFY_ACCESS\"}");
@@ -52,6 +58,12 @@ class TcpAdminAuthorizationTest {
         assertEquals("FORBIDDEN", userDenied.get("errorCode"));
         assertEquals("ADMIN_ACCESS_RESULT", userDenied.get("type"));
 
+        Map<String, Object> userListDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_USERS\",\"sessionToken\":\"user-token\"}");
+        assertFalse((Boolean) userListDenied.get("ok"));
+        assertEquals("FORBIDDEN", userListDenied.get("errorCode"));
+        assertEquals("ADMIN_LIST_USERS_RESULT", userListDenied.get("type"));
+
         Map<String, Object> futureAdminOpDenied = server.processJsonLine(
                 "{\"type\":\"ADMIN_LOCK_USER\",\"sessionToken\":\"user-token\",\"userId\":2}");
         assertFalse((Boolean) futureAdminOpDenied.get("ok"));
@@ -61,5 +73,10 @@ class TcpAdminAuthorizationTest {
                 "{\"type\":\"ADMIN_VERIFY_ACCESS\",\"sessionToken\":\"admin-token\"}");
         assertTrue((Boolean) adminAllowed.get("ok"));
         assertEquals("ADMIN_ACCESS_RESULT", adminAllowed.get("type"));
+
+        Map<String, Object> adminListAllowed = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_USERS\",\"sessionToken\":\"admin-token\",\"page\":1,\"pageSize\":10}");
+        assertTrue((Boolean) adminListAllowed.get("ok"));
+        assertEquals("ADMIN_LIST_USERS_RESULT", adminListAllowed.get("type"));
     }
 }

@@ -3041,3 +3041,56 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `live_b_received_no_refresh.png` and `live_b_reopened_3_messages.png`.
    - **Pending Student Checks:** Manual interactive two-client test on Trọng's own local PostgreSQL database (B sees A's message live without refreshing -> B closes app -> A sends another message -> B reopens and reads it exactly once).
+
+
+---
+
+## Entry 42 — Connect Admin User-Management Table to PostgreSQL via Admin-Only TCP Operation (Prompt 13)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 13 received: `2026-12-06 22:58:24 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-06 22:58:43 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 13 (2026-12-06 22:58:24 +07:00) — Verbatim:**
+     ```text
+     Connect the existing Admin user-management table to PostgreSQL through an Admin-only TCP operation. Reuse the project's Admin SQL. Preserve search, filters, sorting and pagination. Verify that the account created in Prompt 01 appears after refresh and that the total matches the query result.
+     ```
+4. **Purpose:**
+   - Connect the existing Admin `UserManagementPanel` JTable, summary stat cards, search, account-status filter, live presence filter, sorting, and real pagination controls to PostgreSQL via a new Admin-only TCP operation (`ADMIN_LIST_USERS` -> `ADMIN_LIST_USERS_RESULT`) reusing Query 1 from `script/03_admin_queries.sql` (`deleted_at IS NULL AND role = 'USER'`, `ILIKE` search, `ACTIVE`/`LOCKED` filter, `NAME_ASC`/`NAME_DESC`/`CREATED_ASC`/`CREATED_DESC` sort) enriched with live `PresenceService` online status, enforcing server-side `ADMIN` role authorization, and verifying that a newly registered user appears after refresh and that totals match the PostgreSQL query result.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/dto/AdminUserListItemDto.java` & `AdminUserListResultDto.java`: typed paginated directory DTOs returning filtered rows, `totalMatched`, system summary counts (`systemTotal`, `systemOnline`, `systemOffline`, `systemLocked`), `page`, `pageSize`, and `totalPages` (no password hashes).
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/repository/AdminUserRepository.java`: directly reuses Query 1 from `script/03_admin_queries.sql` (`WITH params AS (...)`, `u.deleted_at IS NULL AND u.role = 'USER'`, `ILIKE` search on `username`/`full_name`, `ALL`/`ACTIVE`/`LOCKED` status filter, `NAME_ASC`/`NAME_DESC`/`CREATED_ASC`/`CREATED_DESC` sorting, `created_at AT TIME ZONE 'Asia/Ho_Chi_Minh'`).
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: enriches Query 1 rows with live `PresenceService.isOnlineByUsername(...)`, computes authoritative system-wide summary counts matching `MockUserRepository` semantics (`systemOnline + systemOffline + systemLocked == systemTotal`), applies optional live presence filter (`ALL`/`ONLINE`/`OFFLINE`), and paginates (`DEFAULT_PAGE_SIZE = 10`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_LIST_USERS` -> `ADMIN_LIST_USERS_RESULT` inside `handleAdminRequest(...)` (enforcing `authService.requireAdminUser(...)` so ordinary `USER` and unauthenticated callers are blocked).
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and updated `TcpAdminAuthorizationTest.java` (asserting `ADMIN_LIST_USERS` returns `FORBIDDEN` for ordinary `USER` and succeeds for `ADMIN`), `TcpDirectConversationsTest.java`, and `TcpLiveDirectMessageDeliveryTest.java`.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminUserItemPayload`, `AdminUserListPayload`, and `fetchAdminUsers(search, statusFilter, presenceFilter, sortBy, page, pageSize)` calling `ADMIN_LIST_USERS`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/table/UserTableModel.java`: added `rowNumberOffset` support in `setUsers(List<User>, int)` so the `STT` column displays continuous 1-based numbering across pages (`1..10`, `11..20`, `21..25`).
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `UserManagementPanel(MockUserRepository, DirectMessageTcpClient)` loading PostgreSQL rows via `SwingWorker` in authenticated mode (preserving mock preview fallback when unauthenticated), debounced search (180ms), account-status filter, live presence filter, sorting, dynamic pagination buttons (`« Trước`, page numbers, `Sau »`), `"Làm mới"` server reload, and exact summary/footer totals.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: passed `this.tcpClient` into `UserManagementPanel`, exposed `getUserManagementPanel()`, and refreshed the table when navigating back to `"Quản lý người dùng"`.
+   - **Updated `AI-LOG.md` (`Entry 42`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing in `AdminMainFrame` against his local PostgreSQL database (including registering/verifying the Prompt 01 account after Refresh and checking search/filter/sort/pagination totals), review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_users_page1.png` and `admin_users_prompt01_newest.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `14.824 s`, 26 main Java files + 14 test files; 27/27 JUnit tests passed including `AdminUserServiceTest` 1/1 and `TcpAdminAuthorizationTest` `ADMIN_LIST_USERS` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.019 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.683 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55454` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19102`, real Swing `AdminMainFrame`):**
+     - **PASS [Initial Query 1 Match]:** `AdminMainFrame` loaded `systemTotal=24`, `totalMatched=24`, `totalPages=3`, `page 1 = 10 rows (STT 1..10)` matching `psql` `SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND role='USER'` (`24`).
+     - **PASS [Pagination]:** Navigated to Page 2 (`10` rows, `STT 11..20`) and Page 3 (`4` rows, `STT 21..24`).
+     - **PASS [Admin-Only Authorization]:** Ordinary user `@prompt01_newuser` calling `ADMIN_LIST_USERS` rejected with `"Bạn không có quyền quản trị viên để thực hiện thao tác này."`.
+     - **PASS [Prompt 01 Account After Refresh]:** Registered `@prompt01_newuser` via real TCP `REGISTER`, clicked `"Làm mới"` -> `systemTotal` and `totalMatched` updated `24 -> 25` (matching `SQL_QUERY1_COUNT_AFTER=25`), and `@prompt01_newuser` appeared on Page 3 (`5` rows) and at Row 1 under `"Mới nhất"`.
+     - **PASS [Search & Filters]:** Search `"prompt01"` returned `1` matching row (`systemTotal=25`); Account Status `"Đã khóa"` returned `3` locked seeded accounts including `phamminhchau`; Presence `"Trực tuyến"` returned `1` live online user (`@prompt01_newuser`).
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_users_page1.png` and `admin_users_prompt01_newest.png`.
+   - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL database verifying the Prompt 01 account appears after clicking `"Làm mới"` and totals match PostgreSQL Query 1.

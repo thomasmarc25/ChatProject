@@ -3,6 +3,7 @@ package com.chatsystem.server.tcp;
 import com.chatsystem.server.dto.DirectMessageDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.service.AccountRegistrationService;
+import com.chatsystem.server.service.AdminUserService;
 import com.chatsystem.server.service.AuthService;
 import com.chatsystem.server.service.DirectMessageService;
 import com.chatsystem.server.service.ForgotPasswordService;
@@ -61,6 +62,7 @@ class TcpLiveDirectMessageDeliveryTest {
                 mock(PresenceService.class),
                 mock(UserProfileService.class),
                 mock(ForgotPasswordService.class),
+                mock(AdminUserService.class),
                 mapper,
                 "127.0.0.1",
                 0,

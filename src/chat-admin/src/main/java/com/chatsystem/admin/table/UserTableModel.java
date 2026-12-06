@@ -31,6 +31,7 @@ public class UserTableModel extends AbstractTableModel {
     };
 
     private final List<User> users = new ArrayList<>();
+    private int rowNumberOffset = 0;
 
     public UserTableModel(List<User> initialUsers) {
         if (initialUsers != null) {
@@ -39,6 +40,11 @@ public class UserTableModel extends AbstractTableModel {
     }
 
     public void setUsers(List<User> updatedUsers) {
+        setUsers(updatedUsers, 0);
+    }
+
+    public void setUsers(List<User> updatedUsers, int rowNumberOffset) {
+        this.rowNumberOffset = Math.max(0, rowNumberOffset);
         this.users.clear();
         if (updatedUsers != null) {
             this.users.addAll(updatedUsers);
@@ -77,7 +83,7 @@ public class UserTableModel extends AbstractTableModel {
     public Object getValueAt(int rowIndex, int columnIndex) {
         User user = users.get(rowIndex);
         return switch (columnIndex) {
-            case COL_INDEX -> rowIndex + 1;
+            case COL_INDEX -> rowNumberOffset + rowIndex + 1;
             case COL_USERNAME -> user.getUsername();
             case COL_FULL_NAME -> user.getFullName();
             case COL_EMAIL -> user.getEmail();
