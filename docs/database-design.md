@@ -660,3 +660,19 @@ This section provides a quick reference for **Member 1** (owner of the User Swin
   1. Do **not** edit `script/01_schema.sql` or create a competing SQL file independently.
   2. Open an issue or message Member 2 specifying the target table, column/index needed, and query pattern.
   3. Member 2 will update `docs/database-design.md`, `script/01_schema.sql`, `script/02_seed.sql`, and `script/04_verify.sql` together and re-verify the full suite before merging.
+
+## Final runtime integration
+
+Each authenticated Swing instance attaches a heartbeat channel. The TCP
+server derives the actor from the live token and checks the Admin role for
+administrative requests. Successful login and app-open events use their
+existing tables. Administrative lock, password update and deletion revoke live
+sessions and close outstanding login records. Account deletion preserves
+historical rows and ends current group memberships. If the deleted account
+was a group's last administrator, the oldest available active member is
+promoted. Encrypted groups require a fresh key version after membership
+changes before sending again.
+
+The production-facing desktop entry points use the schema directly through
+the Spring Boot server. The only schema upgrade needed for existing data is
+[the request-ID migration](../script/05_version2_client_requests.sql).

@@ -1,5 +1,6 @@
 package com.chatsystem.admin.ui;
 
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.model.User;
 import com.chatsystem.admin.theme.AppTheme;
 
@@ -11,6 +12,7 @@ import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JTextField;
 import javax.swing.WindowConstants;
 import java.awt.BorderLayout;
@@ -28,7 +30,10 @@ import java.awt.Window;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
+import java.util.Arrays;
 
 /**
  * Modal dialog for adding or editing a user account in the in-memory UI preview.
@@ -43,7 +48,8 @@ public class UserFormDialog extends JDialog {
                 String address,
                 LocalDate dateOfBirth,
                 String gender,
-                String email
+                String email,
+                String password
         );
     }
 
@@ -55,22 +61,32 @@ public class UserFormDialog extends JDialog {
     private final JTextField addressField;
     private final JLabel validationLabel;
     private final UserFormSubmitListener submitListener;
+    private final AdminRepository repository;
+    private final JPasswordField initialPasswordField;
+    private JButton saveButton;
 
     public UserFormDialog(Window owner) {
-        this(owner, null, null);
+        this(owner, null, null, null);
     }
 
     public UserFormDialog(Window owner, User existingUser) {
-        this(owner, existingUser, null);
+        this(owner, existingUser, null, null);
     }
 
-    public UserFormDialog(Window owner, User existingUser, UserFormSubmitListener submitListener) {
+    public UserFormDialog(Window owner, User existingUser, AdminRepository repository,
+                          UserFormSubmitListener submitListener) {
         super(
                 owner,
                 existingUser == null ? "Thêm người dùng mới" : "Cập nhật thông tin người dùng",
                 ModalityType.APPLICATION_MODAL
         );
         this.submitListener = submitListener;
+        this.repository = repository;
+        this.initialPasswordField = existingUser == null && repository != null && repository.isLive()
+                ? new JPasswordField() : null;
+        if (initialPasswordField != null) {
+            initialPasswordField.setPreferredSize(new Dimension(220, AppTheme.CONTROL_HEIGHT));
+        }
 
         this.usernameField = createStyledTextField("Ví dụ: nguyenvanan");
         this.fullNameField = createStyledTextField("Ví dụ: Nguyễn Văn An");
@@ -189,8 +205,11 @@ public class UserFormDialog extends JDialog {
         // Row 7: Field for Address (full width)
         addFormControl(formPanel, addressField, 0, 7, 2, 1.0, new Insets(0, 0, 8, 0));
 
-        // Row 8: Validation feedback message
-        addFormControl(formPanel, validationLabel, 0, 8, 2, 1.0, new Insets(0, 0, 0, 0));
+        if (initialPasswordField != null) {
+            addFormLabel(formPanel, "Mật khẩu ban đầu *", 0, 8, 1.0, new Insets(0, 0, 6, 0), 2);
+            addFormControl(formPanel, initialPasswordField, 0, 9, 2, 1.0, new Insets(0, 0, 8, 0));
+        }
+        addFormControl(formPanel, validationLabel, 0, 10, 2, 1.0, new Insets(0, 0, 0, 0));
 
         return formPanel;
     }
@@ -256,7 +275,7 @@ public class UserFormDialog extends JDialog {
                 )
         ));
 
-        JLabel noteLabel = new JLabel("Chế độ xem trước (in-memory)");
+        JLabel noteLabel = new JLabel(repository != null && repository.isLive() ? "" : "Chế độ xem trước");
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
@@ -266,7 +285,7 @@ public class UserFormDialog extends JDialog {
         JButton cancelButton = AppTheme.createSecondaryButton("Hủy", 100);
         cancelButton.addActionListener(e -> dispose());
 
-        JButton saveButton = AppTheme.createPrimaryButton("Lưu thông tin", 140);
+        saveButton = AppTheme.createPrimaryButton("Lưu thông tin", 140);
         saveButton.addActionListener(e -> handleSave());
 
         buttonGroup.add(cancelButton);
@@ -290,20 +309,34 @@ public class UserFormDialog extends JDialog {
             return;
         }
 
-        LocalDate dob = LocalDate.of(2002, 1, 1);
+        LocalDate parsedBirth = null;
         if (!dobText.isEmpty()) {
             try {
-                dob = LocalDate.parse(dobText, User.DATE_FORMATTER);
+                parsedBirth = LocalDate.parse(dobText,
+                        DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(ResolverStyle.STRICT));
             } catch (DateTimeParseException ex) {
                 validationLabel.setText("Ngày sinh không đúng định dạng dd/MM/yyyy (Ví dụ: 14/03/2002).");
                 return;
             }
         }
 
-        if (submitListener != null) {
-            submitListener.onSubmit(username, fullName, address, dob, gender != null ? gender : "Khác", email);
+        if (submitListener == null) {
+            dispose();
+            return;
         }
-        dispose();
+
+        LocalDate birth = parsedBirth;
+        char[] rawPassword = initialPasswordField == null ? new char[0] : initialPasswordField.getPassword();
+        String password = new String(rawPassword);
+        Arrays.fill(rawPassword, '\0');
+        if (initialPasswordField != null) initialPasswordField.setText("");
+        saveButton.setEnabled(false);
+        validationLabel.setText("Đang lưu…");
+        AdminTask.mutate(repository, () -> submitListener.onSubmit(username, fullName, address, birth,
+                gender != null ? gender : "Khác", email, password), this::dispose, error -> {
+            validationLabel.setText(error);
+            saveButton.setEnabled(true);
+        });
     }
 
     private JTextField createStyledTextField(String placeholder) {

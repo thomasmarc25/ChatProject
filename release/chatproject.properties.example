@@ -1,0 +1,14 @@
+# Shared server and desktop configuration
+CHAT_TCP_HOST=127.0.0.1
+CHAT_TCP_PORT=9090
+CHAT_DB_URL=jdbc:postgresql://127.0.0.1:5432/chatsystem
+CHAT_DB_USERNAME=postgres
+# Provide the database password through CHAT_DB_PASSWORD in the server environment.
+
+# Optional, configured in the server environment
+# CHAT_LLM_ENDPOINT=
+# CHAT_LLM_MODEL=
+# CHAT_LLM_API_KEY=
+# CHAT_SMTP_HOST=
+# CHAT_SMTP_USERNAME=
+# CHAT_SMTP_PASSWORD=

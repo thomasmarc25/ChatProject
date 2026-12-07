@@ -1,7 +1,7 @@
 package com.chatsystem.admin.ui;
 
 import com.chatsystem.admin.components.StatCard;
-import com.chatsystem.admin.data.MockUserRepository;
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.model.ChatGroupRecord;
 import com.chatsystem.admin.model.GroupMemberRecord;
 import com.chatsystem.admin.theme.AppTheme;
@@ -72,7 +72,7 @@ public class ChatGroupManagementPanel extends JPanel {
 
     private static final int COL_ACTIONS = 6;
 
-    private final MockUserRepository userRepository;
+    private final AdminRepository userRepository;
     private final ChatGroupTableModel tableModel;
     private final JTable groupTable;
     private final CardLayout viewportCardLayout;
@@ -89,7 +89,7 @@ public class ChatGroupManagementPanel extends JPanel {
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
 
-    public ChatGroupManagementPanel(MockUserRepository userRepository) {
+    public ChatGroupManagementPanel(AdminRepository userRepository) {
         super(new BorderLayout(0, AppTheme.SPACING_MD));
         this.userRepository = userRepository;
         this.tableModel = new ChatGroupTableModel(userRepository.getChatGroups());
@@ -483,6 +483,11 @@ public class ChatGroupManagementPanel extends JPanel {
         };
         filtered.sort(cmp);
 
+        int encrypted = (int) all.stream().filter(ChatGroupRecord::isEncrypted).count();
+        totalGroupsCard.setCount(all.size());
+        encryptedGroupsCard.setCount(encrypted);
+        standardGroupsCard.setCount(all.size() - encrypted);
+        activeMembershipsCard.setCount(all.stream().mapToInt(ChatGroupRecord::getCurrentMemberCount).sum());
         tableModel.setGroups(filtered);
 
         if (filtered.isEmpty()) {

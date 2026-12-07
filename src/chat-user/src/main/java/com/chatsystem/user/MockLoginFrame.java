@@ -192,15 +192,15 @@ public final class MockLoginFrame extends JFrame {
     void handleLogin() {
         String username = usernameField.getText() == null ? "" : usernameField.getText().strip().replace("@", "");
         char[] passChars = passwordField.getPassword();
-        String password = new String(passChars);
-        Arrays.fill(passChars, '\0');
+
 
         if (username.isEmpty()) {
+            Arrays.fill(passChars, '\0');
             setFeedback("Vui lòng nhập tên đăng nhập.", Ui.DANGER);
             usernameField.requestFocusInWindow();
             return;
         }
-        if (password.isEmpty()) {
+        if (passChars.length == 0) {
             setFeedback("Vui lòng nhập mật khẩu.", Ui.DANGER);
             passwordField.requestFocusInWindow();
             return;
@@ -211,10 +211,16 @@ public final class MockLoginFrame extends JFrame {
         forgotBtn.setEnabled(false);
         setFeedback("Đang xác thực với máy chủ TCP (" + tcpClient.endpoint() + ")...", Ui.MUTED);
 
-        new SwingWorker<DirectMessageTcpClient.AuthenticatedAccountPayload, Void>() {
+        record Workspace(DirectMessageTcpClient.AuthenticatedAccountPayload account, DirectMessageTcpClient client) {}
+        new SwingWorker<Workspace, Void>() {
             @Override
-            protected DirectMessageTcpClient.AuthenticatedAccountPayload doInBackground() throws Exception {
-                return tcpClient.login(username, password);
+            protected Workspace doInBackground() throws Exception {
+                try {
+                    var account = tcpClient.login(username, new String(passChars));
+                    return new Workspace(account, tcpClient.prepareWorkspace(account, passChars));
+                } finally {
+                    Arrays.fill(passChars, '\0');
+                }
             }
 
             @Override
@@ -223,9 +229,9 @@ public final class MockLoginFrame extends JFrame {
                 registerBtn.setEnabled(true);
                 forgotBtn.setEnabled(true);
                 try {
-                    DirectMessageTcpClient.AuthenticatedAccountPayload payload = get();
+                    Workspace workspace = get();
                     passwordField.setText("");
-                    openAuthenticatedWorkspace(payload);
+                    openAuthenticatedWorkspace(workspace.account(), workspace.client());
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                     setFeedback("Yêu cầu đăng nhập bị gián đoạn.", Ui.DANGER);
@@ -241,8 +247,8 @@ public final class MockLoginFrame extends JFrame {
         }.execute();
     }
 
-    private void openAuthenticatedWorkspace(DirectMessageTcpClient.AuthenticatedAccountPayload payload) {
-        DirectMessageTcpClient authenticatedClient = tcpClient.withSessionToken(payload.sessionToken());
+    private void openAuthenticatedWorkspace(DirectMessageTcpClient.AuthenticatedAccountPayload payload,
+                                            DirectMessageTcpClient authenticatedClient) {
         UserSessionProfile profile = UserSessionProfile.fromAuthenticatedPayload(payload);
 
         if ("ADMIN".equalsIgnoreCase(payload.role())) {
@@ -251,6 +257,7 @@ public final class MockLoginFrame extends JFrame {
                 this.openedAdminFrame = adminFrame;
                 dispose();
             } else {
+                Thread.startVirtualThread(authenticatedClient::close);
                 setFeedback("Xác thực ADMIN thành công (@" + payload.username() + "), nhưng phân hệ Admin chưa có trên classpath.", Ui.WARNING);
             }
             return;

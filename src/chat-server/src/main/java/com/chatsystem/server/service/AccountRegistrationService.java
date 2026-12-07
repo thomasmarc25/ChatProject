@@ -101,7 +101,7 @@ public class AccountRegistrationService {
         }
     }
 
-    private static void validateUsername(String username) {
+    static void validateUsername(String username) {
         if (username.isEmpty()) {
             throw new RegistrationException("VALIDATION_ERROR", "Vui lòng nhập tên đăng nhập.");
         }

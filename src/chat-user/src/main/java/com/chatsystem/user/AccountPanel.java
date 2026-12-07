@@ -101,7 +101,7 @@ final class AccountPanel extends JPanel {
         this.onAuthenticatedLogin = onAuthenticatedLogin;
         UserSessionProfile activeSession = session != null ? session : UserSessionProfile.DEMO_USER;
         String subtitle = signedInSettingsOnly
-                ? "Hồ sơ cá nhân & bảo mật tài khoản của " + activeSession.displayLabel() + " · Bản xem trước giao diện"
+                ? "Hồ sơ cá nhân & bảo mật tài khoản của " + activeSession.displayLabel() + (this.tcpClient.isAuthenticated() ? "" : " · Bản xem trước giao diện")
                 : "Kết nối và trò chuyện cùng ChatSystem · Máy chủ TCP " + this.tcpClient.endpoint();
         JPanel page = Ui.page(signedInSettingsOnly ? "Cài đặt tài khoản" : "Tài khoản của bạn", subtitle);
 

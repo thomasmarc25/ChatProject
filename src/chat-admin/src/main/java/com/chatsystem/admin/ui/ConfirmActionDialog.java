@@ -115,9 +115,9 @@ public class ConfirmActionDialog extends JDialog {
                 : "Mở khóa tài khoản @" + reportedUser.getUsername() + "?";
         String desc = willLock
                 ? "Báo cáo #" + report.getId() + " (" + report.getReason() + "): Tài khoản @"
-                + reportedUser.getUsername() + " sẽ bị chuyển sang trạng thái Đã khóa và báo cáo được đánh dấu Đã xử lý (chỉ áp dụng in-memory)."
+                + reportedUser.getUsername() + " sẽ bị chuyển sang trạng thái Đã khóa và báo cáo được đánh dấu Đã xử lý."
                 : "Tài khoản @" + reportedUser.getUsername()
-                + " sẽ được khôi phục trạng thái Hoạt động trong bộ nhớ xem trước (mock-only).";
+                + " sẽ được khôi phục trạng thái Hoạt động.";
         String actionText = willLock ? "Khóa tài khoản" : "Mở khóa TK";
         Color accent = willLock ? AppTheme.DANGER : AppTheme.SUCCESS;
 
@@ -216,7 +216,7 @@ public class ConfirmActionDialog extends JDialog {
                 )
         ));
 
-        JLabel noteLabel = new JLabel("Chế độ xem trước (in-memory)");
+        JLabel noteLabel = new JLabel("");
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
 

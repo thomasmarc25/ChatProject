@@ -1,5 +1,6 @@
 package com.chatsystem.admin.ui;
 
+import com.chatsystem.admin.data.AdminRepository;
 import com.chatsystem.admin.model.User;
 import com.chatsystem.admin.theme.AppTheme;
 
@@ -41,9 +42,14 @@ public class PasswordUpdateDialog extends JDialog {
     private final JPasswordField confirmPasswordField;
     private final JLabel feedbackLabel;
     private final char defaultEchoChar;
+    private final User targetUser;
+    private final AdminRepository repository;
+    private JButton updateButton;
 
-    public PasswordUpdateDialog(Window owner, User targetUser) {
+    public PasswordUpdateDialog(Window owner, User targetUser, AdminRepository repository) {
         super(owner, "Cập nhật mật khẩu người dùng", ModalityType.APPLICATION_MODAL);
+        this.targetUser = targetUser;
+        this.repository = repository;
 
         this.newPasswordField = createMaskedPasswordField("Nhập mật khẩu mới (tối thiểu 8 ký tự)");
         this.confirmPasswordField = createMaskedPasswordField("Nhập lại mật khẩu mới để xác nhận");
@@ -204,7 +210,7 @@ public class PasswordUpdateDialog extends JDialog {
                 )
         ));
 
-        JLabel noteLabel = new JLabel("Nguyên mẫu (không lưu mật khẩu)");
+        JLabel noteLabel = new JLabel(repository.isLive() ? "" : "Chế độ xem trước");
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
@@ -217,7 +223,7 @@ public class PasswordUpdateDialog extends JDialog {
             dispose();
         });
 
-        JButton updateButton = AppTheme.createPrimaryButton("Cập nhật mật khẩu", 168);
+        updateButton = AppTheme.createPrimaryButton("Cập nhật mật khẩu", 168);
         updateButton.addActionListener(e -> handleValidateAndClose());
 
         buttonGroup.add(cancelButton);
@@ -247,8 +253,15 @@ public class PasswordUpdateDialog extends JDialog {
                 feedbackLabel.setText("Mật khẩu xác nhận không khớp với mật khẩu mới.");
                 return;
             }
+            String password = new String(pw1);
             clearSensitiveBuffers();
-            dispose();
+            updateButton.setEnabled(false);
+            feedbackLabel.setText("Đang cập nhật…");
+            AdminTask.mutate(repository, () -> repository.setPassword(targetUser.getId(), password),
+                    this::dispose, error -> {
+                        feedbackLabel.setText(error);
+                        updateButton.setEnabled(true);
+                    });
         } finally {
             Arrays.fill(pw1, '\0');
             Arrays.fill(pw2, '\0');

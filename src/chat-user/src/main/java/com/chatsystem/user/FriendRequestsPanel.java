@@ -19,7 +19,7 @@ final class FriendRequestsPanel extends JPanel {
             .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
     private final FriendRequestService service;
-    private final JTable table = Ui.table(new String[]{"Tên đăng nhập", "Họ và tên", "Ngày gửi"}, new Object[0][]);
+    final JTable table = Ui.table(new String[]{"Tên đăng nhập", "Họ và tên", "Ngày gửi"}, new Object[0][]);
     private final DefaultTableModel rows = (DefaultTableModel) table.getModel();
     private final JTextField search = Ui.input("Tìm tên hoặc tên đăng nhập");
     private final JLabel feedback = new JLabel(" ");
@@ -57,11 +57,7 @@ final class FriendRequestsPanel extends JPanel {
 
     private void loadPending(String notice) {
         if (busy) return;
-        if (!service.isConfigured()) {
-            showFeedback("Cần cấu hình CHATSYSTEM_DB_URL để xem lời mời.", true);
-            return;
-        }
-        runTask("Đang tải lời mời…", "Không thể tải lời mời. Kiểm tra PostgreSQL rồi bấm Tải lại.",
+        runTask("Đang tải lời mời…", "Không thể tải lời mời. Bấm Tải lại để thử lại.",
                 service::listPending, requests -> {
                     replaceRows(requests);
                     String count = requests.isEmpty()
@@ -131,7 +127,7 @@ final class FriendRequestsPanel extends JPanel {
                     Thread.currentThread().interrupt();
                     showFeedback(errorText, true);
                 } catch (ExecutionException error) {
-                    showFeedback(errorText, true);
+                    showFeedback(error.getCause().getMessage(), true);
                 }
             }
         }.execute();

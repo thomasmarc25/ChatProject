@@ -20,6 +20,7 @@ public final class UserApp extends JFrame {
     final AccountPanel account;
     final PeoplePanel friends;
     private final FriendRequestsPanel requests;
+    private final PeoplePanel people;
     private final JLabel whoLabel;
     private final Map<String, JButton> navigation = new LinkedHashMap<>();
     private final AtomicBoolean sessionClosed = new AtomicBoolean(false);
@@ -60,18 +61,21 @@ public final class UserApp extends JFrame {
             }
         });
         this.chat = new ChatPanel(this.session, this.tcpClient);
+        this.chat.setOnGroupOpened(() -> showPage("Tin nhắn"));
         this.account = new AccountPanel(
                 this.session,
-                false,
+                this.tcpClient.isAuthenticated(),
                 this.tcpClient,
                 this::handleAuthenticatedSwitch,
                 () -> showPage("Tin nhắn"),
                 this::switchToAdminWorkspace
         );
-        this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog,
-                new FriendshipService(this.session.username()));
-        this.requests = new FriendRequestsPanel(
-                new FriendRequestService(this.session.username()), this.session.username());
+        boolean authenticated = this.tcpClient.isAuthenticated();
+        var personalClient = authenticated ? this.tcpClient : null;
+        this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog, personalClient);
+        this.requests = authenticated
+                ? new FriendRequestsPanel(new FriendRequestService(personalClient), this.session.username()) : null;
+        this.people = new PeoplePanel("Tìm người", this::openChatForTarget, chat::openCreateGroupDialog, personalClient);
 
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(1440, 900);
@@ -97,8 +101,9 @@ public final class UserApp extends JFrame {
 
         content.add(chat, "Tin nhắn");
         content.add(friends, "Bạn bè");
-        content.add(requests, "Yêu cầu kết bạn");
-        content.add(new PeoplePanel("Tìm người", this::openChatForTarget, chat::openCreateGroupDialog), "Tìm người");
+        content.add(requests != null ? requests : new PeoplePanel("Yêu cầu kết bạn",
+                this::openChatForTarget, chat::openCreateGroupDialog), "Yêu cầu kết bạn");
+        content.add(people, "Tìm người");
         content.add(account, "Tài khoản");
 
         addNavigation(top, "Tin nhắn", "chat", () -> showPage("Tin nhắn"));
@@ -127,6 +132,12 @@ public final class UserApp extends JFrame {
         footer.add(logout); footer.add(this.whoLabel); footer.add(note); sidebar.add(footer, BorderLayout.SOUTH);
         add(sidebar, BorderLayout.WEST); add(content);
         showPage("Tin nhắn");
+    }
+
+    @Override
+    public void dispose() {
+        closeSessionNow(false);
+        super.dispose();
     }
 
     private void openChatForTarget(String target) {
@@ -224,7 +235,8 @@ public final class UserApp extends JFrame {
             cards.show(content, name);
             if (name.equals("Tin nhắn")) chat.conversationList.groupsOnly(false);
             if (name.equals("Bạn bè")) friends.refreshFriends();
-            if (name.equals("Yêu cầu kết bạn")) requests.refresh();
+            if (name.equals("Yêu cầu kết bạn") && requests != null) requests.refresh();
+            if (name.equals("Tìm người")) people.refreshFriends();
             if (name.equals("Tài khoản") && tcpClient.isAuthenticated()) account.refreshProfile();
         }
         String selected = switch (name) { case "Tìm người" -> "Tìm kiếm"; case "Tài khoản" -> "Cài đặt"; default -> name; };
@@ -267,18 +279,13 @@ public final class UserApp extends JFrame {
 
         final boolean openDirect = directUser;
         final String targetUsername = requestedUser;
-        final DirectMessageTcpClient client = (host != null || port > 0)
-                ? new DirectMessageTcpClient(host, port)
-                : DirectMessageTcpClient.fromEnvironment();
+        final DirectMessageTcpClient client = DirectMessageTcpClient.forEndpoint(host, port);
 
         SwingUtilities.invokeLater(() -> {
             Ui.setup();
-            if (openDirect) {
-                UserSessionProfile profile = UserSessionProfile.forUsername(targetUsername);
-                new UserApp(profile, client).setVisible(true);
-            } else {
-                new MockLoginFrame(client).setVisible(true);
-            }
+            MockLoginFrame login = new MockLoginFrame(client);
+            if (openDirect && targetUsername != null) login.usernameField.setText(targetUsername);
+            login.setVisible(true);
         });
     }
 }
