@@ -8,7 +8,9 @@ import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord;
 import com.chatsystem.server.security.AuthSessionManager;
+import com.chatsystem.server.security.PasswordHasher;
 import com.chatsystem.server.service.AdminUserService.DeletedUserResultDto;
+import com.chatsystem.server.service.AdminUserService.PasswordUpdateResultDto;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -20,7 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -45,7 +50,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
-                mock(AuthSessionManager.class), mock(AccountLockService.class)
+                mock(AuthSessionManager.class), mock(AccountLockService.class), mock(PasswordHasher.class)
         );
 
         // Page 1 with pageSize 2
@@ -102,7 +107,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
-                mock(AuthSessionManager.class), mock(AccountLockService.class)
+                mock(AuthSessionManager.class), mock(AccountLockService.class), mock(PasswordHasher.class)
         );
 
         RegisteredUserDto result = service.updateUser(7L, "Đặng Quang Huy Mới", "huy.new@test.vn", "Q1, TP.HCM", "10/05/2001", "Nam");
@@ -156,7 +161,8 @@ class AdminUserServiceTest {
         when(accountRepo.softDeleteUser(43L)).thenThrow(new DataIntegrityViolationException("FK restrict"));
 
         AdminUserService service = new AdminUserService(
-                repo, presence, accountRepo, profileService, sessionManager, mock(AccountLockService.class)
+                repo, presence, accountRepo, profileService, sessionManager,
+                mock(AccountLockService.class), mock(PasswordHasher.class)
         );
 
         DeletedUserResultDto result = service.deleteUser(25L, 42L);
@@ -180,5 +186,68 @@ class AdminUserServiceTest {
 
         ProfileException fkEx = assertThrows(ProfileException.class, () -> service.deleteUser(25L, 43L));
         assertEquals("DELETE_RESTRICTED", fkEx.errorCode());
+    }
+
+    @Test
+    void updatesTargetUserPasswordWithHashAndValidatesConfirmationAndRole() {
+        AdminUserRepository repo = mock(AdminUserRepository.class);
+        PresenceService presence = mock(PresenceService.class);
+        UserAccountRepository accountRepo = mock(UserAccountRepository.class);
+        UserProfileService profileService = mock(UserProfileService.class);
+        PasswordHasher hasher = new PasswordHasher();
+
+        AuthUserRecord targetUser = new AuthUserRecord(
+                11L, "pwtarget01", "oldhash", "Trần Đổi Mật Khẩu", "pw01@test.vn",
+                null, "2002-01-01", "MALE", "USER", false, "2026-01-01T09:00:00+07:00"
+        );
+        AuthUserRecord adminAccount = new AuthUserRecord(
+                25L, "admin", "adminhash", "Quản Trị", "admin@test.vn",
+                null, "1998-01-01", "OTHER", "ADMIN", false, "2026-01-01T09:00:00+07:00"
+        );
+
+        when(accountRepo.findActiveById(11L)).thenReturn(Optional.of(targetUser));
+        when(accountRepo.findActiveById(25L)).thenReturn(Optional.of(adminAccount));
+        when(accountRepo.findActiveById(999L)).thenReturn(Optional.empty());
+        when(accountRepo.updatePasswordHash(org.mockito.ArgumentMatchers.eq(11L), anyString())).thenReturn(true);
+
+        AdminUserService service = new AdminUserService(
+                repo, presence, accountRepo, profileService,
+                mock(AuthSessionManager.class), mock(AccountLockService.class), hasher
+        );
+
+        ProfileException mismatchEx = assertThrows(
+                ProfileException.class,
+                () -> service.updateUserPassword(25L, 11L, "NewPass#2026", "OtherPass#2026")
+        );
+        assertEquals("VALIDATION_ERROR", mismatchEx.errorCode());
+        verify(accountRepo, never()).updatePasswordHash(anyLong(), anyString());
+
+        ProfileException shortEx = assertThrows(
+                ProfileException.class,
+                () -> service.updateUserPassword(25L, 11L, "short12", "short12")
+        );
+        assertEquals("VALIDATION_ERROR", shortEx.errorCode());
+
+        ProfileException adminEx = assertThrows(
+                ProfileException.class,
+                () -> service.updateUserPassword(25L, 25L, "NewPass#2026", "NewPass#2026")
+        );
+        assertEquals("FORBIDDEN", adminEx.errorCode());
+
+        ProfileException missingEx = assertThrows(
+                ProfileException.class,
+                () -> service.updateUserPassword(25L, 999L, "NewPass#2026", "NewPass#2026")
+        );
+        assertEquals("NOT_FOUND", missingEx.errorCode());
+
+        PasswordUpdateResultDto result = service.updateUserPassword(25L, 11L, "NewPass#2026", "NewPass#2026");
+        assertEquals(11L, result.userId());
+        assertEquals("pwtarget01", result.username());
+        assertFalse(result.message().contains("NewPass#2026"));
+
+        org.mockito.ArgumentCaptor<String> hashCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(accountRepo).updatePasswordHash(org.mockito.ArgumentMatchers.eq(11L), hashCaptor.capture());
+        assertTrue(hashCaptor.getValue().startsWith("{pbkdf2@sha256$"));
+        assertTrue(hasher.matches("NewPass#2026", hashCaptor.getValue()));
     }
 }

@@ -68,6 +68,12 @@ class TcpAdminAuthorizationTest {
                         10L, "locktest01", "Nguyễn Khóa Thử", "lock01@test.vn", false, "ACTIVE",
                         "2026-12-08T12:01:00+07:00", "Đã mở khóa tài khoản @locktest01 (ID #10)."
                 ));
+        when(adminUserService.updateUserPassword(25L, 11L, "NewPass#2026", "NewPass#2026"))
+                .thenReturn(new AdminUserService.PasswordUpdateResultDto(
+                        11L, "pwtarget01", "Trần Đổi Mật Khẩu", "Đã cập nhật mật khẩu mới cho tài khoản @pwtarget01 (ID #11)."
+                ));
+        when(adminUserService.updateUserPassword(25L, 11L, "NewPass#2026", "Mismatch#999"))
+                .thenThrow(new ProfileException("VALIDATION_ERROR", "Mật khẩu xác nhận không khớp với mật khẩu mới."));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -187,5 +193,23 @@ class TcpAdminAuthorizationTest {
         assertEquals("ADMIN_SET_USER_LOCK_RESULT", adminUnlockOk.get("type"));
         assertEquals(Boolean.FALSE, adminUnlockOk.get("locked"));
         assertEquals("ACTIVE", adminUnlockOk.get("accountStatus"));
+
+        Map<String, Object> userUpdatePwDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_UPDATE_PASSWORD\",\"sessionToken\":\"user-token\",\"userId\":11,\"newPassword\":\"NewPass#2026\",\"confirmNewPassword\":\"NewPass#2026\"}");
+        assertFalse((Boolean) userUpdatePwDenied.get("ok"));
+        assertEquals("FORBIDDEN", userUpdatePwDenied.get("errorCode"));
+        assertEquals("ADMIN_UPDATE_PASSWORD_RESULT", userUpdatePwDenied.get("type"));
+
+        Map<String, Object> adminUpdatePwOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_UPDATE_PASSWORD\",\"sessionToken\":\"admin-token\",\"userId\":11,\"newPassword\":\"NewPass#2026\",\"confirmNewPassword\":\"NewPass#2026\"}");
+        assertTrue((Boolean) adminUpdatePwOk.get("ok"));
+        assertEquals("ADMIN_UPDATE_PASSWORD_RESULT", adminUpdatePwOk.get("type"));
+        assertEquals(11L, adminUpdatePwOk.get("userId"));
+
+        Map<String, Object> adminUpdatePwMismatch = server.processJsonLine(
+                "{\"type\":\"ADMIN_UPDATE_PASSWORD\",\"sessionToken\":\"admin-token\",\"userId\":11,\"newPassword\":\"NewPass#2026\",\"confirmNewPassword\":\"Mismatch#999\"}");
+        assertFalse((Boolean) adminUpdatePwMismatch.get("ok"));
+        assertEquals("VALIDATION_ERROR", adminUpdatePwMismatch.get("errorCode"));
+        assertEquals("ADMIN_UPDATE_PASSWORD_RESULT", adminUpdatePwMismatch.get("type"));
     }
 }

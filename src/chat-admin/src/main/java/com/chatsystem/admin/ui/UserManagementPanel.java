@@ -1267,10 +1267,25 @@ public class UserManagementPanel extends JPanel {
         }
     }
 
-    private void openPasswordUpdateDialog(User user) {
+    public PasswordUpdateDialog createPasswordUpdateDialog(User user) {
         Window owner = SwingUtilities.getWindowAncestor(this);
-        PasswordUpdateDialog dialog = new PasswordUpdateDialog(owner, user);
-        dialog.setVisible(true);
+        if (liveServerMode) {
+            return new PasswordUpdateDialog(
+                    owner,
+                    user,
+                    (userId, newPassword, confirmNewPassword) ->
+                            tcpClient.updateAdminUserPassword(userId, newPassword, confirmNewPassword),
+                    summaryMessage -> showActionFeedback(summaryMessage, false)
+            );
+        }
+        return new PasswordUpdateDialog(owner, user);
+    }
+
+    private void openPasswordUpdateDialog(User user) {
+        if (user == null) {
+            return;
+        }
+        createPasswordUpdateDialog(user).setVisible(true);
     }
 
     private void openUserLoginHistoryDialog(User user) {

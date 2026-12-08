@@ -778,6 +778,27 @@ public final class DirectMessageTcpClient {
     }
 
     /**
+     * Updates {@code password_hash} for a specific user account via the Admin-only TCP operation
+     * {@code ADMIN_UPDATE_PASSWORD}. Never logs or returns plaintext passwords or hashes.
+     */
+    public String updateAdminUserPassword(long userId, String newPassword, String confirmNewPassword)
+            throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_UPDATE_PASSWORD");
+        attachSessionToken(req);
+        req.put("userId", userId);
+        req.put("newPassword", newPassword);
+        req.put("confirmNewPassword", confirmNewPassword);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối yêu cầu cập nhật mật khẩu.");
+            throw new IOException(err);
+        }
+        return resp.path("message").asText("Đã cập nhật mật khẩu mới cho tài khoản người dùng.");
+    }
+
+    /**
      * Queries live server-side online presence for the given usernames (normalized lowercase keys).
      * Pass {@code null} or an empty collection to retrieve all currently online usernames.
      * Intended for coordination with the Friends list UI.

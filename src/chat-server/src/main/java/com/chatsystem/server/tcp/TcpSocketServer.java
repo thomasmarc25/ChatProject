@@ -535,8 +535,36 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_SET_USER_LOCK" -> handleAdminSetUserLock(actingAdmin, root, null, "ADMIN_SET_USER_LOCK_RESULT");
             case "ADMIN_LOCK_USER" -> handleAdminSetUserLock(actingAdmin, root, Boolean.TRUE, "ADMIN_LOCK_USER_RESULT");
             case "ADMIN_UNLOCK_USER" -> handleAdminSetUserLock(actingAdmin, root, Boolean.FALSE, "ADMIN_UNLOCK_USER_RESULT");
+            case "ADMIN_UPDATE_PASSWORD" -> handleAdminUpdatePassword(actingAdmin, root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminUpdatePassword(RegisteredUserDto actingAdmin, JsonNode root) {
+        long userId = root.path("userId").asLong(-1L);
+        if (userId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Thiếu mã tài khoản hợp lệ cần cập nhật mật khẩu.");
+        }
+        String newPassword = root.has("newPassword") && !root.get("newPassword").isNull()
+                ? root.get("newPassword").asText("")
+                : "";
+        String confirmNewPassword = root.has("confirmNewPassword") && !root.get("confirmNewPassword").isNull()
+                ? root.get("confirmNewPassword").asText("")
+                : null;
+
+        AdminUserService.PasswordUpdateResultDto result = adminUserService.updateUserPassword(
+                actingAdmin.id(),
+                userId,
+                newPassword,
+                confirmNewPassword
+        );
+
+        Map<String, Object> resp = okResponse("ADMIN_UPDATE_PASSWORD_RESULT");
+        resp.put("userId", result.userId());
+        resp.put("username", result.username());
+        resp.put("fullName", result.fullName());
+        resp.put("message", result.message());
+        return resp;
     }
 
     private Map<String, Object> handleAdminSetUserLock(

@@ -3295,3 +3295,54 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_lock_confirm.png`, `admin_after_lock_reopen.png`, and `admin_unlock_confirm.png`.
    - **Pending Student Checks:** Manual Windows test of the complete lock -> login blocked -> unlock -> login succeeds flow on Trọng's local PostgreSQL database.
+
+
+---
+
+## Entry 47 — Admin Password-Update Dialog via Admin-Only TCP Operation (Prompt 18)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 18 received: `2026-12-08 12:05:37 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-08 12:05:51 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 18 (2026-12-08 12:05:37 +07:00) — Verbatim:**
+     ```text
+     Implement the Admin password-update dialog for a selected account. Require Admin authorization, validate confirmation and store the new hash. Verify that the selected user can log in with the new password and that other accounts are unaffected.
+     ```
+4. **Purpose:**
+   - Wire the existing Admin `PasswordUpdateDialog` to a new Admin-only TCP operation (`ADMIN_UPDATE_PASSWORD` -> `ADMIN_UPDATE_PASSWORD_RESULT`) enforcing `ADMIN` role authorization, validating password length and confirmation match on both client and server, storing a fresh PBKDF2-HMAC-SHA256 `password_hash` for strictly the selected `users.id` without logging or returning secrets, and verifying end-to-end that the selected user can log in with the new password (while the old password fails) and other accounts remain completely unaffected.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: injected `PasswordHasher`, added `PasswordUpdateResultDto` and `@Transactional public PasswordUpdateResultDto updateUserPassword(long actingAdminId, long targetUserId, String newPassword, String confirmNewPassword)` validating `targetUserId > 0`, password length `8..128`, confirmation match (`VALIDATION_ERROR`), active target existence (`NOT_FOUND`), `role = 'USER'` (blocking `ADMIN` targets with `FORBIDDEN`), hashing with PBKDF2-HMAC-SHA256 (`310,000` iterations, random salt), and updating ONLY `targetUserId` via `UserAccountRepository.updatePasswordHash` without logging or returning secrets.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_UPDATE_PASSWORD` -> `ADMIN_UPDATE_PASSWORD_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added unit tests for confirmation mismatch, short password, `ADMIN`/missing target protection, PBKDF2 hash storage strictly on target ID, and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `updateAdminUserPassword(long userId, String newPassword, String confirmNewPassword)` sending `ADMIN_UPDATE_PASSWORD`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/PasswordUpdateDialog.java`: kept the existing 2-arg preview constructor and added live PostgreSQL mode (`AsyncPasswordUpdateHandler`, `Consumer<String> onAsyncSuccess`) bound to `targetUserId = targetUser.getId()`, showing `ID #...`, validating non-empty / length `8..128` / confirmation match before calling server off-EDT via `SwingWorker`, immediately zeroing `char[]` buffers in `finally`, displaying wrapped red Vietnamese errors inline on failure, and clearing inputs + closing on success.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createPasswordUpdateDialog(User)` and wired `openPasswordUpdateDialog(User)` in authenticated mode to `tcpClient.updateAdminUserPassword(...)`, displaying the green confirmation banner on success.
+   - **Updated `AI-LOG.md` (`Entry 47`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of Admin password update (validation error, valid update, login with new password, other account unaffected) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_pw_mismatch.png` and `admin_pw_updated_banner.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `14.274 s`, 27 main Java files + 15 test files; 31/31 JUnit tests passed including `AdminUserServiceTest` 4/4 and `TcpAdminAuthorizationTest` `ADMIN_UPDATE_PASSWORD` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.583 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `6.541 s`, 34 Java files; rebuilt after shortening the live footer note so it leaves clean spacing before the Cancel button)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55459` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19107`, real Swing `AdminMainFrame` & `PasswordUpdateDialog`):**
+     - **SETUP:** Created target test user `@pw_target_01` (`ID #27`, `OldPass#2026`) and bystander test user `@pw_other_02` (`ID #28`, `OtherPass#2026`).
+     - **PASS [Case 0a & 0b — Authorization & Server Validation]:** Ordinary `USER` calling `ADMIN_UPDATE_PASSWORD` rejected (`FORBIDDEN`); direct server call with mismatched confirmation rejected (`VALIDATION_ERROR`).
+     - **PASS [Case 1 — Dialog Confirmation Validation]:** Submitting mismatched confirmation in `PasswordUpdateDialog` kept the dialog open with red Vietnamese error `"Mật khẩu xác nhận không khớp với mật khẩu mới."`.
+     - **PASS [Case 2 — Valid Password Update]:** Submitting matching `AdminReset#2026` saved the new PBKDF2 hash, cleared inputs, closed the dialog, and showed the green banner `"Đã cập nhật mật khẩu mới cho tài khoản @pw_target_01 (ID #27)."`.
+     - **PASS [Case 3 — Login with New Password & Other Accounts Unaffected]:** `@pw_target_01` old password `OldPass#2026` rejected; new password `AdminReset#2026` logged in cleanly (`validateSession()` passed); bystander `@pw_other_02` (`OtherPass#2026`) and seeded `@nguyenvanan` (`UserDemo#2026`) both logged in unaffected.
+     - **PASS [Case 4 — Direct PostgreSQL Hash & Log Privacy Check]:** `psql` confirmed `users.password_hash` for `pw_target_01` starts with `{pbkdf2@sha256$310000$` with zero plaintext stored; server stdout/stderr logs contained zero occurrences of `AdminReset#2026` or `OldPass#2026`.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_pw_mismatch.png` and `admin_pw_updated_banner.png`.
+   - **Pending Student Checks:** Manual Windows test of Admin password update on Trọng's local PostgreSQL database (mismatch validation -> valid update -> selected user logs in with new password -> another account logs in with its original password unaffected).

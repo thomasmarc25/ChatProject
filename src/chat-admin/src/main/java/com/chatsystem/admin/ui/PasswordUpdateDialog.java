@@ -12,38 +12,65 @@ import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
+import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
-import java.awt.RenderingHints;
 import java.awt.Window;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 
 /**
- * UI prototype modal dialog for updating a user's password using masked input.
- * Never displays existing passwords or password hashes, and immediately clears
- * sensitive character buffers without persisting password contents.
+ * Modal dialog for Admin password update of a selected user account using masked input.
+ * Never displays existing passwords or password hashes, and immediately clears sensitive
+ * character buffers after submission or cancellation. Supports both offline preview mode
+ * and live authenticated PostgreSQL persistence via {@link AsyncPasswordUpdateHandler}.
  */
 public class PasswordUpdateDialog extends JDialog {
+
+    @FunctionalInterface
+    public interface AsyncPasswordUpdateHandler {
+        String update(long userId, String newPassword, String confirmNewPassword) throws Exception;
+    }
+
+    private final boolean liveServerMode;
+    private final long targetUserId;
+    private final AsyncPasswordUpdateHandler asyncUpdateHandler;
+    private final Consumer<String> onAsyncSuccess;
 
     private final JPasswordField newPasswordField;
     private final JPasswordField confirmPasswordField;
     private final JLabel feedbackLabel;
     private final char defaultEchoChar;
 
+    private JButton cancelButton;
+    private JButton updateButton;
+    private volatile boolean requestInProgress = false;
+    private boolean updatedSuccessfully = false;
+    private String lastFeedbackText = "";
+
     public PasswordUpdateDialog(Window owner, User targetUser) {
+        this(owner, targetUser, null, null);
+    }
+
+    public PasswordUpdateDialog(
+            Window owner,
+            User targetUser,
+            AsyncPasswordUpdateHandler asyncUpdateHandler,
+            Consumer<String> onAsyncSuccess
+    ) {
         super(owner, "Cập nhật mật khẩu người dùng", ModalityType.APPLICATION_MODAL);
+        this.liveServerMode = asyncUpdateHandler != null;
+        this.targetUserId = targetUser != null ? targetUser.getId() : -1L;
+        this.asyncUpdateHandler = asyncUpdateHandler;
+        this.onAsyncSuccess = onAsyncSuccess;
 
         this.newPasswordField = createMaskedPasswordField("Nhập mật khẩu mới (tối thiểu 8 ký tự)");
         this.confirmPasswordField = createMaskedPasswordField("Nhập lại mật khẩu mới để xác nhận");
@@ -62,10 +89,42 @@ public class PasswordUpdateDialog extends JDialog {
         setContentPane(root);
         pack();
         setMinimumSize(new Dimension(560, getPreferredSize().height));
-        setSize(new Dimension(580, Math.max(440, getPreferredSize().height)));
+        setSize(new Dimension(580, Math.max(450, getPreferredSize().height)));
         setResizable(false);
         setLocationRelativeTo(owner);
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+    }
+
+    public long getTargetUserId() {
+        return targetUserId;
+    }
+
+    public boolean isRequestInProgress() {
+        return requestInProgress;
+    }
+
+    public boolean isUpdatedSuccessfully() {
+        return updatedSuccessfully;
+    }
+
+    public String getFeedbackText() {
+        return lastFeedbackText;
+    }
+
+    public JPasswordField getNewPasswordField() {
+        return newPasswordField;
+    }
+
+    public JPasswordField getConfirmPasswordField() {
+        return confirmPasswordField;
+    }
+
+    public JButton getUpdateButton() {
+        return updateButton;
+    }
+
+    public JButton getCancelButton() {
+        return cancelButton;
     }
 
     private JPanel createHeader() {
@@ -125,9 +184,10 @@ public class PasswordUpdateDialog extends JDialog {
                 BorderFactory.createEmptyBorder(10, 14, 10, 14)
         ));
 
-        JLabel userTitle = new JLabel(
-                "Tài khoản: " + user.getFullName() + " (@" + user.getUsername() + ")"
-        );
+        String identityLine = liveServerMode && user.getId() > 0
+                ? "Tài khoản: " + user.getFullName() + " (@" + user.getUsername() + ")  •  ID #" + user.getId()
+                : "Tài khoản: " + user.getFullName() + " (@" + user.getUsername() + ")";
+        JLabel userTitle = new JLabel(identityLine);
         userTitle.setFont(AppTheme.FONT_BODY_BOLD);
         userTitle.setForeground(AppTheme.TEXT_PRIMARY);
 
@@ -204,21 +264,26 @@ public class PasswordUpdateDialog extends JDialog {
                 )
         ));
 
-        JLabel noteLabel = new JLabel("Nguyên mẫu (không lưu mật khẩu)");
+        String footerNote = liveServerMode && targetUserId > 0
+                ? "Lưu mã băm vào PostgreSQL (ID #" + targetUserId + ")"
+                : (liveServerMode ? "Lưu mã băm vào PostgreSQL" : "Nguyên mẫu (không lưu mật khẩu)");
+        JLabel noteLabel = new JLabel(footerNote);
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
         JPanel buttonGroup = new JPanel(new FlowLayout(FlowLayout.RIGHT, AppTheme.SPACING_SM, 0));
         buttonGroup.setOpaque(false);
 
-        JButton cancelButton = AppTheme.createSecondaryButton("Hủy", 96);
+        cancelButton = AppTheme.createSecondaryButton("Hủy", 96);
         cancelButton.addActionListener(e -> {
-            clearSensitiveBuffers();
-            dispose();
+            if (!requestInProgress) {
+                clearSensitiveBuffers();
+                dispose();
+            }
         });
 
-        JButton updateButton = AppTheme.createPrimaryButton("Cập nhật mật khẩu", 168);
-        updateButton.addActionListener(e -> handleValidateAndClose());
+        updateButton = AppTheme.createPrimaryButton("Cập nhật mật khẩu", 168);
+        updateButton.addActionListener(e -> handleValidateAndSubmit());
 
         buttonGroup.add(cancelButton);
         buttonGroup.add(updateButton);
@@ -228,31 +293,103 @@ public class PasswordUpdateDialog extends JDialog {
         return footer;
     }
 
-    private void handleValidateAndClose() {
+    private void handleValidateAndSubmit() {
+        if (requestInProgress) {
+            return;
+        }
         char[] pw1 = newPasswordField.getPassword();
         char[] pw2 = confirmPasswordField.getPassword();
+        final String newPassword;
+        final String confirmPassword;
         try {
             if (pw1.length == 0 || pw2.length == 0) {
-                feedbackLabel.setForeground(AppTheme.DANGER);
-                feedbackLabel.setText("Vui lòng nhập đầy đủ mật khẩu mới và xác nhận mật khẩu.");
+                showFeedback("Vui lòng nhập đầy đủ mật khẩu mới và xác nhận mật khẩu.", AppTheme.DANGER);
                 return;
             }
             if (pw1.length < 8) {
-                feedbackLabel.setForeground(AppTheme.DANGER);
-                feedbackLabel.setText("Mật khẩu mới phải có độ dài tối thiểu 8 ký tự.");
+                showFeedback("Mật khẩu mới phải có độ dài tối thiểu 8 ký tự.", AppTheme.DANGER);
+                return;
+            }
+            if (pw1.length > 128) {
+                showFeedback("Mật khẩu mới không được vượt quá 128 ký tự.", AppTheme.DANGER);
                 return;
             }
             if (!Arrays.equals(pw1, pw2)) {
-                feedbackLabel.setForeground(AppTheme.DANGER);
-                feedbackLabel.setText("Mật khẩu xác nhận không khớp với mật khẩu mới.");
+                showFeedback("Mật khẩu xác nhận không khớp với mật khẩu mới.", AppTheme.DANGER);
                 return;
             }
-            clearSensitiveBuffers();
-            dispose();
+            if (!liveServerMode) {
+                updatedSuccessfully = true;
+                clearSensitiveBuffers();
+                dispose();
+                return;
+            }
+            newPassword = new String(pw1);
+            confirmPassword = new String(pw2);
         } finally {
             Arrays.fill(pw1, '\0');
             Arrays.fill(pw2, '\0');
         }
+
+        requestInProgress = true;
+        cancelButton.setEnabled(false);
+        updateButton.setEnabled(false);
+        updateButton.setText("Đang lưu...");
+        showFeedback("Đang mã hóa và cập nhật mật khẩu trên máy chủ...", AppTheme.TEXT_SECONDARY);
+
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return asyncUpdateHandler.update(targetUserId, newPassword, confirmPassword);
+            }
+
+            @Override
+            protected void done() {
+                requestInProgress = false;
+                try {
+                    String summary = get();
+                    updatedSuccessfully = true;
+                    lastFeedbackText = summary != null ? summary : "";
+                    clearSensitiveBuffers();
+                    dispose();
+                    if (onAsyncSuccess != null) {
+                        onAsyncSuccess.accept(lastFeedbackText);
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    restoreAfterError("Yêu cầu cập nhật mật khẩu bị gián đoạn.");
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể cập nhật mật khẩu trên máy chủ."
+                            : cause.getMessage();
+                    restoreAfterError(msg);
+                }
+            }
+        }.execute();
+    }
+
+    private void restoreAfterError(String message) {
+        cancelButton.setEnabled(true);
+        updateButton.setEnabled(true);
+        updateButton.setText("Cập nhật mật khẩu");
+        showFeedback(message, AppTheme.DANGER);
+    }
+
+    private void showFeedback(String message, Color color) {
+        lastFeedbackText = message != null ? message : "";
+        feedbackLabel.setForeground(color);
+        if (lastFeedbackText.isBlank()) {
+            feedbackLabel.setText(" ");
+        } else {
+            String escaped = lastFeedbackText
+                    .replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;");
+            feedbackLabel.setText("<html><div style='width:390px;'>" + escaped + "</div></html>");
+        }
+        pack();
+        setSize(new Dimension(580, Math.max(450, getPreferredSize().height)));
     }
 
     private void clearSensitiveBuffers() {

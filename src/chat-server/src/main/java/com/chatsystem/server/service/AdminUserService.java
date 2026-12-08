@@ -9,6 +9,7 @@ import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord;
 import com.chatsystem.server.security.AuthSessionManager;
+import com.chatsystem.server.security.PasswordHasher;
 import com.chatsystem.server.service.AccountLockService.AccountLockResultDto;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -20,12 +21,13 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Administrative user-directory query, update, lock/unlock, and soft-deletion service backing
- * {@code ADMIN_LIST_USERS}, {@code ADMIN_UPDATE_USER}, {@code ADMIN_SET_USER_LOCK}, and
- * {@code ADMIN_DELETE_USER}. Reuses Query 1 from {@code script/03_admin_queries.sql} via
- * {@link AdminUserRepository}, live presence from {@link PresenceService}, profile validation
- * from {@link UserProfileService}, shared lock/unlock persistence from {@link AccountLockService},
- * and Rule 8 soft-deletion semantics ({@code users.deleted_at}) preserving {@code ON DELETE RESTRICT}
+ * Administrative user-directory query, update, lock/unlock, password-update, and soft-deletion
+ * service backing {@code ADMIN_LIST_USERS}, {@code ADMIN_UPDATE_USER}, {@code ADMIN_SET_USER_LOCK},
+ * {@code ADMIN_UPDATE_PASSWORD}, and {@code ADMIN_DELETE_USER}. Reuses Query 1 from
+ * {@code script/03_admin_queries.sql} via {@link AdminUserRepository}, live presence from
+ * {@link PresenceService}, profile validation from {@link UserProfileService}, shared lock/unlock
+ * persistence from {@link AccountLockService}, PBKDF2 hashing from {@link PasswordHasher}, and
+ * Rule 8 soft-deletion semantics ({@code users.deleted_at}) preserving {@code ON DELETE RESTRICT}
  * foreign keys.
  */
 @Service
@@ -45,12 +47,21 @@ public class AdminUserService {
     ) {
     }
 
+    public record PasswordUpdateResultDto(
+            long userId,
+            String username,
+            String fullName,
+            String message
+    ) {
+    }
+
     private final AdminUserRepository adminUserRepository;
     private final PresenceService presenceService;
     private final UserAccountRepository userAccountRepository;
     private final UserProfileService userProfileService;
     private final AuthSessionManager authSessionManager;
     private final AccountLockService accountLockService;
+    private final PasswordHasher passwordHasher;
 
     public AdminUserService(
             AdminUserRepository adminUserRepository,
@@ -58,7 +69,8 @@ public class AdminUserService {
             UserAccountRepository userAccountRepository,
             UserProfileService userProfileService,
             AuthSessionManager authSessionManager,
-            AccountLockService accountLockService
+            AccountLockService accountLockService,
+            PasswordHasher passwordHasher
     ) {
         this.adminUserRepository = adminUserRepository;
         this.presenceService = presenceService;
@@ -66,6 +78,7 @@ public class AdminUserService {
         this.userProfileService = userProfileService;
         this.authSessionManager = authSessionManager;
         this.accountLockService = accountLockService;
+        this.passwordHasher = passwordHasher;
     }
 
     @Transactional(readOnly = true)
@@ -263,6 +276,61 @@ public class AdminUserService {
     @Transactional
     public AccountLockResultDto setUserLocked(long actingAdminId, long targetUserId, boolean locked) {
         return accountLockService.setAccountLocked(actingAdminId, targetUserId, locked);
+    }
+
+    /**
+     * Updates {@code password_hash} in PostgreSQL for a single active {@code USER} account
+     * identified strictly by {@code targetUserId}. Validates length and confirmation match,
+     * hashes with PBKDF2-HMAC-SHA256, and never logs or returns plaintext passwords or hashes.
+     */
+    @Transactional
+    public PasswordUpdateResultDto updateUserPassword(
+            long actingAdminId,
+            long targetUserId,
+            String newPassword,
+            String confirmNewPassword
+    ) {
+        if (targetUserId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Mã tài khoản cần cập nhật mật khẩu không hợp lệ.");
+        }
+        if (newPassword == null || newPassword.isBlank()) {
+            throw new ProfileException("VALIDATION_ERROR", "Vui lòng nhập mật khẩu mới.");
+        }
+        if (newPassword.length() < 8) {
+            throw new ProfileException("VALIDATION_ERROR", "Mật khẩu mới phải có độ dài tối thiểu 8 ký tự.");
+        }
+        if (newPassword.length() > 128) {
+            throw new ProfileException("VALIDATION_ERROR", "Mật khẩu mới không được vượt quá 128 ký tự.");
+        }
+        if (confirmNewPassword == null || !newPassword.equals(confirmNewPassword)) {
+            throw new ProfileException("VALIDATION_ERROR", "Mật khẩu xác nhận không khớp với mật khẩu mới.");
+        }
+
+        AuthUserRecord target = userAccountRepository.findActiveById(targetUserId)
+                .orElseThrow(() -> new ProfileException(
+                        "NOT_FOUND",
+                        "Không tìm thấy tài khoản đang hoạt động (ID #" + targetUserId + ")."
+                ));
+
+        if (!"USER".equalsIgnoreCase(target.role())) {
+            throw new ProfileException(
+                    "FORBIDDEN",
+                    "Không được phép đặt lại mật khẩu tài khoản quản trị viên (ADMIN) qua màn hình Quản lý người dùng."
+            );
+        }
+
+        String newHash = passwordHasher.hash(newPassword);
+        boolean updated = userAccountRepository.updatePasswordHash(targetUserId, newHash);
+        if (!updated) {
+            throw new ProfileException(
+                    "NOT_FOUND",
+                    "Không thể cập nhật mật khẩu vì tài khoản (ID #" + targetUserId + ") không còn hoạt động."
+            );
+        }
+
+        String message = "Đã cập nhật mật khẩu mới cho tài khoản @" + target.username()
+                + " (ID #" + target.id() + ").";
+        return new PasswordUpdateResultDto(target.id(), target.username(), target.fullName(), message);
     }
 
     private static String normalizeStatusFilter(String raw) {
