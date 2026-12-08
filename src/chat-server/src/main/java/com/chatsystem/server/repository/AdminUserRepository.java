@@ -7,17 +7,21 @@ import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * PostgreSQL data-access layer for Admin User Management, directly reusing
- * Query 1 from {@code script/03_admin_queries.sql}.
+ * Queries 1, 2B, and 6 from {@code script/03_admin_queries.sql}.
  */
 @Repository
 public class AdminUserRepository {
 
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter ISO_LOCAL_DATE_TIME = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
+    private static final DateTimeFormatter LOCAL_VN_ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
     public record AdminUserRow(
             long id,
@@ -41,6 +45,19 @@ public class AdminUserRepository {
             String friendEmail,
             boolean friendLocked,
             String friendshipCreatedAtVn
+    ) {
+    }
+
+    public record AdminNewRegistrationRow(
+            long userId,
+            String username,
+            String fullName,
+            String email,
+            String gender,
+            String role,
+            String createdAtVn,
+            boolean locked,
+            boolean softDeleted
     ) {
     }
 
@@ -180,5 +197,93 @@ public class AdminUserRepository {
                 },
                 targetUserId
         );
+    }
+
+    /**
+     * Reuses Query 6 from {@code script/03_admin_queries.sql}:
+     * Lists newly registered {@code role = 'USER'} accounts within the optional Vietnam
+     * calendar date range {@code [fromDate, toDate]} (inclusive), filtered by optional name/username
+     * substring, and sorted by {@code CREATED_ASC} | {@code CREATED_DESC} | {@code NAME_ASC} | {@code NAME_DESC}.
+     * Explicitly retains soft-deleted accounts ({@code deleted_at IS NOT NULL}) per Rule 8
+     * for accurate historical registration reporting.
+     */
+    public List<AdminNewRegistrationRow> findNewRegistrations(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String nameFilter,
+            String sortBy
+    ) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT
+                    u.id,
+                    u.username,
+                    u.full_name,
+                    u.email,
+                    u.gender,
+                    u.role,
+                    u.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS created_at_vn,
+                    u.is_locked,
+                    (u.deleted_at IS NOT NULL) AS is_soft_deleted
+                FROM users u
+                WHERE u.role = 'USER'
+                """);
+
+        List<Object> params = new ArrayList<>();
+        if (fromDate != null) {
+            sql.append(" AND u.created_at >= ?");
+            params.add(fromDate.atStartOfDay(VN_ZONE).toOffsetDateTime());
+        }
+        if (toDate != null) {
+            sql.append(" AND u.created_at < ?");
+            params.add(toDate.plusDays(1).atStartOfDay(VN_ZONE).toOffsetDateTime());
+        }
+        if (nameFilter != null && !nameFilter.isBlank()) {
+            String trimmed = nameFilter.strip();
+            sql.append(" AND (u.full_name ILIKE '%' || ? || '%' OR u.username ILIKE '%' || ? || '%')");
+            params.add(trimmed);
+            params.add(trimmed);
+        }
+
+        String normalizedSort = sortBy == null ? "CREATED_ASC" : sortBy;
+        sql.append(switch (normalizedSort) {
+            case "NAME_ASC" -> " ORDER BY u.full_name ASC, u.id ASC";
+            case "NAME_DESC" -> " ORDER BY u.full_name DESC, u.id DESC";
+            case "CREATED_DESC" -> " ORDER BY u.created_at DESC, u.id DESC";
+            default -> " ORDER BY u.created_at ASC, u.id ASC";
+        });
+
+        return jdbcTemplate.query(
+                sql.toString(),
+                (rs, rowNum) -> {
+                    LocalDateTime createdVn = rs.getObject("created_at_vn", LocalDateTime.class);
+                    if (createdVn == null) {
+                        Timestamp ts = rs.getTimestamp("created_at_vn");
+                        createdVn = ts != null ? ts.toLocalDateTime() : null;
+                    }
+                    return new AdminNewRegistrationRow(
+                            rs.getLong("id"),
+                            rs.getString("username"),
+                            rs.getString("full_name"),
+                            rs.getString("email"),
+                            rs.getString("gender"),
+                            rs.getString("role"),
+                            createdVn != null ? createdVn.format(LOCAL_VN_ISO) : "",
+                            rs.getBoolean("is_locked"),
+                            rs.getBoolean("is_soft_deleted")
+                    );
+                },
+                params.toArray()
+        );
+    }
+
+    /**
+     * Counts all historical {@code role = 'USER'} registrations (including soft-deleted accounts).
+     */
+    public int countAllUserRegistrations() {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*)::INT FROM users WHERE role = 'USER'",
+                Integer.class
+        );
+        return count != null ? count : 0;
     }
 }

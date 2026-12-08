@@ -7,6 +7,7 @@ import com.chatsystem.server.repository.AdminChatGroupRepository;
 import com.chatsystem.server.repository.AdminChatGroupRepository.AdminChatGroupRow;
 import com.chatsystem.server.repository.AdminChatGroupRepository.AdminGroupMemberRow;
 import com.chatsystem.server.repository.AdminUserRepository;
+import com.chatsystem.server.repository.AdminUserRepository.AdminNewRegistrationRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserFriendRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
 import com.chatsystem.server.repository.LoginHistoryRepository;
@@ -23,6 +24,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.text.Collator;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -131,6 +133,28 @@ public class AdminUserService {
             boolean accountLocked,
             boolean online,
             String joinedAt
+    ) {
+    }
+
+    public record AdminNewRegistrationItemDto(
+            long userId,
+            String username,
+            String fullName,
+            String email,
+            String gender,
+            String role,
+            String createdAtVn,
+            boolean locked,
+            boolean softDeleted
+    ) {
+    }
+
+    public record AdminNewRegistrationsResultDto(
+            List<AdminNewRegistrationItemDto> records,
+            int totalMatched,
+            int systemTotalRegistrations,
+            int matchedActiveCount,
+            int matchedSoftDeletedCount
     ) {
     }
 
@@ -603,6 +627,82 @@ public class AdminUserService {
             ));
         }
         return List.copyOf(items);
+    }
+
+    /**
+     * Admin new-registrations report query (Query 6 in {@code script/03_admin_queries.sql}).
+     * Retains soft-deleted {@code USER} accounts per Rule 8, enforces {@code YYYY-MM-DD}
+     * date-range bounds in {@code Asia/Ho_Chi_Minh}, filters by full name or username,
+     * and preserves sorting by creation time or Vietnamese alphabetical full name.
+     */
+    @Transactional(readOnly = true)
+    public AdminNewRegistrationsResultDto listNewRegistrations(
+            String rawFromDate,
+            String rawToDate,
+            String rawNameFilter,
+            String rawSortBy
+    ) {
+        LocalDate fromDate = parseOptionalDate(rawFromDate, "Từ ngày");
+        LocalDate toDate = parseOptionalDate(rawToDate, "Đến ngày");
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new ProfileException(
+                    "VALIDATION_ERROR",
+                    "Lỗi khoảng thời gian: 'Từ ngày' (" + fromDate
+                            + ") không được lớn hơn 'Đến ngày' (" + toDate + ")."
+            );
+        }
+
+        String nameFilter = rawNameFilter == null ? "" : rawNameFilter.strip();
+        String sortBy = normalizeSortBy(rawSortBy);
+
+        List<AdminNewRegistrationRow> rows = adminUserRepository.findNewRegistrations(
+                fromDate,
+                toDate,
+                nameFilter,
+                sortBy
+        );
+        int systemTotal = adminUserRepository.countAllUserRegistrations();
+
+        List<AdminNewRegistrationItemDto> items = new ArrayList<>(rows.size());
+        int activeCount = 0;
+        int softDeletedCount = 0;
+        for (AdminNewRegistrationRow row : rows) {
+            if (row.softDeleted()) {
+                softDeletedCount++;
+            } else if (!row.locked()) {
+                activeCount++;
+            }
+            items.add(new AdminNewRegistrationItemDto(
+                    row.userId(),
+                    row.username(),
+                    row.fullName(),
+                    row.email(),
+                    row.gender(),
+                    row.role(),
+                    row.createdAtVn(),
+                    row.locked(),
+                    row.softDeleted()
+            ));
+        }
+
+        if ("NAME_ASC".equals(sortBy) || "NAME_DESC".equals(sortBy)) {
+            Collator viCollator = Collator.getInstance(Locale.of("vi", "VN"));
+            boolean ascending = "NAME_ASC".equals(sortBy);
+            items.sort((a, b) -> {
+                int cmp = ascending
+                        ? viCollator.compare(a.fullName(), b.fullName())
+                        : viCollator.compare(b.fullName(), a.fullName());
+                return cmp != 0 ? cmp : Long.compare(a.userId(), b.userId());
+            });
+        }
+
+        return new AdminNewRegistrationsResultDto(
+                List.copyOf(items),
+                items.size(),
+                systemTotal,
+                activeCount,
+                softDeletedCount
+        );
     }
 
     private static LocalDate parseOptionalDate(String raw, String fieldLabel) {

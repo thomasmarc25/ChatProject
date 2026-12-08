@@ -53,6 +53,7 @@ public class AdminMainFrame extends JFrame {
     private LoginHistoryPanel loginHistoryPanel;
     private ChatGroupManagementPanel chatGroupManagementPanel;
     private SpamReportPanel spamReportPanel;
+    private NewUserRegistrationPanel newUserRegistrationPanel;
     private RegistrationChartPanel registrationChartPanel;
     private ActivityChartPanel activityChartPanel;
 
@@ -146,7 +147,7 @@ public class AdminMainFrame extends JFrame {
         this.loginHistoryPanel = new LoginHistoryPanel(userRepository, this.tcpClient);
         this.chatGroupManagementPanel = new ChatGroupManagementPanel(userRepository, this.tcpClient);
         this.spamReportPanel = new SpamReportPanel(userRepository, this.tcpClient);
-        NewUserRegistrationPanel newUserRegistrationPanel = new NewUserRegistrationPanel(userRepository);
+        this.newUserRegistrationPanel = new NewUserRegistrationPanel(userRepository, this.tcpClient);
         this.registrationChartPanel = new RegistrationChartPanel(userRepository);
         FriendStatisticsPanel friendStatisticsPanel = new FriendStatisticsPanel(userRepository);
         UserActivityPanel userActivityPanel = new UserActivityPanel(userRepository);
@@ -215,7 +216,12 @@ public class AdminMainFrame extends JFrame {
                     this.spamReportPanel.refreshFromServer();
                 }
             }
-            case SidebarPanel.NAV_NEW_REGISTRATIONS -> contentCardLayout.show(contentDeckPanel, CARD_NEW_REGISTRATIONS);
+            case SidebarPanel.NAV_NEW_REGISTRATIONS -> {
+                contentCardLayout.show(contentDeckPanel, CARD_NEW_REGISTRATIONS);
+                if (this.tcpClient.isAuthenticated() && this.newUserRegistrationPanel != null) {
+                    this.newUserRegistrationPanel.refreshFromServer();
+                }
+            }
             case SidebarPanel.NAV_REGISTRATION_CHART -> contentCardLayout.show(contentDeckPanel, CARD_REGISTRATION_CHART);
             case SidebarPanel.NAV_FRIEND_STATS -> contentCardLayout.show(contentDeckPanel, CARD_FRIEND_STATS);
             case SidebarPanel.NAV_USER_ACTIVITY -> contentCardLayout.show(contentDeckPanel, CARD_USER_ACTIVITY);
@@ -292,6 +298,10 @@ public class AdminMainFrame extends JFrame {
 
     public SpamReportPanel getSpamReportPanel() {
         return spamReportPanel;
+    }
+
+    public NewUserRegistrationPanel getNewUserRegistrationPanel() {
+        return newUserRegistrationPanel;
     }
 
     public RegistrationChartPanel getRegistrationChartPanel() {

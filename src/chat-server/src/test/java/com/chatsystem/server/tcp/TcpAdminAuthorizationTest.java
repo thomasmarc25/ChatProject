@@ -88,6 +88,8 @@ class TcpAdminAuthorizationTest {
                 .thenReturn(java.util.List.of(new AdminUserService.AdminGroupMemberItemDto(
                         1L, 1L, "nguyenvanan", "Nguyễn Văn An", "an@test.vn", "ADMIN", "USER", false, true, "2026-01-20T09:00:00"
                 )));
+        when(adminUserService.listNewRegistrations("2026-02-01", "2026-02-28", "an", "CREATED_DESC"))
+                .thenReturn(new AdminUserService.AdminNewRegistrationsResultDto(java.util.List.of(), 0, 25, 0, 0));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -278,5 +280,17 @@ class TcpAdminAuthorizationTest {
         assertTrue((Boolean) adminGroupMembersOk.get("ok"));
         assertEquals("ADMIN_LIST_GROUP_MEMBERS_RESULT", adminGroupMembersOk.get("type"));
         assertEquals(1, adminGroupMembersOk.get("totalMembers"));
+
+        Map<String, Object> userNewRegsDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_NEW_REGISTRATIONS\",\"sessionToken\":\"user-token\",\"fromDate\":\"2026-02-01\",\"toDate\":\"2026-02-28\"}");
+        assertFalse((Boolean) userNewRegsDenied.get("ok"));
+        assertEquals("FORBIDDEN", userNewRegsDenied.get("errorCode"));
+        assertEquals("ADMIN_LIST_NEW_REGISTRATIONS_RESULT", userNewRegsDenied.get("type"));
+
+        Map<String, Object> adminNewRegsOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_NEW_REGISTRATIONS\",\"sessionToken\":\"admin-token\",\"fromDate\":\"2026-02-01\",\"toDate\":\"2026-02-28\",\"nameFilter\":\"an\",\"sortBy\":\"CREATED_DESC\"}");
+        assertTrue((Boolean) adminNewRegsOk.get("ok"));
+        assertEquals("ADMIN_LIST_NEW_REGISTRATIONS_RESULT", adminNewRegsOk.get("type"));
+        assertEquals(25, adminNewRegsOk.get("systemTotalRegistrations"));
     }
 }

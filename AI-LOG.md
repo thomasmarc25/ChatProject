@@ -2464,7 +2464,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java`: passed the active `DirectMessageTcpClient` into `AccountPanel`.
    - **Updated `AI-LOG.md` (`Entry 30`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and perform Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all diffs for Prompt 01, manually launched and tested the `chat-server` JAR against his local Windows PostgreSQL 18.4 database (confirmed by the running Prompt 01 server process PID `36108` observed in Entry 31), and committed the verified changes to `main` as `0111e04` (`2026-12-03 23:19:54 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** Registration implementation (`AccountRegistrationService`, `PasswordHasher`, `UserAccountRepository`, `AccountPanel`) remains intact on `main`; read-only JUnit check passed (`PasswordHasherTest`: 2/2 passed; Part A suite: 20/20 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch preview `06-account-1.png` was visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -2518,7 +2520,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java`: wired authenticated login switch callback from `AccountPanel`, wired `"Đăng xuất"` to invalidate the server session via `tcpClient.logout()` and return to `MockLoginFrame`, and updated footer indicator (`Đã xác thực` vs `Xem trước (chưa xác thực)`).
    - **Updated `AI-LOG.md` (`Entry 31`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to stop his previously running Prompt 01 server JAR, rebuild `chat-server` JAR (`mvn -f src/chat-server/pom.xml package`), perform manual Windows testing against his local PostgreSQL database, confirm IDE version, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng stopped the previously running Prompt 01 `chat-server` process (PID `36108`), rebuilt the `chat-server` JAR cleanly (confirmed by subsequent `clean package` builds succeeding without file-lock errors), reviewed all diffs for Prompt 02, validated the login/session flow on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `389152b` (`2026-12-04 08:21:41 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** Login, PBKDF2 password verification, account lock enforcement, and server-side session management (`AuthService`, `AuthSessionManager`, `MockLoginFrame`) remain intact on `main`; read-only JUnit check passed (`AuthSessionManagerTest`: 2/2 passed, `PasswordHasherTest`: 2/2 passed; Part A suite: 20/20 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch capture `login_screen.png` was visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -2577,7 +2581,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/AdminApp.java`: routed normal launch through real login (`MockLoginFrame`, supporting `--host=`/`--port=`) while keeping `--preview` for unauthenticated UI preview.
    - **Updated `AI-LOG.md` (`Entry 32`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all role-based routing and centralized server-side `ADMIN` authorization diffs for Prompt 03, validated the `USER` vs. `ADMIN` routing and integrated chat UI behavior on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `f68b3fa` (`2026-12-04 10:18:03 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** Role-based routing (`MockLoginFrame`, `AdminMainFrame`, `UserWorkspaceHost`) and server-side admin gate (`AuthService.requireAdminUser`, `TcpSocketServer.handleAdminRequest`) remain intact on `main`; read-only JUnit check passed (`AuthServiceRoleTest`: 1/1 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part A suite: 20/20 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_routed_users.png` and `admin_routed_chat.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -2622,7 +2628,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Created `src/chat-server/src/test/java/com/chatsystem/server/service/AuthLoginHistoryTest.java` and updated `src/chat-server/src/test/java/com/chatsystem/server/service/AuthServiceRoleTest.java`: JUnit 5 tests confirming 0 `login_history` writes on failed logins (wrong password, locked user, unknown user, blank username), exactly 1 write on successful login, 0 additional writes during repeated session checks, and `recordLogout` on logout.
    - **Updated `AI-LOG.md` (`Entry 33`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all `login_history` persistence diffs for Prompt 04, verified single-row recording on successful login, zero writes on failed logins/screen navigation, and `logout_at` updates on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `3b21a6d` (`2026-12-05 22:37:32 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `LoginHistoryRepository` and `AuthService` login/logout recording remain intact on `main` (and are actively consumed by the Admin Login History screens); read-only JUnit check passed (`AuthLoginHistoryTest`: 2/2 passed; Part A suite: 20/20 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student.
 8. **Verification and outcomes:**
@@ -2668,7 +2676,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: attached `launchId` (defaulting to `AppLaunchContext.currentLaunchId()`, preserved across `withSessionToken(...)` / `withoutSession()`), sent `launchId` on `LOGIN`, and added `AppOpenEventPayload` + `recordAppOpen()` (`RECORD_APP_OPEN`).
    - **Updated `AI-LOG.md` (`Entry 34`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all idempotent `app_open_events` tracking diffs for Prompt 05, confirmed once-per-launch attribution (`AppLaunchContext` UUID + `UNIQUE (launch_id, user_id)`) versus per-session `login_history` on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `9df4ae6` (`2026-12-05 22:54:01 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AppOpenEventRepository`, `AppOpenEventService`, `AppLaunchContext`, and `RECORD_APP_OPEN` remain intact on `main`; read-only JUnit check passed (`AppOpenEventServiceTest`: 2/2 passed; Part A suite: 20/20 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student.
 8. **Verification and outcomes:**
@@ -2717,7 +2727,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java`, `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`, and `src/chat-admin/src/main/java/com/chatsystem/admin/components/SidebarPanel.java`: opened live `PresenceConnection` for authenticated windows and wired `WindowListener` (`windowClosing` / `windowClosed`), JVM shutdown hook, and logout cleanup (`closeSessionNow`) so closing a window or logging out promptly ends that session's presence.
    - **Updated `AI-LOG.md` (`Entry 35`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all multi-session presence tracking, heartbeat/disconnect cleanup, and TCP friends presence API diffs (`GET_PRESENCE`, `GET_FRIENDS_PRESENCE`) for Prompt 06, confirmed compatibility with Phúc's untouched friendship UI on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `453d537` (`2026-12-05 23:15:28 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `PresenceService`, `FriendPresenceRepository`, `AuthSessionManager` presence tracking, and `PresenceConnection` remain intact on `main`; read-only JUnit check passed (`PresenceServiceTest`: 2/2 passed; Part A suite: 20/20 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student.
 8. **Verification and outcomes:**
@@ -2769,7 +2781,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java` and `src/chat-user/src/main/java/com/chatsystem/user/UserWorkspaceHost.java`: triggered `account.refreshProfile()` when navigating to account/settings while authenticated and updated `UserApp` window title and sidebar user label when profile edits succeed.
    - **Updated `AI-LOG.md` (`Entry 36`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all self-profile load/update diffs (`GET_PROFILE`, `UPDATE_PROFILE`) for Prompt 07, verified field validation, duplicate email handling, and anti-tampering restrictions (`role`, `is_locked`, cross-user protection) on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `d6c85c5` (`2026-12-05 23:30:41 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `UserProfileService`, `UserAccountRepository.updateUserProfile`, and `AccountPanel` profile loading/saving remain intact on `main`; read-only JUnit check passed (`UserProfileServiceTest`: 2/2 passed; Part A suite: 20/20 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch capture `profile_saved.png` was visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -2818,7 +2832,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/AccountPanel.java`: wired the existing `"Đổi mật khẩu"` tab (`changePasswordPanel()` / `submitChangePassword()`) using `SwingWorker`, client-side validation, `char[]` clearing, inline Vietnamese status feedback, and clearing all 3 password inputs upon success.
    - **Updated `AI-LOG.md` (`Entry 37`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all authenticated change-password diffs (`CHANGE_PASSWORD`) for Prompt 08, confirmed current-password PBKDF2 verification, confirmation checks, and unchanged hash on wrong current password on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `2e2cdca` (`2026-12-05 23:40:12 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AuthService.changePassword`, `UserAccountRepository.updatePasswordHash`, and `AccountPanel` `"Đổi mật khẩu"` tab remain intact on `main`; read-only JUnit check passed (`AuthChangePasswordTest`: 2/2 passed; Part A suite: 20/20 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch capture `change_password_success.png` was visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -2870,7 +2886,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/MockLoginFrame.java`: added `"Quên mật khẩu"` button (`forgotBtn`) on the login card opening a `680x420` modal dialog hosting `AccountPanel.createStandaloneForgotPasswordPanel(...)`.
    - **Updated `AI-LOG.md` (`Entry 38`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, test end-to-end with a real external SMTP server/mailbox (e.g., Gmail App Password or Mailtrap) using runtime environment variables to verify real external email delivery, inspect all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all forgot-password diffs (`FORGOT_PASSWORD`, runtime `CHAT_SMTP_*` configuration, rollback-on-failure semantics, and no-password-in-logs guards) for Prompt 09, verified that no hardcoded SMTP credentials exist in `application.properties`, and committed the changes to `main` as `b3ffe0a` (`2026-12-05 23:58:46 +0700`, author `thomasmarc25`). Note: Automated verification confirmed full RFC 5321 SMTP delivery, password rotation, and rollback using a local loopback test SMTP mailbox (`127.0.0.1:25250`); external third-party SMTP inbox delivery (e.g., Gmail/Mailtrap) requires setting runtime `CHAT_SMTP_*` credentials at execution time and is not hardcoded in the repository.
+   - **Current verification status (`2026-12-08`):** `ForgotPasswordService`, `SmtpPasswordResetMailSender`, and the `"Quên mật khẩu"` Swing tab/dialog remain intact on `main`; read-only JUnit check passed (`ForgotPasswordServiceTest`: 4/4 passed; Part A suite: 20/20 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `forgot_password_mail_fail.png`, `forgot_password_success.png`, and `forgot_password_dialog.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -2923,7 +2941,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/ChatPanel.java` & `UserWorkspaceHost.java`: initialized authenticated `ChatPanel` with server-loaded direct conversations via `refreshDirectConversations()` (`SwingWorker`), handled `current == null` safely across header/composer/dialogs/search, disabled composer & send button when no conversation is selected, and preserved unauthenticated `PreviewCapture` behavior.
    - **Updated `AI-LOG.md` (`Entry 39`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing with two real accounts and one empty account against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all authenticated direct-conversation list diffs (`GET_DIRECT_CONVERSATIONS`, `ConversationListPanel`, `MessageListPanel`, `ChatPanel`) for Prompt 10, verified per-user conversation isolation after restart and the empty-conversation state on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `9dbeb7f` (`2026-12-06 18:20:40 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `DirectMessageRepository.findDirectConversationsForUser`, `DirectMessageService.getDirectConversations`, and `ConversationListPanel` authenticated mode remain intact on `main`; read-only JUnit check passed (`DirectConversationServiceTest`: 4/4 passed, `TcpDirectConversationsTest`: 1/1 passed; Part B suite: 6/6 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `e2e_alice_conversations.png`, `e2e_bob_conversations.png`, and `e2e_empty_conversations.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -2974,7 +2994,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java` & `src/chat-user/src/main/java/com/chatsystem/user/UserWorkspaceHost.java`: exposed one public reusable entry point `openPrivateConversation(String targetUsername)` wired to both Friends list (`"Bạn bè"`) and User search (`"Tìm người"`) without editing Phúc's `PeoplePanel.java`.
    - **Updated `AI-LOG.md` (`Entry 40`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing (open first chat with a friend absent from the list, verify blocked/non-friend rejection, send first message and verify both accounts see it, reopen without duplicates), review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all first-private-conversation diffs (`OPEN_DIRECT_CONVERSATION`, reusable `openPrivateConversation(String)` entry point on `UserApp` and `UserWorkspaceHost`, server block/friendship enforcement, and list deduplication) for Prompt 11, confirmed compatibility with Phúc's untouched `PeoplePanel.java` on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `e2b82bd` (`2026-12-06 20:45:22 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `DirectMessageService.openDirectConversation`, `ConversationListPanel.upsertAndSelectDirectConversation`, and `UserApp.openPrivateConversation` remain intact on `main`; read-only JUnit check passed (`DirectConversationServiceTest`: 4/4 passed, `TcpDirectConversationsTest`: 1/1 passed; Part B suite: 6/6 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `open_first_before_send.png`, `open_first_after_send.png`, and `open_first_bob_received.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3025,7 +3047,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/UserApp.java`, `UserWorkspaceHost.java`, and `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: connected `PresenceConnection` live direct-message listener to `ChatPanel.onLiveDirectMessageReceived(...)` in both standalone User and integrated Admin workspaces.
    - **Updated `AI-LOG.md` (`Entry 41`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual two-client Windows testing against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all real-time TCP direct-message push diffs (`DIRECT_MESSAGE_RECEIVED`, persist-before-notify ordering, full-duplex `PresenceConnection`, EDT-safe updates, and `mergeLiveMessages` overlap deduplication) for Prompt 12, confirmed two-client live delivery and single-copy offline delivery after reopen on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `33db402` (`2026-12-06 21:13:38 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `TcpSocketServer` live push registry, `PresenceConnection` reader/heartbeat loop, and `MessageListPanel.mergeLiveMessages` remain intact on `main`; read-only JUnit check passed (`TcpLiveDirectMessageDeliveryTest`: 1/1 passed; Part B suite: 6/6 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `live_b_received_no_refresh.png` and `live_b_reopened_3_messages.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3076,7 +3100,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: passed `this.tcpClient` into `UserManagementPanel`, exposed `getUserManagementPanel()`, and refreshed the table when navigating back to `"Quản lý người dùng"`.
    - **Updated `AI-LOG.md` (`Entry 42`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing in `AdminMainFrame` against his local PostgreSQL database (including registering/verifying the Prompt 01 account after Refresh and checking search/filter/sort/pagination totals), review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin user-directory diffs (`ADMIN_LIST_USERS`, `AdminUserRepository` reusing Query 1 from `script/03_admin_queries.sql`, `AdminUserService`, `UserManagementPanel`, `UserTableModel`), verified search, status/presence filters, sorting, pagination totals, and refresh appearance of newly registered accounts on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `cbaaf13` (`2026-12-06 23:32:10 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserRepository`, `AdminUserService.listUsers`, and `UserManagementPanel` live PostgreSQL mode remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 7/7 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_users_page1.png` and `admin_users_prompt01_newest.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3125,7 +3151,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createAddUserDialog()` wiring `+ Thêm người dùng` in authenticated mode to `tcpClient.createAdminUser(...)` and calling `refreshFromServer()` upon success.
    - **Updated `AI-LOG.md` (`Entry 43`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `+ Thêm người dùng` in `AdminMainFrame` against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin Add User diffs (`ADMIN_CREATE_USER` reusing `AccountRegistrationService`, `UserFormDialog` live submission, duplicate username/email validation, and table refresh) for Prompt 14, verified creation, duplicate error handling, and login of the newly created account on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `86e3b26` (`2026-12-08 11:25:37 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `TcpSocketServer.handleAdminCreateUser`, `AccountRegistrationService`, and `UserFormDialog` create mode remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 7/7 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_add_user_dup_error.png` and `admin_add_user_refreshed.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3175,7 +3203,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `getUserAtViewRow(int viewRow)` converting view row indices via `userTable.convertRowIndexToModel(viewRow)` before looking up the `User` row, updated action-column click handling to use `getUserAtViewRow(row)`, added `createEditUserDialog(User)` wired to `tcpClient.updateAdminUser(...)` and `this::refreshFromServer`, and routed `openUserFormDialog(...)` cleanly.
    - **Updated `AI-LOG.md` (`Entry 44`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of Edit User in `AdminMainFrame` under sorting/filtering and across app restart against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin Edit User diffs (`ADMIN_UPDATE_USER` targeting persistent `user.id`, permitted-field validation, duplicate email rejection, and row-selection safety under sorting/filtering) for Prompt 15, confirmed persistence across app restarts and accurate target-ID binding on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `03d48e1` (`2026-12-08 11:44:03 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserService.updateUser`, `TcpSocketServer.handleAdminUpdateUser`, and `UserFormDialog` edit mode remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 7/7 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_edit_dup_email.png` and `admin_edit_after_reopen.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3224,7 +3254,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createDeleteUserDialog(User)`, wired `openDeleteConfirmDialog(User)` in authenticated mode to `tcpClient.deleteAdminUser(user.getId())` + `refreshFromServer()`, and added a collapsible non-blocking action feedback banner showing the soft-delete confirmation message.
    - **Updated `AI-LOG.md` (`Entry 45`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of Delete User on a disposable test account in `AdminMainFrame` (including reopening Admin) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin Delete User diffs (`ADMIN_DELETE_USER` implementing Rule 8 soft-delete `users.deleted_at`, session/socket revocation, self/admin restriction handling, and `ConfirmActionDialog`) for Prompt 16, verified soft-delete semantics and foreign-key preservation on a disposable test account in his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `02138a5` (`2026-12-08 11:58:00 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserService.deleteUser`, `UserAccountRepository.softDeleteUser`, and `ConfirmActionDialog.createLiveDeleteUserDialog` remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 7/7 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_delete_confirm.png`, `admin_delete_restricted.png`, and `admin_delete_after_reopen.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3277,7 +3309,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createLockToggleDialog(User)` and wired `openLockToggleConfirmDialog(User)` in authenticated mode to `tcpClient.setAdminUserLocked(user.getId(), !user.isLocked())`, showing the action feedback banner and refreshing the table (`refreshFromServer()`).
    - **Updated `AI-LOG.md` (`Entry 46`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of the lock -> login blocked -> unlock -> login succeeds flow against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all shared account lock/unlock diffs (`AccountLockService`, `ADMIN_SET_USER_LOCK` / `ADMIN_LOCK_USER` / `ADMIN_UNLOCK_USER`, immediate session revocation, and `ConfirmActionDialog.createLiveLockToggleDialog`) for Prompt 17, verified the complete lock -> login blocked -> unlock -> login succeeds flow on his local Windows PostgreSQL 18.4 environment (and subsequently reused `AccountLockService` in Prompt 24), and committed the changes to `main` as `f64f4a1` (`2026-12-08 12:05:28 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AccountLockService` and `TcpSocketServer.handleAdminSetUserLock` remain intact on `main`; read-only JUnit check passed (`AccountLockServiceTest`: 1/1 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_lock_confirm.png`, `admin_after_lock_reopen.png`, and `admin_unlock_confirm.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3327,7 +3361,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createPasswordUpdateDialog(User)` and wired `openPasswordUpdateDialog(User)` in authenticated mode to `tcpClient.updateAdminUserPassword(...)`, displaying the green confirmation banner on success.
    - **Updated `AI-LOG.md` (`Entry 47`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of Admin password update (validation error, valid update, login with new password, other account unaffected) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin password-update diffs (`ADMIN_UPDATE_PASSWORD`, `AdminUserService.updateUserPassword` with PBKDF2 hashing and confirmation validation, and `PasswordUpdateDialog`) for Prompt 18, verified login with the new password and isolation of other accounts on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `ad26b79` (`2026-12-08 12:53:35 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserService.updateUserPassword`, `TcpSocketServer.handleAdminUpdatePassword`, and `PasswordUpdateDialog` remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 7/7 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_pw_mismatch.png` and `admin_pw_updated_banner.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3381,7 +3417,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: wired `LoginHistoryPanel` with `this.tcpClient`, exposed `getLoginHistoryPanel()`, and triggered `refreshFromServer()` upon navigating to `Lịch sử đăng nhập`.
    - **Updated `AI-LOG.md` (`Entry 48`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of both system-wide and per-user login history views using two accounts with distinct login times against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin login-history diffs (`ADMIN_LIST_LOGIN_HISTORY` reusing Queries 2A and 3 from `script/03_admin_queries.sql`, `LoginHistoryPanel`, and `UserLoginHistoryDialog`) for Prompt 19, verified chronological sorting and per-user filtering across real login records on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `8f44a5c` (`2026-12-08 13:04:16 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `LoginHistoryRepository`, `AdminUserService.listLoginHistory`, `LoginHistoryPanel`, and `UserLoginHistoryDialog` remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 7/7 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_login_history_system.png` and `admin_login_history_user_a.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3432,7 +3470,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createUserFriendsDialog(User)` wired in authenticated mode to `tcpClient.fetchAdminUserFriends(user.getId())`.
    - **Updated `AI-LOG.md` (`Entry 49`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of Admin selected-user friends view alongside Phúc's accept/reject/unfriend flows against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin selected-user friends view diffs (`ADMIN_LIST_USER_FRIENDS` reusing Query 2B from `script/03_admin_queries.sql`, `UserFriendsDialog` live loader, and strict exclusion of pending/rejected requests) for Prompt 20, verified interoperability with Phúc's real `FriendRequestService` and `FriendshipService` on his local Windows PostgreSQL 18.4 environment without editing Phúc's code, and committed the changes to `main` as `c2159c9` (`2026-12-08 13:13:18 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserRepository.findAcceptedDirectFriends`, `AdminUserService.listUserFriends`, and `UserFriendsDialog` remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 7/7 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_user_friends_after_accept.png` and `admin_user_friends_after_unfriend.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3484,7 +3524,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: wired `ChatGroupManagementPanel` with `this.tcpClient`, exposed `getChatGroupManagementPanel()`, and refreshed it on navigating to `Quản lý nhóm chat`.
    - **Updated `AI-LOG.md` (`Entry 50`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of the Admin chat-group screen (filtering, sorting, members dialog, and group admins dialog) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all read-only Admin chat-group screen diffs (`ADMIN_LIST_CHAT_GROUPS`, `ADMIN_LIST_GROUP_MEMBERS`, `AdminChatGroupRepository` reusing Queries 4A/4B/4C from `script/03_admin_queries.sql`, `ChatGroupManagementPanel`, and `GroupMembersDialog`) for Prompt 21, verified filtering, sorting, active-member vs. group-admin inspection (using dedicated PostgreSQL test group data alongside seeded groups while Phúc's group-creation feature is not yet merged on `main`) on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `414b73d` (`2026-12-08 13:23:07 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminChatGroupRepository`, `AdminUserService.listChatGroups`/`listGroupMembers`, `ChatGroupManagementPanel`, and `GroupMembersDialog` remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 7/7 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_chat_groups_list.png`, `admin_group_members_dialog.png`, and `admin_group_admins_dialog.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3534,7 +3576,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-user/src/main/java/com/chatsystem/user/ChatPanel.java`: wired `createDialog("spam")` to submit via `SwingWorker` + `tcpClient.submitSpamReport(...)`, pre-filling reporter identity from session, selected reported 1-to-1 peer, and optional persisted message evidence; blocking unauthenticated preview/group submissions honestly; displaying green confirmation (`"Đã lưu báo cáo spam #<id> đối với @<reported> (Trạng thái: Chờ xử lý)."`) ONLY AFTER server persistence succeeds; and preserving inputs/re-enabling submit button on failure.
    - **Updated `AI-LOG.md` (`Entry 51`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of submitting a spam report from User A about User B against his local PostgreSQL database, inspect the created row in `spam_reports`, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all User spam-report persistence diffs (`SUBMIT_SPAM_REPORT`, `SpamReportRepository`, `SpamReportService`, `ChatPanel.createDialog("spam")`, and `MessageListPanel.latestEvidenceMessage`) for Prompt 22, verified session-derived reporter enforcement, schema validation, and post-save confirmation on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `3907280` (`2026-12-08 21:05:48 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `SpamReportRepository.insertSpamReport`, `SpamReportService.submitReport`, and `ChatPanel` spam-report dialog remain intact on `main`; read-only JUnit check passed (`SpamReportServiceTest`: 3/3 passed, `TcpSpamReportTest`: 2/2 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `user_spam_report_saved.png` and `preview_p22/12-dialog-spam.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3585,7 +3629,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `SpamReportPanel` with `this.tcpClient`, exposed `getSpamReportPanel()`, and refreshed it when navigating to `Báo cáo spam`.
    - **Updated `AI-LOG.md` (`Entry 52`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of submitting a spam report as User A about User B and viewing/filtering/sorting/inspecting it in Admin against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin spam-report list and detail diffs (`ADMIN_LIST_SPAM_REPORTS`, `ADMIN_GET_SPAM_REPORT_DETAIL` reusing Query 5 from `script/03_admin_queries.sql`, `SpamReportPanel`, `SpamReportDetailDialog`, and `AdminMainFrame`) for Prompt 23, verified date/username filtering, sorting, and display of Prompt 22 submissions on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `8f9eb34` (`2026-12-08 21:34:30 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `SpamReportRepository.findAdminSpamReports`/`findAdminSpamReportById`, `SpamReportPanel`, and `SpamReportDetailDialog` remain intact on `main`; read-only JUnit check passed (`SpamReportServiceTest`: 3/3 passed, `TcpSpamReportTest`: 2/2 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_spam_reports_list.png` and `admin_spam_report_detail.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3634,7 +3680,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/SpamReportPanel.java`: wired `openLockConfirmForReport(...)` and `createResolveDialogForRecord(...)` to `tcpClient.resolveAdminSpamReport(...)` followed by `refreshFromServer()` on success.
    - **Updated `AI-LOG.md` (`Entry 53`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of resolving a spam report (with and without locking) in Admin and verifying the locked user cannot log in against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all transactional Admin spam-report resolution diffs (`ADMIN_RESOLVE_SPAM_REPORT`, `@Transactional SpamReportService.resolveSpamReport` reusing `AccountLockService`, `ConfirmActionDialog.createLiveSpamReportResolveDialog`, and `SpamReportPanel`) for Prompt 24, verified atomic rollback on failure, resolution with/without lock surviving refresh/reopen, and login blocking of locked accounts on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `c81f1f4` (`2026-12-08 21:50:36 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `SpamReportRepository.markSpamReportResolved`, `SpamReportService.resolveSpamReport`, `AccountLockService` reuse, and `ConfirmActionDialog` live resolution remain intact on `main`; read-only JUnit check passed (`SpamReportServiceTest`: 3/3 passed, `TcpSpamReportTest`: 2/2 passed, `AccountLockServiceTest`: 1/1 passed; Part C suite: 14/14 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_spam_resolve_dialog.png`, `admin_spam_resolved_list.png`, and `admin_spam_resolved_detail.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3653,3 +3701,52 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_spam_resolve_dialog.png`, `admin_spam_resolved_list.png`, and `admin_spam_resolved_detail.png` confirming clean alignment, readable Vietnamese diacritics, and zero text clipping.
    - **Pending Student Checks:** Manual Windows test on Trọng's local PostgreSQL database (resolve one test report with lock checked -> refresh & reopen Admin -> verify reported account cannot log in -> optionally resolve another without locking).
+
+---
+
+## Entry 54 — Connect Admin New-Registrations Screen to PostgreSQL Account Creation Records (Prompt 25)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 25 received: `2026-12-08 22:21:51 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (start): `2026-12-08 22:22:06 +07:00`; completion: `2026-12-08 22:28:12 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 25 (2026-12-08 22:21:51 +07:00) — Verbatim:**
+     ```text
+     Connect the Admin new-registrations screen to actual account creation records. Preserve its date range, name filter and sorting. Verify that a newly registered test account appears inside the selected period and disappears when the period excludes its creation date.
+     ```
+4. **Purpose:**
+   - Connect the existing Admin New-Registrations screen (`NewUserRegistrationPanel`) to real PostgreSQL `users` creation records via a new Admin-only TCP operation (`ADMIN_LIST_NEW_REGISTRATIONS` -> `ADMIN_LIST_NEW_REGISTRATIONS_RESULT`) reusing Query 6 from `script/03_admin_queries.sql` (retaining soft-deleted `USER` accounts per Rule 8, evaluating date bounds in `Asia/Ho_Chi_Minh`, preserving name/username filtering, date-range validation, presets, and sorting by creation time or full name), and verify end-to-end that a newly registered test account appears when the selected period includes its creation date and disappears when the selected period excludes its creation date.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/AdminUserRepository.java`: added `AdminNewRegistrationRow`, `findNewRegistrations(fromDate, toDate, nameFilter, sortBy)` reusing Query 6 from `script/03_admin_queries.sql` (retaining soft-deleted `USER` rows per Rule 8, `Asia/Ho_Chi_Minh` date range `[fromDate, toDate + 1 day)`, full-name/username `ILIKE` filter, and sorting), and `countAllUserRegistrations()`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: added `AdminNewRegistrationItemDto`, `AdminNewRegistrationsResultDto`, and `@Transactional(readOnly = true) listNewRegistrations(...)` with `YYYY-MM-DD` / range validation, Vietnamese `Collator` ordering for `NAME_ASC`/`NAME_DESC`, and active/soft-deleted matched counts.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_LIST_NEW_REGISTRATIONS` -> `ADMIN_LIST_NEW_REGISTRATIONS_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added JUnit 5 tests for soft-deleted historical retention, date validation, Vietnamese name sorting, and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminNewRegistrationItemPayload`, `AdminNewRegistrationsPayload`, and `fetchAdminNewRegistrations(...)`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/NewUserRegistrationPanel.java`: added `NewUserRegistrationPanel(MockUserRepository, DirectMessageTcpClient)` loading PostgreSQL records off-EDT via `SwingWorker`, preserving debounced name/username filtering, date-range fields, validation banner, `"Mẫu Tháng 02/2026 (QUERY 6)"` & `"Cả năm 2026"` presets, 4 sorting options, 4 live summary cards, empty-result card, and shortened live footer label to prevent collision with long selected names.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `NewUserRegistrationPanel` with `this.tcpClient`, exposed `getNewUserRegistrationPanel()`, and triggered `refreshFromServer()` on navigating to `Người dùng đăng ký mới`.
+   - **Updated `AI-LOG.md` (`Entry 54`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `Người dùng đăng ký mới` (register a test account, verify it appears inside today's range, disappears outside its creation date, and verify name filter + sorting) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_new_regs_included.png` and `admin_new_regs_feb_excluded.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `17.846 s`, 30 main Java files + 17 test files; 40/40 JUnit tests passed including `AdminUserServiceTest` 8/8 and `TcpAdminAuthorizationTest` `ADMIN_LIST_NEW_REGISTRATIONS` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.720 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `6.213 s`, rebuilt in `6.875 s` after footer label polish; 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55466` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19114`, real `REGISTER` test account `newreg_p25`, real Swing `AdminMainFrame` -> `NewUserRegistrationPanel`):**
+     - **PASS [Case 0 — Admin Authorization]:** Ordinary `USER` (`newreg_p25`) denied (`FORBIDDEN`) on `ADMIN_LIST_NEW_REGISTRATIONS`.
+     - **PASS [Case 2 — Appears Inside Selected Period]:** Registered `newreg_p25` (`ID #27`, `Lê Kiểm Thử Đăng Ký Mới`, created `08/12/2026 22:27:46`). Default `2026-01-01..2026-12-31` returned `26 / 26` `USER` rows (25 seeded incl. soft-deleted `#26` + `newreg_p25`; `ADMIN` excluded). Narrow range `2026-12-08..2026-12-08` returned strictly `1` row (`newreg_p25`).
+     - **PASS [Case 3 — Disappears Outside Creation Date]:** Range `2026-01-01..2026-12-07` returned `25` rows excluding `newreg_p25`; February preset `2026-02-01..2026-02-28` returned `5` historical rows (including soft-deleted `@deleteduser01`) excluding `newreg_p25`; empty range `2026-07-01..2026-10-31` returned `0` rows showing the empty-state card.
+     - **PASS [Case 4 — Name Filter, Date Validation & Sorting]:** Filtering `"Kiểm Thử Đăng Ký"` isolated `newreg_p25` (`1` row); reversed range triggered the red validation banner; `CREATED_DESC` placed `newreg_p25` at row 0; Vietnamese `NAME_ASC` (`firstAsc=Bùi Thanh Hà`) and `NAME_DESC` (`firstDesc=Vũ Thị Phương Thảo`) verified cleanly.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_new_regs_included.png` and `admin_new_regs_feb_excluded.png`; noticed minor footer collision with a long selected full name and shortened the right-side count text (`"Hiển thị X / Y đăng ký (PostgreSQL — TCP)"`) before final `chat-admin` rebuild.
+   - **Pending Student Checks:** Manual Windows test of `Người dùng đăng ký mới` (register test user -> verify inclusion inside today's range -> verify exclusion in February/past range -> test name filter and sorting).

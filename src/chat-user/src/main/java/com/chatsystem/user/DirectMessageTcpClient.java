@@ -1515,6 +1515,81 @@ public final class DirectMessageTcpClient {
         );
     }
 
+    public record AdminNewRegistrationItemPayload(
+            long userId,
+            String username,
+            String fullName,
+            String email,
+            String gender,
+            String role,
+            String createdAtVn,
+            boolean locked,
+            boolean softDeleted
+    ) {
+    }
+
+    public record AdminNewRegistrationsPayload(
+            List<AdminNewRegistrationItemPayload> records,
+            int totalMatched,
+            int systemTotalRegistrations,
+            int matchedActiveCount,
+            int matchedSoftDeletedCount
+    ) {
+    }
+
+    /**
+     * Admin-only query ({@code ADMIN_LIST_NEW_REGISTRATIONS}) backed by Query 6 in
+     * {@code script/03_admin_queries.sql}.
+     */
+    public AdminNewRegistrationsPayload fetchAdminNewRegistrations(
+            String fromDate,
+            String toDate,
+            String nameFilter,
+            String sortBy
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_LIST_NEW_REGISTRATIONS");
+        attachSessionToken(req);
+        if (fromDate != null && !fromDate.isBlank()) {
+            req.put("fromDate", fromDate.strip());
+        }
+        if (toDate != null && !toDate.isBlank()) {
+            req.put("toDate", toDate.strip());
+        }
+        req.put("nameFilter", nameFilter == null ? "" : nameFilter.strip());
+        req.put("sortBy", (sortBy == null || sortBy.isBlank()) ? "CREATED_ASC" : sortBy.strip());
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối tải danh sách người dùng đăng ký mới.");
+            throw new IOException(err);
+        }
+        List<AdminNewRegistrationItemPayload> items = new ArrayList<>();
+        JsonNode array = resp.path("records");
+        if (array.isArray()) {
+            for (JsonNode item : array) {
+                items.add(new AdminNewRegistrationItemPayload(
+                        item.path("userId").asLong(),
+                        item.path("username").asText(""),
+                        item.path("fullName").asText(""),
+                        item.path("email").asText(""),
+                        item.path("gender").asText(""),
+                        item.path("role").asText("USER"),
+                        item.path("createdAtVn").asText(""),
+                        item.path("locked").asBoolean(false),
+                        item.path("softDeleted").asBoolean(false)
+                ));
+            }
+        }
+        return new AdminNewRegistrationsPayload(
+                List.copyOf(items),
+                resp.path("totalMatched").asInt(items.size()),
+                resp.path("systemTotalRegistrations").asInt(items.size()),
+                resp.path("matchedActiveCount").asInt(0),
+                resp.path("matchedSoftDeletedCount").asInt(0)
+        );
+    }
+
     private static AdminSpamReportItemPayload parseAdminSpamReportItem(JsonNode item) {
         Long dmId = (item.has("directMessageId") && !item.get("directMessageId").isNull())
                 ? item.get("directMessageId").asLong()

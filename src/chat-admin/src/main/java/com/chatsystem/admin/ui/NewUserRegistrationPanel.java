@@ -4,6 +4,7 @@ import com.chatsystem.admin.components.StatCard;
 import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.model.RegistrationRecord;
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -17,6 +18,8 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
@@ -40,11 +43,16 @@ import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.text.Collator;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Newly Registered Users screen panel (Requirement 5 / Step G - A).
@@ -64,7 +72,15 @@ public class NewUserRegistrationPanel extends JPanel {
             "Họ tên: Z–A"
     };
 
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private final MockUserRepository userRepository;
+    private final DirectMessageTcpClient tcpClient;
+    private final boolean liveMode;
+    private final AtomicLong loadSequence = new AtomicLong(0);
+    private volatile boolean loading = false;
+    private final Timer filterDebounceTimer;
+
     private final RegistrationTableModel tableModel;
     private final JTable regTable;
     private final CardLayout viewportCardLayout;
@@ -84,14 +100,23 @@ public class NewUserRegistrationPanel extends JPanel {
     private JLabel selectionStatusLabel;
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
+    private boolean resettingControls = false;
 
     public NewUserRegistrationPanel(MockUserRepository userRepository) {
+        this(userRepository, null);
+    }
+
+    public NewUserRegistrationPanel(MockUserRepository userRepository, DirectMessageTcpClient tcpClient) {
         super(new BorderLayout(0, AppTheme.SPACING_MD));
         this.userRepository = userRepository;
-        this.tableModel = new RegistrationTableModel(userRepository.getRegistrationRecords());
+        this.tcpClient = tcpClient;
+        this.liveMode = tcpClient != null && tcpClient.isAuthenticated();
+        this.tableModel = new RegistrationTableModel(liveMode ? List.of() : userRepository.getRegistrationRecords());
         this.regTable = new JTable(tableModel);
         this.viewportCardLayout = new CardLayout();
         this.viewportDeck = new JPanel(viewportCardLayout);
+        this.filterDebounceTimer = new Timer(220, e -> applyFiltersAndSort());
+        this.filterDebounceTimer.setRepeats(false);
 
         setBackground(AppTheme.PAGE_BG);
         setBorder(BorderFactory.createEmptyBorder(
@@ -109,7 +134,61 @@ public class NewUserRegistrationPanel extends JPanel {
         add(topSection, BorderLayout.NORTH);
         add(createMainTableCard(), BorderLayout.CENTER);
 
-        this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+        if (!liveMode) {
+            this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+            applyFiltersAndSort();
+        } else {
+            refreshFromServer();
+        }
+    }
+
+    public void refreshFromServer() {
+        applyFiltersAndSort();
+    }
+
+    public boolean isLoading() {
+        return loading;
+    }
+
+    public List<RegistrationRecord> getDisplayedRecords() {
+        return tableModel.getRecordsSnapshot();
+    }
+
+    public String getRecordCountText() {
+        return recordCountLabel != null ? recordCountLabel.getText() : "";
+    }
+
+    public String getValidationErrorText() {
+        if (validationBanner != null && validationBanner.isVisible() && validationMessageLabel != null) {
+            return validationMessageLabel.getText();
+        }
+        return "";
+    }
+
+    public void setFiltersForVerification(
+            String nameFilter,
+            String fromDate,
+            String toDate,
+            String sortLabel
+    ) {
+        filterDebounceTimer.stop();
+        resettingControls = true;
+        try {
+            if (nameFilterField != null) {
+                nameFilterField.setText(nameFilter == null ? "" : nameFilter);
+            }
+            if (fromDateField != null) {
+                fromDateField.setText(fromDate == null ? "" : fromDate);
+            }
+            if (toDateField != null) {
+                toDateField.setText(toDate == null ? "" : toDate);
+            }
+            if (sortCombo != null && sortLabel != null) {
+                sortCombo.setSelectedItem(sortLabel);
+            }
+        } finally {
+            resettingControls = false;
+        }
         applyFiltersAndSort();
     }
 
@@ -143,16 +222,12 @@ public class NewUserRegistrationPanel extends JPanel {
         JButton febPresetBtn = createPrimaryOutlineButton("Mẫu Tháng 02/2026 (QUERY 6)", 202);
         febPresetBtn.setToolTipText("Áp dụng nhanh khoảng ngày 2026-02-01 đến 2026-02-28 khớp với Test Case 6 trong SQL");
         febPresetBtn.addActionListener(e -> {
-            fromDateField.setText("2026-02-01");
-            toDateField.setText("2026-02-28");
-            applyFiltersAndSort();
+            applyDatePreset("2026-02-01", "2026-02-28");
         });
 
         JButton allYearBtn = createSecondaryButton("Cả năm 2026", 112);
         allYearBtn.addActionListener(e -> {
-            fromDateField.setText("2026-01-01");
-            toDateField.setText("2026-12-31");
-            applyFiltersAndSort();
+            applyDatePreset("2026-01-01", "2026-12-31");
         });
 
         rightPresetGroup.add(febPresetBtn);
@@ -164,7 +239,7 @@ public class NewUserRegistrationPanel extends JPanel {
     }
 
     private JPanel createSummaryCardsRow() {
-        List<RegistrationRecord> all = userRepository.getRegistrationRecords();
+        List<RegistrationRecord> all = liveMode ? List.of() : userRepository.getRegistrationRecords();
         int total = all.size();
         int active = (int) all.stream().filter(r -> !r.isSoftDeleted() && !r.isLocked()).count();
         int softDeleted = (int) all.stream().filter(RegistrationRecord::isSoftDeleted).count();
@@ -246,18 +321,22 @@ public class NewUserRegistrationPanel extends JPanel {
         nameFilterField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
+        });
+        nameFilterField.addActionListener(e -> {
+            filterDebounceTimer.stop();
+            applyFiltersAndSort();
         });
 
         fromDateField = new JTextField("2026-01-01");
@@ -459,17 +538,50 @@ public class NewUserRegistrationPanel extends JPanel {
         return footer;
     }
 
+    private void scheduleFilterReload() {
+        if (resettingControls) {
+            return;
+        }
+        if (liveMode) {
+            filterDebounceTimer.restart();
+        } else {
+            applyFiltersAndSort();
+        }
+    }
+
+    private void applyDatePreset(String fromIso, String toIso) {
+        filterDebounceTimer.stop();
+        resettingControls = true;
+        try {
+            fromDateField.setText(fromIso);
+            toDateField.setText(toIso);
+        } finally {
+            resettingControls = false;
+        }
+        applyFiltersAndSort();
+    }
+
     private void resetFilters() {
-        nameFilterField.setText("");
-        fromDateField.setText("2026-01-01");
-        toDateField.setText("2026-12-31");
-        sortCombo.setSelectedIndex(0);
-        validationBanner.setVisible(false);
+        filterDebounceTimer.stop();
+        resettingControls = true;
+        try {
+            nameFilterField.setText("");
+            fromDateField.setText("2026-01-01");
+            toDateField.setText("2026-12-31");
+            sortCombo.setSelectedIndex(0);
+            validationBanner.setVisible(false);
+        } finally {
+            resettingControls = false;
+        }
         applyFiltersAndSort();
     }
 
     private void applyFiltersAndSort() {
-        String keyword = nameFilterField != null ? nameFilterField.getText().trim().toLowerCase(Locale.ROOT) : "";
+        if (resettingControls) {
+            return;
+        }
+        String rawKeyword = nameFilterField != null ? nameFilterField.getText().trim() : "";
+        String keyword = rawKeyword.toLowerCase(Locale.ROOT);
         String fromText = fromDateField != null ? fromDateField.getText().trim() : "";
         String toText = toDateField != null ? toDateField.getText().trim() : "";
 
@@ -504,6 +616,12 @@ public class NewUserRegistrationPanel extends JPanel {
             validationBanner.setVisible(false);
         }
 
+        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
+        if (liveMode) {
+            loadRegistrationsFromServer(fromText, toText, rawKeyword, mapSortOptionToCode(sortOption));
+            return;
+        }
+
         List<RegistrationRecord> all = userRepository.getRegistrationRecords();
         List<RegistrationRecord> filtered = new ArrayList<>();
         for (RegistrationRecord r : all) {
@@ -524,7 +642,6 @@ public class NewUserRegistrationPanel extends JPanel {
             filtered.add(r);
         }
 
-        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
         Collator viCollator = Collator.getInstance(Locale.of("vi", "VN"));
         Comparator<RegistrationRecord> cmp = switch (sortOption != null ? sortOption : SORT_OPTIONS[0]) {
             case "Họ tên: A–Z" -> (a, b) -> {
@@ -568,6 +685,128 @@ public class NewUserRegistrationPanel extends JPanel {
             );
         }
         updateSelectionStatus();
+    }
+
+    private void loadRegistrationsFromServer(String fromDate, String toDate, String nameFilter, String sortCode) {
+        final long reqId = loadSequence.incrementAndGet();
+        int selRow = regTable.getSelectedRow();
+        RegistrationRecord prev = tableModel.getRecordAt(selRow);
+        final Long prevUserId = prev != null ? prev.getUserId() : null;
+
+        loading = true;
+        if (recordCountLabel != null) {
+            recordCountLabel.setText("Đang tải danh sách đăng ký mới từ PostgreSQL...");
+        }
+
+        new SwingWorker<DirectMessageTcpClient.AdminNewRegistrationsPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.AdminNewRegistrationsPayload doInBackground() throws Exception {
+                return tcpClient.fetchAdminNewRegistrations(fromDate, toDate, nameFilter, sortCode);
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != loadSequence.get()) {
+                    return;
+                }
+                loading = false;
+                try {
+                    DirectMessageTcpClient.AdminNewRegistrationsPayload payload = get();
+                    List<RegistrationRecord> mapped = new ArrayList<>(payload.records().size());
+                    for (DirectMessageTcpClient.AdminNewRegistrationItemPayload item : payload.records()) {
+                        mapped.add(new RegistrationRecord(
+                                item.userId(),
+                                item.username(),
+                                item.fullName(),
+                                item.email(),
+                                parseLocalDateTime(item.createdAtVn()),
+                                item.role(),
+                                item.locked(),
+                                item.softDeleted()
+                        ));
+                    }
+                    tableModel.setRecords(mapped);
+
+                    if (mapped.isEmpty()) {
+                        viewportCardLayout.show(viewportDeck, CARD_EMPTY);
+                        if (emptyStateDetailLabel != null) {
+                            emptyStateDetailLabel.setText(
+                                    "Không có tài khoản nào đăng ký trong khoảng thời gian / điều kiện lọc đã chọn."
+                            );
+                        }
+                    } else {
+                        viewportCardLayout.show(viewportDeck, CARD_TABLE);
+                        int rowToSelect = 0;
+                        if (prevUserId != null) {
+                            for (int i = 0; i < mapped.size(); i++) {
+                                if (mapped.get(i).getUserId() == prevUserId) {
+                                    rowToSelect = i;
+                                    break;
+                                }
+                            }
+                        }
+                        regTable.setRowSelectionInterval(rowToSelect, rowToSelect);
+                    }
+
+                    if (totalRegistrationsCard != null) {
+                        totalRegistrationsCard.setCount(payload.systemTotalRegistrations());
+                        matchedRangeCard.setCount(payload.totalMatched());
+                        activeAccountsCard.setCount(payload.matchedActiveCount());
+                        historicalDeletedCard.setCount(payload.matchedSoftDeletedCount());
+                    }
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText(
+                                "Hiển thị " + payload.totalMatched() + " / " + payload.systemTotalRegistrations()
+                                        + " đăng ký (PostgreSQL — TCP)"
+                        );
+                    }
+                    updateSelectionStatus();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showValidationError("Yêu cầu tải danh sách người dùng đăng ký mới bị gián đoạn.");
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText("Không thể tải dữ liệu đăng ký mới.");
+                    }
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải danh sách người dùng đăng ký mới từ máy chủ."
+                            : cause.getMessage();
+                    showValidationError(msg);
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText("Lỗi kết nối máy chủ TCP");
+                    }
+                }
+            }
+        }.execute();
+    }
+
+    private static String mapSortOptionToCode(String sortOption) {
+        if (sortOption == null) {
+            return "CREATED_ASC";
+        }
+        return switch (sortOption) {
+            case "Ngày tạo: Mới nhất" -> "CREATED_DESC";
+            case "Họ tên: A–Z" -> "NAME_ASC";
+            case "Họ tên: Z–A" -> "NAME_DESC";
+            default -> "CREATED_ASC";
+        };
+    }
+
+    private static LocalDateTime parseLocalDateTime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.strip();
+        try {
+            return LocalDateTime.parse(trimmed);
+        } catch (DateTimeParseException ignored) {
+            try {
+                return OffsetDateTime.parse(trimmed).atZoneSameInstant(VN_ZONE).toLocalDateTime();
+            } catch (DateTimeParseException ignoredAgain) {
+                return null;
+            }
+        }
     }
 
     private void showValidationError(String message) {
@@ -733,6 +972,10 @@ public class NewUserRegistrationPanel extends JPanel {
                 return null;
             }
             return records.get(rowIndex);
+        }
+
+        public List<RegistrationRecord> getRecordsSnapshot() {
+            return List.copyOf(records);
         }
 
         @Override

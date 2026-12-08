@@ -409,4 +409,62 @@ class AdminUserServiceTest {
         ProfileException missingGroup = assertThrows(ProfileException.class, () -> service.listGroupMembers(999L, false));
         assertEquals("NOT_FOUND", missingGroup.errorCode());
     }
+
+    @Test
+    void listsNewRegistrationsRetainingSoftDeletedAccountsWithDateValidationAndVietnameseNameSort() {
+        AdminUserRepository repo = mock(AdminUserRepository.class);
+
+        when(repo.findNewRegistrations(
+                java.time.LocalDate.of(2026, 2, 1),
+                java.time.LocalDate.of(2026, 2, 28),
+                "",
+                "NAME_ASC"
+        )).thenReturn(List.of(
+                new AdminUserRepository.AdminNewRegistrationRow(
+                        26L, "deleteduser26", "Đỗ Văn Xóa", "del26@test.vn", "MALE", "USER",
+                        "2026-02-10T10:00:00", false, true
+                ),
+                new AdminUserRepository.AdminNewRegistrationRow(
+                        15L, "binhnguyen", "Bùi Bình An", "binh@test.vn", "MALE", "USER",
+                        "2026-02-05T09:00:00", false, false
+                ),
+                new AdminUserRepository.AdminNewRegistrationRow(
+                        18L, "lockeduser18", "Trần Bị Khóa", "locked18@test.vn", "FEMALE", "USER",
+                        "2026-02-15T11:00:00", true, false
+                )
+        ));
+        when(repo.countAllUserRegistrations()).thenReturn(25);
+
+        AdminUserService service = new AdminUserService(
+                repo, mock(PresenceService.class), mock(UserAccountRepository.class),
+                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(AccountLockService.class), mock(PasswordHasher.class),
+                mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
+        );
+
+        AdminUserService.AdminNewRegistrationsResultDto res = service.listNewRegistrations(
+                "2026-02-01", "2026-02-28", "", "NAME_ASC"
+        );
+        assertEquals(25, res.systemTotalRegistrations());
+        assertEquals(3, res.totalMatched());
+        assertEquals(1, res.matchedActiveCount());
+        assertEquals(1, res.matchedSoftDeletedCount());
+        // Vietnamese Collator: Bùi Bình An -> Đỗ Văn Xóa -> Trần Bị Khóa
+        assertEquals("binhnguyen", res.records().get(0).username());
+        assertEquals("deleteduser26", res.records().get(1).username());
+        assertTrue(res.records().get(1).softDeleted());
+        assertEquals("lockeduser18", res.records().get(2).username());
+
+        ProfileException reversedDates = assertThrows(
+                ProfileException.class,
+                () -> service.listNewRegistrations("2026-12-31", "2026-01-01", "", "CREATED_ASC")
+        );
+        assertEquals("VALIDATION_ERROR", reversedDates.errorCode());
+
+        ProfileException badDate = assertThrows(
+                ProfileException.class,
+                () -> service.listNewRegistrations("01/02/2026", "2026-02-28", "", "CREATED_ASC")
+        );
+        assertEquals("VALIDATION_ERROR", badDate.errorCode());
+    }
 }

@@ -579,8 +579,37 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_LIST_SPAM_REPORTS" -> handleAdminListSpamReports(root);
             case "ADMIN_GET_SPAM_REPORT_DETAIL" -> handleAdminGetSpamReportDetail(root);
             case "ADMIN_RESOLVE_SPAM_REPORT" -> handleAdminResolveSpamReport(actingAdmin, root);
+            case "ADMIN_LIST_NEW_REGISTRATIONS" -> handleAdminListNewRegistrations(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminListNewRegistrations(JsonNode root) {
+        String fromDate = root.has("fromDate") && !root.get("fromDate").isNull()
+                ? root.get("fromDate").asText("")
+                : null;
+        String toDate = root.has("toDate") && !root.get("toDate").isNull()
+                ? root.get("toDate").asText("")
+                : null;
+        String nameFilter = root.has("nameFilter") && !root.get("nameFilter").isNull()
+                ? root.get("nameFilter").asText("")
+                : root.path("search").asText("");
+        String sortBy = root.path("sortBy").asText("CREATED_ASC");
+
+        AdminUserService.AdminNewRegistrationsResultDto result = adminUserService.listNewRegistrations(
+                fromDate,
+                toDate,
+                nameFilter,
+                sortBy
+        );
+
+        Map<String, Object> resp = okResponse("ADMIN_LIST_NEW_REGISTRATIONS_RESULT");
+        resp.put("records", result.records());
+        resp.put("totalMatched", result.totalMatched());
+        resp.put("systemTotalRegistrations", result.systemTotalRegistrations());
+        resp.put("matchedActiveCount", result.matchedActiveCount());
+        resp.put("matchedSoftDeletedCount", result.matchedSoftDeletedCount());
+        return resp;
     }
 
     private Map<String, Object> handleAdminResolveSpamReport(RegisteredUserDto actingAdmin, JsonNode root) {
