@@ -82,6 +82,12 @@ class TcpAdminAuthorizationTest {
                 .thenReturn(java.util.List.of(new AdminUserService.AdminUserFriendItemDto(
                         2L, "tranthibich", "Trần Thị Bích Ngọc", "bich@test.vn", false, true, "2026-01-20T09:00:00"
                 )));
+        when(adminUserService.listChatGroups("Java", "NAME_ASC"))
+                .thenReturn(new AdminUserService.AdminChatGroupListResultDto(java.util.List.of(), 0, 4, 2, 2, 12));
+        when(adminUserService.listGroupMembers(1L, true))
+                .thenReturn(java.util.List.of(new AdminUserService.AdminGroupMemberItemDto(
+                        1L, 1L, "nguyenvanan", "Nguyễn Văn An", "an@test.vn", "ADMIN", "USER", false, true, "2026-01-20T09:00:00"
+                )));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -248,5 +254,29 @@ class TcpAdminAuthorizationTest {
         assertTrue((Boolean) adminFriendsOk.get("ok"));
         assertEquals("ADMIN_LIST_USER_FRIENDS_RESULT", adminFriendsOk.get("type"));
         assertEquals(1, adminFriendsOk.get("totalFriends"));
+
+        Map<String, Object> userGroupsDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_CHAT_GROUPS\",\"sessionToken\":\"user-token\"}");
+        assertFalse((Boolean) userGroupsDenied.get("ok"));
+        assertEquals("FORBIDDEN", userGroupsDenied.get("errorCode"));
+        assertEquals("ADMIN_LIST_CHAT_GROUPS_RESULT", userGroupsDenied.get("type"));
+
+        Map<String, Object> userGroupMembersDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_GROUP_MEMBERS\",\"sessionToken\":\"user-token\",\"groupId\":1,\"adminsOnly\":false}");
+        assertFalse((Boolean) userGroupMembersDenied.get("ok"));
+        assertEquals("FORBIDDEN", userGroupMembersDenied.get("errorCode"));
+        assertEquals("ADMIN_LIST_GROUP_MEMBERS_RESULT", userGroupMembersDenied.get("type"));
+
+        Map<String, Object> adminGroupsOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_CHAT_GROUPS\",\"sessionToken\":\"admin-token\",\"search\":\"Java\",\"sortBy\":\"NAME_ASC\"}");
+        assertTrue((Boolean) adminGroupsOk.get("ok"));
+        assertEquals("ADMIN_LIST_CHAT_GROUPS_RESULT", adminGroupsOk.get("type"));
+        assertEquals(4, adminGroupsOk.get("systemTotalGroups"));
+
+        Map<String, Object> adminGroupMembersOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_GROUP_MEMBERS\",\"sessionToken\":\"admin-token\",\"groupId\":1,\"adminsOnly\":true}");
+        assertTrue((Boolean) adminGroupMembersOk.get("ok"));
+        assertEquals("ADMIN_LIST_GROUP_MEMBERS_RESULT", adminGroupMembersOk.get("type"));
+        assertEquals(1, adminGroupMembersOk.get("totalMembers"));
     }
 }

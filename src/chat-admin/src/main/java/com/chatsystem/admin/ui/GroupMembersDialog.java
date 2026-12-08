@@ -13,16 +13,14 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
-import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.JTableHeader;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.FontMetrics;
@@ -30,14 +28,36 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.Window;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Read-only modal dialog displaying either all current members ({@code left_at IS NULL})
  * or current group administrators ({@code role = 'ADMIN' AND left_at IS NULL}) of a selected chat group.
  * Explicitly separates the group role ({@code group_members.role}) from the system role ({@code users.role}).
+ * Supports both static preview records and live PostgreSQL loading via {@link AsyncGroupMembersLoader}.
  */
 public class GroupMembersDialog extends JDialog {
+
+    @FunctionalInterface
+    public interface AsyncGroupMembersLoader {
+        List<GroupMemberRecord> load(long groupId, boolean adminsOnly) throws Exception;
+    }
+
+    private final ChatGroupRecord group;
+    private final boolean adminsOnly;
+    private final boolean liveServerMode;
+    private final AsyncGroupMembersLoader asyncLoader;
+    private final GroupMembersTableModel tableModel;
+    private final JTable table;
+    private final AtomicLong loadSequence = new AtomicLong(0);
+
+    private JLabel badgeLabel;
+    private JLabel noteLabel;
+    private JButton refreshButton;
+    private volatile boolean liveLoadFinished = false;
 
     public GroupMembersDialog(
             Window owner,
@@ -45,25 +65,163 @@ public class GroupMembersDialog extends JDialog {
             List<GroupMemberRecord> members,
             boolean adminsOnly
     ) {
+        this(owner, group, members, adminsOnly, null);
+    }
+
+    public GroupMembersDialog(
+            Window owner,
+            ChatGroupRecord group,
+            boolean adminsOnly,
+            AsyncGroupMembersLoader asyncLoader
+    ) {
+        this(owner, group, List.of(), adminsOnly, asyncLoader);
+    }
+
+    private GroupMembersDialog(
+            Window owner,
+            ChatGroupRecord group,
+            List<GroupMemberRecord> initialMembers,
+            boolean adminsOnly,
+            AsyncGroupMembersLoader asyncLoader
+    ) {
         super(
                 owner,
                 (adminsOnly ? "Danh sách quản trị viên nhóm — " : "Danh sách thành viên hiện tại — ")
                         + group.getGroupName(),
                 ModalityType.APPLICATION_MODAL
         );
+        this.group = group;
+        this.adminsOnly = adminsOnly;
+        this.liveServerMode = asyncLoader != null;
+        this.asyncLoader = asyncLoader;
+        this.tableModel = new GroupMembersTableModel(this.liveServerMode ? List.of() : initialMembers);
+        this.table = new JTable(tableModel);
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(AppTheme.SURFACE_CARD);
 
-        root.add(createHeader(group, members.size(), adminsOnly), BorderLayout.NORTH);
-        root.add(createBody(members), BorderLayout.CENTER);
+        root.add(createHeader(group, tableModel.getRowCount(), adminsOnly), BorderLayout.NORTH);
+        root.add(createBody(), BorderLayout.CENTER);
         root.add(createFooter(group, adminsOnly), BorderLayout.SOUTH);
 
         setContentPane(root);
-        setSize(new Dimension(920, 520));
+        setSize(new Dimension(940, 520));
         setMinimumSize(new Dimension(820, 420));
         setLocationRelativeTo(owner);
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+
+        if (this.liveServerMode) {
+            reloadFromServer();
+        } else {
+            this.liveLoadFinished = true;
+        }
+    }
+
+    public long getGroupId() {
+        return group.getId();
+    }
+
+    public boolean isAdminsOnly() {
+        return adminsOnly;
+    }
+
+    public boolean isLiveLoadFinished() {
+        return liveLoadFinished;
+    }
+
+    public int getMemberCount() {
+        return tableModel.getRowCount();
+    }
+
+    public GroupMemberRecord getMemberAt(int rowIndex) {
+        return tableModel.getMemberAt(rowIndex);
+    }
+
+    public JButton getRefreshButton() {
+        return refreshButton;
+    }
+
+    public void reloadFromServer() {
+        if (!liveServerMode) {
+            liveLoadFinished = true;
+            return;
+        }
+        final long reqId = loadSequence.incrementAndGet();
+        liveLoadFinished = false;
+        if (refreshButton != null) {
+            refreshButton.setEnabled(false);
+        }
+        if (noteLabel != null) {
+            noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            noteLabel.setText("Đang tải danh sách từ PostgreSQL cho nhóm \"" + group.getGroupName() + "\"...");
+        }
+
+        new SwingWorker<List<GroupMemberRecord>, Void>() {
+            @Override
+            protected List<GroupMemberRecord> doInBackground() throws Exception {
+                return asyncLoader.load(group.getId(), adminsOnly);
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != loadSequence.get()) {
+                    return;
+                }
+                if (refreshButton != null) {
+                    refreshButton.setEnabled(true);
+                }
+                try {
+                    List<GroupMemberRecord> loaded = get();
+                    List<GroupMemberRecord> safe = loaded != null ? loaded : List.of();
+                    tableModel.setMembers(safe);
+                    if (table.getRowCount() > 0) {
+                        table.setRowSelectionInterval(0, 0);
+                    }
+                    updateHeaderAndFooter(safe.size());
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showLoadError("Yêu cầu tải thành viên nhóm bị gián đoạn.");
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải danh sách thành viên nhóm từ máy chủ TCP."
+                            : cause.getMessage();
+                    showLoadError(msg);
+                } finally {
+                    liveLoadFinished = true;
+                }
+            }
+        }.execute();
+    }
+
+    private void updateHeaderAndFooter(int count) {
+        if (badgeLabel != null) {
+            badgeLabel.setText(adminsOnly
+                    ? "Admin nhóm hiện tại: " + count
+                    : "Thành viên hiện tại: " + count);
+        }
+        if (noteLabel != null) {
+            noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            if (count == 0) {
+                noteLabel.setText(adminsOnly
+                        ? "Nhóm này hiện chưa có quản trị viên đang hoạt động nào trong PostgreSQL."
+                        : "Nhóm này hiện chưa có thành viên đang hoạt động nào trong PostgreSQL.");
+            } else if (group.getDepartedMemberCount() > 0) {
+                noteLabel.setText("Chỉ tính thành viên hiện tại (left_at IS NULL). Đã loại trừ "
+                        + group.getDepartedMemberCount() + " thành viên đã rời nhóm.");
+            } else {
+                noteLabel.setText(adminsOnly
+                        ? "Hiển thị các thành viên hiện tại có vai trò ADMIN trong nhóm (PostgreSQL)."
+                        : "Hiển thị toàn bộ thành viên đang tham gia nhóm (left_at IS NULL, PostgreSQL).");
+            }
+        }
+    }
+
+    private void showLoadError(String message) {
+        if (noteLabel != null) {
+            noteLabel.setForeground(AppTheme.DANGER);
+            noteLabel.setText("Lỗi tải dữ liệu: " + message);
+        }
     }
 
     private JPanel createHeader(ChatGroupRecord group, int count, boolean adminsOnly) {
@@ -94,8 +252,9 @@ public class GroupMembersDialog extends JDialog {
         titleLabel.setForeground(AppTheme.TEXT_PRIMARY);
         titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
+        String idTag = liveServerMode && group.getId() > 0 ? " (ID #" + group.getId() + ")" : "";
         JLabel subLabel = new JLabel(
-                "Nhóm: " + group.getGroupName()
+                "Nhóm: " + group.getGroupName() + idTag
                         + "  •  Người tạo: " + group.getCreatorDisplay()
                         + "  •  " + group.getEncryptionLabel()
         );
@@ -107,18 +266,24 @@ public class GroupMembersDialog extends JDialog {
         textCol.add(Box.createVerticalStrut(4));
         textCol.add(subLabel);
 
+        refreshButton = AppTheme.createSecondaryButton("Làm mới", 84);
+        refreshButton.setPreferredSize(new Dimension(84, 32));
+        refreshButton.setVisible(liveServerMode);
+        refreshButton.addActionListener(e -> reloadFromServer());
+
         String badgeText = adminsOnly
                 ? "Admin nhóm hiện tại: " + count
                 : "Thành viên hiện tại: " + count;
-        JLabel badgeLabel = new JLabel(badgeText);
+        badgeLabel = new JLabel(badgeText);
         badgeLabel.setFont(AppTheme.FONT_CAPTION_BOLD);
         badgeLabel.setForeground(adminsOnly ? AppTheme.PRIMARY : AppTheme.SUCCESS);
         badgeLabel.setOpaque(true);
         badgeLabel.setBackground(adminsOnly ? AppTheme.PRIMARY_SOFT_BG : AppTheme.SUCCESS_BG);
         badgeLabel.setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 12));
 
-        JPanel badgeWrapper = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
+        JPanel badgeWrapper = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 4));
         badgeWrapper.setOpaque(false);
+        badgeWrapper.add(refreshButton);
         badgeWrapper.add(badgeLabel);
 
         header.add(textCol, BorderLayout.CENTER);
@@ -143,7 +308,7 @@ public class GroupMembersDialog extends JDialog {
         return headerWrapper;
     }
 
-    private JPanel createBody(List<GroupMemberRecord> members) {
+    private JPanel createBody() {
         JPanel body = new JPanel(new BorderLayout());
         body.setBackground(AppTheme.PAGE_BG);
         body.setBorder(BorderFactory.createEmptyBorder(
@@ -153,7 +318,6 @@ public class GroupMembersDialog extends JDialog {
                 AppTheme.CONTENT_PADDING
         ));
 
-        JTable table = new JTable(new GroupMembersTableModel(members));
         AppTheme.configureSharedTable(table);
 
         DefaultTableCellRenderer centerRenderer = new DefaultTableCellRenderer();
@@ -197,13 +361,15 @@ public class GroupMembersDialog extends JDialog {
                 )
         ));
 
-        String departedNote = group.getDepartedMemberCount() > 0
-                ? "Chỉ tính thành viên hiện tại (left_at IS NULL). Đã loại trừ "
-                + group.getDepartedMemberCount() + " thành viên đã rời nhóm."
-                : (adminsOnly
-                ? "Hiển thị các thành viên hiện tại có vai trò ADMIN trong nhóm."
-                : "Hiển thị toàn bộ thành viên đang tham gia nhóm (left_at IS NULL).");
-        JLabel noteLabel = new JLabel(departedNote);
+        String departedNote = liveServerMode
+                ? "Đang tải danh sách thành viên nhóm từ PostgreSQL..."
+                : (group.getDepartedMemberCount() > 0
+                        ? "Chỉ tính thành viên hiện tại (left_at IS NULL). Đã loại trừ "
+                                + group.getDepartedMemberCount() + " thành viên đã rời nhóm."
+                        : (adminsOnly
+                                ? "Hiển thị các thành viên hiện tại có vai trò ADMIN trong nhóm."
+                                : "Hiển thị toàn bộ thành viên đang tham gia nhóm (left_at IS NULL)."));
+        noteLabel = new JLabel(departedNote);
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
@@ -290,7 +456,19 @@ public class GroupMembersDialog extends JDialog {
         private final List<GroupMemberRecord> members;
 
         private GroupMembersTableModel(List<GroupMemberRecord> members) {
-            this.members = members;
+            this.members = new ArrayList<>(members != null ? members : List.of());
+        }
+
+        private void setMembers(List<GroupMemberRecord> updated) {
+            this.members.clear();
+            if (updated != null) {
+                this.members.addAll(updated);
+            }
+            fireTableDataChanged();
+        }
+
+        private GroupMemberRecord getMemberAt(int rowIndex) {
+            return members.get(rowIndex);
         }
 
         @Override

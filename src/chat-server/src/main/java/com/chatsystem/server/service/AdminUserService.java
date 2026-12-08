@@ -3,6 +3,9 @@ package com.chatsystem.server.service;
 import com.chatsystem.server.dto.AdminUserListItemDto;
 import com.chatsystem.server.dto.AdminUserListResultDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
+import com.chatsystem.server.repository.AdminChatGroupRepository;
+import com.chatsystem.server.repository.AdminChatGroupRepository.AdminChatGroupRow;
+import com.chatsystem.server.repository.AdminChatGroupRepository.AdminGroupMemberRow;
 import com.chatsystem.server.repository.AdminUserRepository;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserFriendRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
@@ -93,6 +96,44 @@ public class AdminUserService {
     ) {
     }
 
+    public record AdminChatGroupItemDto(
+            long groupId,
+            String groupName,
+            long creatorUserId,
+            String creatorUsername,
+            String creatorFullName,
+            boolean encrypted,
+            int activeMemberCount,
+            int activeAdminCount,
+            int departedMemberCount,
+            String createdAt
+    ) {
+    }
+
+    public record AdminChatGroupListResultDto(
+            List<AdminChatGroupItemDto> groups,
+            int totalMatched,
+            int systemTotalGroups,
+            int systemEncryptedGroups,
+            int systemStandardGroups,
+            int systemActiveMemberships
+    ) {
+    }
+
+    public record AdminGroupMemberItemDto(
+            long groupId,
+            long userId,
+            String username,
+            String fullName,
+            String email,
+            String groupRole,
+            String systemRole,
+            boolean accountLocked,
+            boolean online,
+            String joinedAt
+    ) {
+    }
+
     private final AdminUserRepository adminUserRepository;
     private final PresenceService presenceService;
     private final UserAccountRepository userAccountRepository;
@@ -101,6 +142,7 @@ public class AdminUserService {
     private final AccountLockService accountLockService;
     private final PasswordHasher passwordHasher;
     private final LoginHistoryRepository loginHistoryRepository;
+    private final AdminChatGroupRepository adminChatGroupRepository;
 
     public AdminUserService(
             AdminUserRepository adminUserRepository,
@@ -110,7 +152,8 @@ public class AdminUserService {
             AuthSessionManager authSessionManager,
             AccountLockService accountLockService,
             PasswordHasher passwordHasher,
-            LoginHistoryRepository loginHistoryRepository
+            LoginHistoryRepository loginHistoryRepository,
+            AdminChatGroupRepository adminChatGroupRepository
     ) {
         this.adminUserRepository = adminUserRepository;
         this.presenceService = presenceService;
@@ -120,6 +163,7 @@ public class AdminUserService {
         this.accountLockService = accountLockService;
         this.passwordHasher = passwordHasher;
         this.loginHistoryRepository = loginHistoryRepository;
+        this.adminChatGroupRepository = adminChatGroupRepository;
     }
 
     @Transactional(readOnly = true)
@@ -474,6 +518,88 @@ public class AdminUserService {
                     row.friendLocked(),
                     online,
                     row.friendshipCreatedAtVn()
+            ));
+        }
+        return List.copyOf(items);
+    }
+
+    /**
+     * Read-only Admin chat-group directory query (Query 4A in {@code script/03_admin_queries.sql}).
+     */
+    @Transactional(readOnly = true)
+    public AdminChatGroupListResultDto listChatGroups(String rawNameFilter, String rawSortBy) {
+        String filter = rawNameFilter == null ? "" : rawNameFilter.strip();
+        String sortBy = normalizeSortBy(rawSortBy);
+
+        List<AdminChatGroupRow> allGroups = adminChatGroupRepository.findChatGroups("", "CREATED_ASC");
+        int systemTotal = allGroups.size();
+        int systemEncrypted = 0;
+        int systemActiveMemberships = 0;
+        for (AdminChatGroupRow row : allGroups) {
+            if (row.encrypted()) {
+                systemEncrypted++;
+            }
+            systemActiveMemberships += row.activeMemberCount();
+        }
+        int systemStandard = systemTotal - systemEncrypted;
+
+        List<AdminChatGroupRow> queried = (filter.isEmpty() && "CREATED_ASC".equals(sortBy))
+                ? allGroups
+                : adminChatGroupRepository.findChatGroups(filter, sortBy);
+
+        List<AdminChatGroupItemDto> items = new ArrayList<>(queried.size());
+        for (AdminChatGroupRow row : queried) {
+            items.add(new AdminChatGroupItemDto(
+                    row.groupId(),
+                    row.groupName(),
+                    row.creatorUserId(),
+                    row.creatorUsername(),
+                    row.creatorFullName(),
+                    row.encrypted(),
+                    row.activeMemberCount(),
+                    row.activeAdminCount(),
+                    row.departedMemberCount(),
+                    row.createdAtVn()
+            ));
+        }
+
+        return new AdminChatGroupListResultDto(
+                List.copyOf(items),
+                items.size(),
+                systemTotal,
+                systemEncrypted,
+                systemStandard,
+                systemActiveMemberships
+        );
+    }
+
+    /**
+     * Read-only inspection of current members (Query 4B) or current group admins (Query 4C)
+     * for a selected chat group, enriched with live server presence.
+     */
+    @Transactional(readOnly = true)
+    public List<AdminGroupMemberItemDto> listGroupMembers(long groupId, boolean adminsOnly) {
+        if (groupId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Mã nhóm chat không hợp lệ.");
+        }
+        if (!adminChatGroupRepository.existsGroup(groupId)) {
+            throw new ProfileException("NOT_FOUND", "Không tìm thấy nhóm chat (ID #" + groupId + ").");
+        }
+        List<AdminGroupMemberRow> rows = adminChatGroupRepository.findCurrentGroupMembers(groupId, adminsOnly);
+        List<AdminGroupMemberItemDto> items = new ArrayList<>(rows.size());
+        for (AdminGroupMemberRow row : rows) {
+            boolean online = presenceService != null && presenceService.isOnlineByUsername(row.username());
+            items.add(new AdminGroupMemberItemDto(
+                    row.groupId(),
+                    row.userId(),
+                    row.username(),
+                    row.fullName(),
+                    row.email(),
+                    row.groupRole(),
+                    row.systemRole(),
+                    row.accountLocked(),
+                    online,
+                    row.joinedAtVn()
             ));
         }
         return List.copyOf(items);

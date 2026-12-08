@@ -3450,3 +3450,54 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_user_friends_after_accept.png` and `admin_user_friends_after_unfriend.png`.
    - **Pending Student Checks:** Manual Windows test of Admin selected-user friends view alongside Phúc's friend request accept/reject and unfriend screens on Trọng's local PostgreSQL database.
+
+
+---
+
+## Entry 50 — Connect Read-Only Admin Chat-Group Screen to PostgreSQL via Server (Prompt 21)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 21 received: `2026-12-08 13:13:31 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-08 13:13:47 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 21 (2026-12-08 13:13:31 +07:00) — Verbatim:**
+     ```text
+     Connect the existing read-only Admin chat-group screen to real groups through the server. Preserve filtering and sorting. Load members and group admins for the selected group. Verify with a group created by Phuc's feature or dedicated test data, and state which source was used.
+     ```
+4. **Purpose:**
+   - Connect the existing read-only Admin Chat-Group screen (`ChatGroupManagementPanel` and `GroupMembersDialog`) to real PostgreSQL `chat_groups` and `group_members` records via Admin-only TCP operations (`ADMIN_LIST_CHAT_GROUPS` and `ADMIN_LIST_GROUP_MEMBERS`) reusing Queries 4A, 4B, and 4C from `script/03_admin_queries.sql`, preserving group-name filtering, sorting by name and creation time, active member & group-admin inspection (excluding departed `left_at IS NOT NULL` and soft-deleted users), and verifying end-to-end using dedicated PostgreSQL test group data alongside seeded groups (explicitly reporting the source because Phúc's group-creation feature is not yet merged on `main`).
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/repository/AdminChatGroupRepository.java`: PostgreSQL repository directly reusing Queries 4A, 4B, and 4C from `script/03_admin_queries.sql` (`findChatGroups` with name filter, `NAME_ASC`/`NAME_DESC`/`CREATED_ASC`/`CREATED_DESC` sort, and active/admin/departed counts; `existsGroup`; `findCurrentGroupMembers` for active members or active group admins excluding `left_at IS NOT NULL` and soft-deleted accounts).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: injected `AdminChatGroupRepository`, added `AdminChatGroupItemDto`, `AdminChatGroupListResultDto`, `AdminGroupMemberItemDto`, `listChatGroups(search, sortBy)`, and `listGroupMembers(groupId, adminsOnly)` enriched with live `PresenceService`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_LIST_CHAT_GROUPS` -> `ADMIN_LIST_CHAT_GROUPS_RESULT` and `ADMIN_LIST_GROUP_MEMBERS` -> `ADMIN_LIST_GROUP_MEMBERS_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added unit tests for chat-group listing/filtering/summary counts, active members vs admins-only loading, missing group `NOT_FOUND`, and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminChatGroupItemPayload`, `AdminChatGroupListPayload`, `AdminGroupMemberPayload`, `fetchAdminChatGroups(search, sortBy)`, and `fetchAdminGroupMembers(groupId, adminsOnly)`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/GroupMembersDialog.java`: kept preview constructor and added live PostgreSQL mode (`AsyncGroupMembersLoader`) showing group `ID #...`, `"Làm mới"` button, off-EDT `SwingWorker` loading, clear separation of `group_members.role` vs `users.role`, and departed member count note.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/ChatGroupManagementPanel.java`: added `ChatGroupManagementPanel(MockUserRepository, DirectMessageTcpClient)` loading real groups via `SwingWorker`, preserving debounced group-name filtering, sorting (`CREATED_ASC`/`CREATED_DESC`/`NAME_ASC`/`NAME_DESC`), 4 summary cards, empty-result card, and read-only dialogs for current members and group admins.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: wired `ChatGroupManagementPanel` with `this.tcpClient`, exposed `getChatGroupManagementPanel()`, and refreshed it on navigating to `Quản lý nhóm chat`.
+   - **Updated `AI-LOG.md` (`Entry 50`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of the Admin chat-group screen (filtering, sorting, members dialog, and group admins dialog) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_chat_groups_list.png`, `admin_group_members_dialog.png`, and `admin_group_admins_dialog.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Data Source Used for Verification:** **Dedicated PostgreSQL test group data** (`"Nhóm Kiểm Thử Admin E2EE"`, `is_encrypted = TRUE`, 2 active group admins, 1 active member, 1 departed member `left_at IS NOT NULL`) inserted alongside the 4 seeded groups from `script/02_seed.sql` on an isolated PostgreSQL 18 cluster — because Phúc's group-creation feature is not yet merged onto `main`.
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `10.678 s`, 28 main Java files + 15 test files; 34/34 JUnit tests passed including `AdminUserServiceTest` 7/7 and `TcpAdminAuthorizationTest` `ADMIN_LIST_CHAT_GROUPS`/`ADMIN_LIST_GROUP_MEMBERS` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `3.589 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `4.074 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55462`, Spring Boot TCP Server JAR on `127.0.0.1:19110`, real Swing `AdminMainFrame`, `ChatGroupManagementPanel`, and `GroupMembersDialog`):**
+     - **PASS [Case 0 — Authorization]:** Ordinary `USER` denied (`FORBIDDEN`) on both `ADMIN_LIST_CHAT_GROUPS` and `ADMIN_LIST_GROUP_MEMBERS`.
+     - **PASS [Case 1 — Group Listing, Sorting & Filtering]:** Total groups = `5` (4 seeded + 1 dedicated test group); `Ngày tạo: Mới nhất` placed `"Nhóm Kiểm Thử Admin E2EE"` at row 0; `Tên nhóm: A–Z` / `Z–A` sorted accurately (`CLB Thuật Toán & AI` vs `Nhóm Đồ Án Hệ Thống Chat`); filtering `"Kiểm Thử Admin"` returned strictly `1` match with `encrypted = true`, `activeMemberCount = 3`, `activeAdminCount = 2`, `departedMemberCount = 1`.
+     - **PASS [Case 2 — Current Members & Group Admins Dialogs]:** Opening Current Members displayed strictly `3` active members (`nguyenvanan` ADMIN, `tranthibich` ADMIN, `lehoangnam` MEMBER) excluding departed `vuthithao`; opening Group Admins displayed strictly `2` admins (`nguyenvanan`, `tranthibich`).
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification. (Note: initial test-group SQL had untyped `NULL` in `UNION ALL`, fixed immediately to `NULL::TIMESTAMPTZ`.)
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_chat_groups_list.png`, `admin_group_members_dialog.png`, and `admin_group_admins_dialog.png`.
+   - **Pending Student Checks:** Manual Windows test of `Quản lý nhóm chat` (filter, sort, Thành viên, Admin nhóm) on Trọng's local PostgreSQL database.

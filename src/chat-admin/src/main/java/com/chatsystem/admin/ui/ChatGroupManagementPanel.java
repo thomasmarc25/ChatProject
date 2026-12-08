@@ -5,6 +5,7 @@ import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.model.ChatGroupRecord;
 import com.chatsystem.admin.model.GroupMemberRecord;
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -16,14 +17,14 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
-import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.JTableHeader;
 import javax.swing.table.TableColumnModel;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -47,16 +48,19 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
 import java.text.Collator;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Read-only Chat Group Management screen panel (Requirement 3 / Step F - B).
  * Displays group name, creation time, creator, current member count, and encryption indicator,
- * with filtering by group name, sorting by group name / creation time, and read-only dialogs
- * for inspecting the selected group's current members and group admins.
+ * connected to PostgreSQL via {@code ADMIN_LIST_CHAT_GROUPS} and {@code ADMIN_LIST_GROUP_MEMBERS}
+ * when authenticated (or {@link MockUserRepository} in offline preview mode).
  */
 public class ChatGroupManagementPanel extends JPanel {
 
@@ -73,10 +77,14 @@ public class ChatGroupManagementPanel extends JPanel {
     private static final int COL_ACTIONS = 6;
 
     private final MockUserRepository userRepository;
+    private final DirectMessageTcpClient tcpClient;
+    private final boolean liveServerMode;
     private final ChatGroupTableModel tableModel;
     private final JTable groupTable;
     private final CardLayout viewportCardLayout;
     private final JPanel viewportDeck;
+    private final AtomicLong loadSequence = new AtomicLong(0);
+    private final Timer searchDebounceTimer;
 
     private StatCard totalGroupsCard;
     private StatCard encryptedGroupsCard;
@@ -85,17 +93,33 @@ public class ChatGroupManagementPanel extends JPanel {
 
     private JTextField nameFilterField;
     private JComboBox<String> sortCombo;
+    private JButton resetButton;
     private JLabel selectionStatusLabel;
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
 
+    private int lastTotalGroups = 0;
+    private int lastDisplayedCount = 0;
+    private volatile boolean liveLoadFinished = false;
+    private boolean suppressFilterEvents = false;
+
     public ChatGroupManagementPanel(MockUserRepository userRepository) {
+        this(userRepository, null);
+    }
+
+    public ChatGroupManagementPanel(MockUserRepository userRepository, DirectMessageTcpClient tcpClient) {
         super(new BorderLayout(0, AppTheme.SPACING_MD));
         this.userRepository = userRepository;
-        this.tableModel = new ChatGroupTableModel(userRepository.getChatGroups());
+        this.tcpClient = tcpClient;
+        this.liveServerMode = tcpClient != null && tcpClient.isAuthenticated();
+        this.tableModel = new ChatGroupTableModel(
+                this.liveServerMode ? List.of() : userRepository.getChatGroups()
+        );
         this.groupTable = new JTable(tableModel);
         this.viewportCardLayout = new CardLayout();
         this.viewportDeck = new JPanel(viewportCardLayout);
+        this.searchDebounceTimer = new Timer(220, e -> applyFiltersAndSort());
+        this.searchDebounceTimer.setRepeats(false);
 
         setBackground(AppTheme.PAGE_BG);
         setBorder(BorderFactory.createEmptyBorder(
@@ -113,7 +137,9 @@ public class ChatGroupManagementPanel extends JPanel {
         add(topSection, BorderLayout.NORTH);
         add(createMainTableCard(), BorderLayout.CENTER);
 
-        this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+        if (!this.liveServerMode) {
+            this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+        }
         applyFiltersAndSort();
     }
 
@@ -130,9 +156,10 @@ public class ChatGroupManagementPanel extends JPanel {
         titleLabel.setForeground(AppTheme.TEXT_PRIMARY);
         titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel subtitleLabel = new JLabel(
-                "Tra cứu danh sách nhóm chat, chỉ báo mã hóa, danh sách thành viên hiện tại và quản trị viên nhóm"
-        );
+        String subtitleText = liveServerMode
+                ? "Tra cứu danh sách nhóm chat, thành viên và quản trị viên nhóm · Dữ liệu PostgreSQL (TCP " + tcpClient.endpoint() + ")"
+                : "Tra cứu danh sách nhóm chat, chỉ báo mã hóa, danh sách thành viên hiện tại và quản trị viên nhóm";
+        JLabel subtitleLabel = new JLabel(subtitleText);
         subtitleLabel.setFont(AppTheme.FONT_BODY);
         subtitleLabel.setForeground(AppTheme.TEXT_SECONDARY);
         subtitleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -161,7 +188,7 @@ public class ChatGroupManagementPanel extends JPanel {
     }
 
     private JPanel createSummaryCardsRow() {
-        List<ChatGroupRecord> groups = userRepository.getChatGroups();
+        List<ChatGroupRecord> groups = liveServerMode ? List.of() : userRepository.getChatGroups();
         int total = groups.size();
         int encrypted = (int) groups.stream().filter(ChatGroupRecord::isEncrypted).count();
         int standard = total - encrypted;
@@ -239,25 +266,34 @@ public class ChatGroupManagementPanel extends JPanel {
         nameFilterField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                onSearchChanged();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                onSearchChanged();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                onSearchChanged();
             }
+        });
+        nameFilterField.addActionListener(e -> {
+            searchDebounceTimer.stop();
+            applyFiltersAndSort();
         });
 
         sortCombo = new JComboBox<>(SORT_OPTIONS);
         sortCombo.setFont(AppTheme.FONT_BODY);
         sortCombo.setPreferredSize(new Dimension(156, AppTheme.CONTROL_HEIGHT));
         sortCombo.setMinimumSize(new Dimension(156, AppTheme.CONTROL_HEIGHT));
-        sortCombo.addActionListener(e -> applyFiltersAndSort());
+        sortCombo.addActionListener(e -> {
+            if (!suppressFilterEvents) {
+                searchDebounceTimer.stop();
+                applyFiltersAndSort();
+            }
+        });
 
         JButton viewMembersBtn = createPrimaryOutlineButton("Xem thành viên hiện tại", 176);
         viewMembersBtn.addActionListener(e -> openSelectedGroupDialog(false));
@@ -269,8 +305,8 @@ public class ChatGroupManagementPanel extends JPanel {
         clearSelectionBtn.setToolTipText("Bỏ chọn dòng hiện tại để kiểm tra trạng thái chưa chọn (no-selection)");
         clearSelectionBtn.addActionListener(e -> groupTable.clearSelection());
 
-        JButton resetBtn = createSecondaryButton("Làm mới", 88);
-        resetBtn.addActionListener(e -> resetFilters());
+        resetButton = createSecondaryButton("Làm mới", 88);
+        resetButton.addActionListener(e -> resetFilters());
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridy = 0;
@@ -308,7 +344,7 @@ public class ChatGroupManagementPanel extends JPanel {
 
         gbc.gridx = 6;
         gbc.insets = new Insets(0, 0, 0, 0);
-        toolbar.add(resetBtn, gbc);
+        toolbar.add(resetButton, gbc);
 
         return toolbar;
     }
@@ -447,15 +483,71 @@ public class ChatGroupManagementPanel extends JPanel {
         return footer;
     }
 
+    private void onSearchChanged() {
+        if (suppressFilterEvents) {
+            return;
+        }
+        if (liveServerMode) {
+            searchDebounceTimer.restart();
+        } else {
+            applyFiltersAndSort();
+        }
+    }
+
+    public void refreshFromServer() {
+        searchDebounceTimer.stop();
+        applyFiltersAndSort();
+    }
+
+    public boolean isLiveLoadFinished() {
+        return liveLoadFinished;
+    }
+
+    public int getTotalGroupsCount() {
+        return lastTotalGroups;
+    }
+
+    public int getGroupCount() {
+        return lastDisplayedCount;
+    }
+
+    public JTextField getNameFilterField() {
+        return nameFilterField;
+    }
+
+    public JComboBox<String> getSortCombo() {
+        return sortCombo;
+    }
+
+    public ChatGroupRecord getGroupAtViewRow(int viewRow) {
+        if (viewRow < 0 || viewRow >= groupTable.getRowCount()) {
+            return null;
+        }
+        int modelRow = groupTable.convertRowIndexToModel(viewRow);
+        return tableModel.getGroupAt(modelRow);
+    }
+
     private void resetFilters() {
-        nameFilterField.setText("");
-        sortCombo.setSelectedIndex(0);
+        searchDebounceTimer.stop();
+        suppressFilterEvents = true;
+        try {
+            nameFilterField.setText("");
+            sortCombo.setSelectedIndex(0);
+        } finally {
+            suppressFilterEvents = false;
+        }
         applyFiltersAndSort();
     }
 
     private void applyFiltersAndSort() {
-        String keyword = nameFilterField != null ? nameFilterField.getText().trim().toLowerCase(Locale.ROOT) : "";
+        String keywordRaw = nameFilterField != null ? nameFilterField.getText().trim() : "";
+        String keyword = keywordRaw.toLowerCase(Locale.ROOT);
         String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
+
+        if (liveServerMode) {
+            fetchGroupsFromServerAsync(keywordRaw, mapSortOptionToProtocol(sortOption));
+            return;
+        }
 
         List<ChatGroupRecord> all = userRepository.getChatGroups();
         List<ChatGroupRecord> filtered = new ArrayList<>();
@@ -483,26 +575,146 @@ public class ChatGroupManagementPanel extends JPanel {
         };
         filtered.sort(cmp);
 
+        int encrypted = (int) all.stream().filter(ChatGroupRecord::isEncrypted).count();
+        int activeMembers = all.stream().mapToInt(ChatGroupRecord::getCurrentMemberCount).sum();
+        applyDisplayedGroups(filtered, all.size(), encrypted, all.size() - encrypted, activeMembers);
+        liveLoadFinished = true;
+    }
+
+    private void fetchGroupsFromServerAsync(String keyword, String sortBy) {
+        final long reqId = loadSequence.incrementAndGet();
+        liveLoadFinished = false;
+        if (resetButton != null) {
+            resetButton.setEnabled(false);
+        }
+        if (recordCountLabel != null) {
+            recordCountLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            recordCountLabel.setText("Đang tải danh sách nhóm chat từ PostgreSQL...");
+        }
+
+        new SwingWorker<DirectMessageTcpClient.AdminChatGroupListPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.AdminChatGroupListPayload doInBackground() throws Exception {
+                return tcpClient.fetchAdminChatGroups(keyword, sortBy);
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != loadSequence.get()) {
+                    return;
+                }
+                if (resetButton != null) {
+                    resetButton.setEnabled(true);
+                }
+                try {
+                    DirectMessageTcpClient.AdminChatGroupListPayload payload = get();
+                    List<ChatGroupRecord> mapped = new ArrayList<>(payload.groups().size());
+                    for (DirectMessageTcpClient.AdminChatGroupItemPayload item : payload.groups()) {
+                        mapped.add(new ChatGroupRecord(
+                                item.groupId(),
+                                item.groupName(),
+                                parseLocalDateTime(item.createdAt()),
+                                item.creatorUserId(),
+                                item.creatorUsername(),
+                                item.creatorFullName(),
+                                item.encrypted(),
+                                item.activeMemberCount(),
+                                item.activeAdminCount(),
+                                item.departedMemberCount()
+                        ));
+                    }
+                    applyDisplayedGroups(
+                            mapped,
+                            payload.systemTotalGroups(),
+                            payload.systemEncryptedGroups(),
+                            payload.systemStandardGroups(),
+                            payload.systemActiveMemberships()
+                    );
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showLoadError("Yêu cầu tải danh sách nhóm chat bị gián đoạn.");
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải danh sách nhóm chat từ máy chủ TCP."
+                            : cause.getMessage();
+                    showLoadError(msg);
+                } finally {
+                    liveLoadFinished = true;
+                }
+            }
+        }.execute();
+    }
+
+    private void applyDisplayedGroups(
+            List<ChatGroupRecord> filtered,
+            int systemTotalGroups,
+            int systemEncryptedGroups,
+            int systemStandardGroups,
+            int systemActiveMemberships
+    ) {
+        lastTotalGroups = systemTotalGroups;
+        lastDisplayedCount = filtered.size();
         tableModel.setGroups(filtered);
 
         if (filtered.isEmpty()) {
             viewportCardLayout.show(viewportDeck, CARD_EMPTY);
             if (emptyStateDetailLabel != null) {
-                emptyStateDetailLabel.setText(
-                        "Không tìm thấy nhóm chat nào có tên chứa \"" + nameFilterField.getText().trim() + "\"."
-                );
+                String kw = nameFilterField != null ? nameFilterField.getText().trim() : "";
+                emptyStateDetailLabel.setText(kw.isEmpty()
+                        ? "Hiện chưa có nhóm chat nào trong hệ thống."
+                        : "Không tìm thấy nhóm chat nào có tên chứa \"" + kw + "\".");
             }
         } else {
             viewportCardLayout.show(viewportDeck, CARD_TABLE);
             groupTable.setRowSelectionInterval(0, 0);
         }
 
+        if (totalGroupsCard != null) {
+            totalGroupsCard.setCount(systemTotalGroups);
+            encryptedGroupsCard.setCount(systemEncryptedGroups);
+            standardGroupsCard.setCount(systemStandardGroups);
+            activeMembershipsCard.setCount(systemActiveMemberships);
+        }
+
         if (recordCountLabel != null) {
+            recordCountLabel.setForeground(AppTheme.TEXT_SECONDARY);
             recordCountLabel.setText(
-                    "Hiển thị " + filtered.size() + " / " + all.size() + " nhóm chat (Tra cứu chỉ đọc)"
+                    "Hiển thị " + filtered.size() + " / " + systemTotalGroups + " nhóm chat (Tra cứu chỉ đọc)"
             );
         }
         updateSelectionStatus();
+    }
+
+    private void showLoadError(String message) {
+        if (recordCountLabel != null) {
+            recordCountLabel.setForeground(AppTheme.DANGER);
+            recordCountLabel.setText("Lỗi tải dữ liệu: " + message);
+        }
+    }
+
+    private static String mapSortOptionToProtocol(String uiLabel) {
+        if ("Ngày tạo: Mới nhất".equals(uiLabel)) {
+            return "CREATED_DESC";
+        }
+        if ("Tên nhóm: A–Z".equals(uiLabel)) {
+            return "NAME_ASC";
+        }
+        if ("Tên nhóm: Z–A".equals(uiLabel)) {
+            return "NAME_DESC";
+        }
+        return "CREATED_ASC";
+    }
+
+    private static LocalDateTime parseLocalDateTime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(raw.strip());
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private void updateSelectionStatus() {
@@ -540,17 +752,48 @@ public class ChatGroupManagementPanel extends JPanel {
         openGroupDialogForRow(row, adminsOnly);
     }
 
-    private void openGroupDialogForRow(int row, boolean adminsOnly) {
-        ChatGroupRecord group = tableModel.getGroupAt(row);
-        if (group == null) {
-            return;
+    public GroupMembersDialog createGroupMembersDialog(ChatGroupRecord group, boolean adminsOnly) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        if (liveServerMode) {
+            return new GroupMembersDialog(
+                    owner,
+                    group,
+                    adminsOnly,
+                    (groupId, onlyAdmins) -> {
+                        List<DirectMessageTcpClient.AdminGroupMemberPayload> payloads =
+                                tcpClient.fetchAdminGroupMembers(groupId, onlyAdmins);
+                        List<GroupMemberRecord> mapped = new ArrayList<>(payloads.size());
+                        for (DirectMessageTcpClient.AdminGroupMemberPayload item : payloads) {
+                            mapped.add(new GroupMemberRecord(
+                                    item.groupId(),
+                                    item.userId(),
+                                    item.username(),
+                                    item.fullName(),
+                                    item.email(),
+                                    item.groupRole(),
+                                    item.systemRole(),
+                                    item.accountLocked(),
+                                    item.online(),
+                                    parseLocalDateTime(item.joinedAt()),
+                                    null
+                            ));
+                        }
+                        return mapped;
+                    }
+            );
         }
         List<GroupMemberRecord> members = adminsOnly
                 ? userRepository.getCurrentAdminsForGroup(group.getId())
                 : userRepository.getCurrentMembersForGroup(group.getId());
-        Window owner = SwingUtilities.getWindowAncestor(this);
-        GroupMembersDialog dialog = new GroupMembersDialog(owner, group, members, adminsOnly);
-        dialog.setVisible(true);
+        return new GroupMembersDialog(owner, group, members, adminsOnly);
+    }
+
+    private void openGroupDialogForRow(int row, boolean adminsOnly) {
+        ChatGroupRecord group = getGroupAtViewRow(row);
+        if (group == null) {
+            return;
+        }
+        createGroupMembersDialog(group, adminsOnly).setVisible(true);
     }
 
     private JButton createPrimaryOutlineButton(String text, int width) {

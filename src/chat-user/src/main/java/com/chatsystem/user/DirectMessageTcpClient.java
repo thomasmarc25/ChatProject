@@ -923,6 +923,125 @@ public final class DirectMessageTcpClient {
         return result;
     }
 
+    public record AdminChatGroupItemPayload(
+            long groupId,
+            String groupName,
+            long creatorUserId,
+            String creatorUsername,
+            String creatorFullName,
+            boolean encrypted,
+            int activeMemberCount,
+            int activeAdminCount,
+            int departedMemberCount,
+            String createdAt
+    ) {
+    }
+
+    public record AdminChatGroupListPayload(
+            List<AdminChatGroupItemPayload> groups,
+            int totalMatched,
+            int systemTotalGroups,
+            int systemEncryptedGroups,
+            int systemStandardGroups,
+            int systemActiveMemberships
+    ) {
+    }
+
+    public record AdminGroupMemberPayload(
+            long groupId,
+            long userId,
+            String username,
+            String fullName,
+            String email,
+            String groupRole,
+            String systemRole,
+            boolean accountLocked,
+            boolean online,
+            String joinedAt
+    ) {
+    }
+
+    /**
+     * Fetches real chat groups from PostgreSQL via {@code ADMIN_LIST_CHAT_GROUPS}
+     * (read-only Query 4A), preserving name filtering and sorting.
+     */
+    public AdminChatGroupListPayload fetchAdminChatGroups(String search, String sortBy) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_LIST_CHAT_GROUPS");
+        attachSessionToken(req);
+        req.put("search", search == null ? "" : search);
+        req.put("sortBy", sortBy == null || sortBy.isBlank() ? "CREATED_ASC" : sortBy);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể tải danh sách nhóm chat từ máy chủ.");
+            throw new IOException(err);
+        }
+        List<AdminChatGroupItemPayload> groups = new ArrayList<>();
+        JsonNode arr = resp.path("groups");
+        if (arr.isArray()) {
+            for (JsonNode item : arr) {
+                groups.add(new AdminChatGroupItemPayload(
+                        item.path("groupId").asLong(),
+                        item.path("groupName").asText(""),
+                        item.path("creatorUserId").asLong(),
+                        item.path("creatorUsername").asText(""),
+                        item.path("creatorFullName").asText(""),
+                        item.path("encrypted").asBoolean(false),
+                        item.path("activeMemberCount").asInt(0),
+                        item.path("activeAdminCount").asInt(0),
+                        item.path("departedMemberCount").asInt(0),
+                        item.path("createdAt").asText("")
+                ));
+            }
+        }
+        return new AdminChatGroupListPayload(
+                groups,
+                resp.path("totalMatched").asInt(groups.size()),
+                resp.path("systemTotalGroups").asInt(groups.size()),
+                resp.path("systemEncryptedGroups").asInt(0),
+                resp.path("systemStandardGroups").asInt(0),
+                resp.path("systemActiveMemberships").asInt(0)
+        );
+    }
+
+    /**
+     * Fetches active members ({@code adminsOnly == false}, Query 4B) or active group admins
+     * ({@code adminsOnly == true}, Query 4C) for a selected chat group via {@code ADMIN_LIST_GROUP_MEMBERS}.
+     */
+    public List<AdminGroupMemberPayload> fetchAdminGroupMembers(long groupId, boolean adminsOnly) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_LIST_GROUP_MEMBERS");
+        attachSessionToken(req);
+        req.put("groupId", groupId);
+        req.put("adminsOnly", adminsOnly);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể tải danh sách thành viên nhóm từ máy chủ.");
+            throw new IOException(err);
+        }
+        List<AdminGroupMemberPayload> members = new ArrayList<>();
+        JsonNode arr = resp.path("members");
+        if (arr.isArray()) {
+            for (JsonNode item : arr) {
+                members.add(new AdminGroupMemberPayload(
+                        item.path("groupId").asLong(groupId),
+                        item.path("userId").asLong(),
+                        item.path("username").asText(""),
+                        item.path("fullName").asText(""),
+                        item.path("email").asText(""),
+                        item.path("groupRole").asText("MEMBER"),
+                        item.path("systemRole").asText("USER"),
+                        item.path("accountLocked").asBoolean(false),
+                        item.path("online").asBoolean(false),
+                        item.path("joinedAt").asText("")
+                ));
+            }
+        }
+        return members;
+    }
+
     /**
      * Queries live server-side online presence for the given usernames (normalized lowercase keys).
      * Pass {@code null} or an empty collection to retrieve all currently online usernames.

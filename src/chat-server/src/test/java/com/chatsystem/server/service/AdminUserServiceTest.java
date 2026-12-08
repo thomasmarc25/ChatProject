@@ -2,6 +2,9 @@ package com.chatsystem.server.service;
 
 import com.chatsystem.server.dto.AdminUserListResultDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
+import com.chatsystem.server.repository.AdminChatGroupRepository;
+import com.chatsystem.server.repository.AdminChatGroupRepository.AdminChatGroupRow;
+import com.chatsystem.server.repository.AdminChatGroupRepository.AdminGroupMemberRow;
 import com.chatsystem.server.repository.AdminUserRepository;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
 import com.chatsystem.server.repository.LoginHistoryRepository;
@@ -55,7 +58,8 @@ class AdminUserServiceTest {
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
                 mock(AuthSessionManager.class), mock(AccountLockService.class),
-                mock(PasswordHasher.class), mock(LoginHistoryRepository.class)
+                mock(PasswordHasher.class), mock(LoginHistoryRepository.class),
+                mock(AdminChatGroupRepository.class)
         );
 
         // Page 1 with pageSize 2
@@ -113,7 +117,8 @@ class AdminUserServiceTest {
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
                 mock(AuthSessionManager.class), mock(AccountLockService.class),
-                mock(PasswordHasher.class), mock(LoginHistoryRepository.class)
+                mock(PasswordHasher.class), mock(LoginHistoryRepository.class),
+                mock(AdminChatGroupRepository.class)
         );
 
         RegisteredUserDto result = service.updateUser(7L, "Đặng Quang Huy Mới", "huy.new@test.vn", "Q1, TP.HCM", "10/05/2001", "Nam");
@@ -168,7 +173,8 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService, sessionManager,
-                mock(AccountLockService.class), mock(PasswordHasher.class), mock(LoginHistoryRepository.class)
+                mock(AccountLockService.class), mock(PasswordHasher.class),
+                mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
 
         DeletedUserResultDto result = service.deleteUser(25L, 42L);
@@ -219,7 +225,7 @@ class AdminUserServiceTest {
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
                 mock(AuthSessionManager.class), mock(AccountLockService.class),
-                hasher, mock(LoginHistoryRepository.class)
+                hasher, mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
 
         ProfileException mismatchEx = assertThrows(
@@ -278,7 +284,7 @@ class AdminUserServiceTest {
                 mock(AdminUserRepository.class), mock(PresenceService.class),
                 mock(UserAccountRepository.class), mock(UserProfileService.class),
                 mock(AuthSessionManager.class), mock(AccountLockService.class),
-                mock(PasswordHasher.class), loginRepo
+                mock(PasswordHasher.class), loginRepo, mock(AdminChatGroupRepository.class)
         );
 
         AdminLoginHistoryResultDto systemDesc = service.listLoginHistory(null, "", null, null, "DESC");
@@ -331,7 +337,8 @@ class AdminUserServiceTest {
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, mock(UserProfileService.class),
                 mock(AuthSessionManager.class), mock(AccountLockService.class),
-                mock(PasswordHasher.class), mock(LoginHistoryRepository.class)
+                mock(PasswordHasher.class), mock(LoginHistoryRepository.class),
+                mock(AdminChatGroupRepository.class)
         );
 
         List<AdminUserService.AdminUserFriendItemDto> friends = service.listUserFriends(1L);
@@ -345,5 +352,61 @@ class AdminUserServiceTest {
 
         ProfileException missing = assertThrows(ProfileException.class, () -> service.listUserFriends(999L));
         assertEquals("NOT_FOUND", missing.errorCode());
+    }
+
+    @Test
+    void listsChatGroupsWithSummaryAndLoadsGroupMembersAndAdmins() {
+        AdminChatGroupRepository groupRepo = mock(AdminChatGroupRepository.class);
+        PresenceService presence = mock(PresenceService.class);
+
+        AdminChatGroupRow g1 = new AdminChatGroupRow(
+                1L, "Cộng đồng Java Việt Nam", 1L, "nguyenvanan", "Nguyễn Văn An",
+                false, 4, 2, 1, "2026-01-20T09:00:00"
+        );
+        AdminChatGroupRow g2 = new AdminChatGroupRow(
+                2L, "Nhóm Bảo Mật E2EE", 2L, "tranthibich", "Trần Thị Bích Ngọc",
+                true, 3, 1, 0, "2026-02-05T10:00:00"
+        );
+        when(groupRepo.findChatGroups("", "CREATED_ASC")).thenReturn(List.of(g1, g2));
+        when(groupRepo.findChatGroups("Java", "NAME_ASC")).thenReturn(List.of(g1));
+        when(groupRepo.existsGroup(1L)).thenReturn(true);
+        when(groupRepo.existsGroup(999L)).thenReturn(false);
+        when(groupRepo.findCurrentGroupMembers(1L, false)).thenReturn(List.of(
+                new AdminGroupMemberRow(1L, 1L, "nguyenvanan", "Nguyễn Văn An", "an@test.vn", "ADMIN", "USER", false, "2026-01-20T09:00:00"),
+                new AdminGroupMemberRow(1L, 3L, "lehoangnam", "Lê Hoàng Nam", "nam@test.vn", "MEMBER", "USER", false, "2026-01-21T09:00:00")
+        ));
+        when(groupRepo.findCurrentGroupMembers(1L, true)).thenReturn(List.of(
+                new AdminGroupMemberRow(1L, 1L, "nguyenvanan", "Nguyễn Văn An", "an@test.vn", "ADMIN", "USER", false, "2026-01-20T09:00:00")
+        ));
+        when(presence.isOnlineByUsername("nguyenvanan")).thenReturn(true);
+        when(presence.isOnlineByUsername("lehoangnam")).thenReturn(false);
+
+        AdminUserService service = new AdminUserService(
+                mock(AdminUserRepository.class), presence, mock(UserAccountRepository.class),
+                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(AccountLockService.class), mock(PasswordHasher.class),
+                mock(LoginHistoryRepository.class), groupRepo
+        );
+
+        AdminUserService.AdminChatGroupListResultDto filtered = service.listChatGroups("Java", "NAME_ASC");
+        assertEquals(2, filtered.systemTotalGroups());
+        assertEquals(1, filtered.systemEncryptedGroups());
+        assertEquals(1, filtered.systemStandardGroups());
+        assertEquals(7, filtered.systemActiveMemberships());
+        assertEquals(1, filtered.totalMatched());
+        assertEquals("Cộng đồng Java Việt Nam", filtered.groups().get(0).groupName());
+
+        List<AdminUserService.AdminGroupMemberItemDto> allMembers = service.listGroupMembers(1L, false);
+        assertEquals(2, allMembers.size());
+        assertTrue(allMembers.get(0).online());
+        assertEquals("ADMIN", allMembers.get(0).groupRole());
+        assertEquals("USER", allMembers.get(0).systemRole());
+
+        List<AdminUserService.AdminGroupMemberItemDto> adminsOnly = service.listGroupMembers(1L, true);
+        assertEquals(1, adminsOnly.size());
+        assertEquals("nguyenvanan", adminsOnly.get(0).username());
+
+        ProfileException missingGroup = assertThrows(ProfileException.class, () -> service.listGroupMembers(999L, false));
+        assertEquals("NOT_FOUND", missingGroup.errorCode());
     }
 }

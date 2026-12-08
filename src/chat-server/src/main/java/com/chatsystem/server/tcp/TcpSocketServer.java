@@ -538,8 +538,41 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_UPDATE_PASSWORD" -> handleAdminUpdatePassword(actingAdmin, root);
             case "ADMIN_LIST_LOGIN_HISTORY" -> handleAdminListLoginHistory(root);
             case "ADMIN_LIST_USER_FRIENDS" -> handleAdminListUserFriends(root);
+            case "ADMIN_LIST_CHAT_GROUPS" -> handleAdminListChatGroups(root);
+            case "ADMIN_LIST_GROUP_MEMBERS" -> handleAdminListGroupMembers(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminListChatGroups(JsonNode root) {
+        String search = root.path("search").asText("");
+        String sortBy = root.path("sortBy").asText("CREATED_ASC");
+        AdminUserService.AdminChatGroupListResultDto result = adminUserService.listChatGroups(search, sortBy);
+
+        Map<String, Object> resp = okResponse("ADMIN_LIST_CHAT_GROUPS_RESULT");
+        resp.put("groups", result.groups());
+        resp.put("totalMatched", result.totalMatched());
+        resp.put("systemTotalGroups", result.systemTotalGroups());
+        resp.put("systemEncryptedGroups", result.systemEncryptedGroups());
+        resp.put("systemStandardGroups", result.systemStandardGroups());
+        resp.put("systemActiveMemberships", result.systemActiveMemberships());
+        return resp;
+    }
+
+    private Map<String, Object> handleAdminListGroupMembers(JsonNode root) {
+        long groupId = root.path("groupId").asLong(-1L);
+        if (groupId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Thiếu mã nhóm chat hợp lệ.");
+        }
+        boolean adminsOnly = root.path("adminsOnly").asBoolean(false);
+        List<AdminUserService.AdminGroupMemberItemDto> members = adminUserService.listGroupMembers(groupId, adminsOnly);
+
+        Map<String, Object> resp = okResponse("ADMIN_LIST_GROUP_MEMBERS_RESULT");
+        resp.put("groupId", groupId);
+        resp.put("adminsOnly", adminsOnly);
+        resp.put("totalMembers", members.size());
+        resp.put("members", members);
+        return resp;
     }
 
     private Map<String, Object> handleAdminListUserFriends(JsonNode root) {
