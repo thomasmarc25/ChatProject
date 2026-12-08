@@ -4,6 +4,7 @@ import com.chatsystem.admin.components.MonthlyBarChartPanel;
 import com.chatsystem.admin.components.StatCard;
 import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -13,6 +14,7 @@ import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Cursor;
@@ -20,18 +22,31 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.Insets;
+import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Annual Registration Chart screen panel (Requirement 6 / Step G - B).
  * Provides a year selector ({@code 2026}, {@code 2025}, {@code 2024}), 4 summary stat cards,
  * a 12-month bar chart ({@link MonthlyBarChartPanel}) with visible axes, month labels,
- * numeric scale, zero-count months (Months 7..12 in 2026), and an Empty-Year State (2024/2025).
+ * numeric scale, zero-count months, and an Empty-Year State (2024/2025).
+ * When given an authenticated {@link DirectMessageTcpClient}, queries PostgreSQL via
+ * {@code ADMIN_GET_YEARLY_REGISTRATION_CHART} (Query 7 in {@code script/03_admin_queries.sql}).
  */
 public class RegistrationChartPanel extends JPanel {
 
     private static final Integer[] YEAR_OPTIONS = {2026, 2025, 2024};
 
     private final MockUserRepository userRepository;
+    private final DirectMessageTcpClient tcpClient;
+    private final boolean liveMode;
+    private final AtomicLong loadSequence = new AtomicLong(0);
+    private volatile boolean loading = false;
+    private int[] displayedCounts = new int[12];
+    private int displayedYear = 2026;
+    private String lastErrorMessage = "";
+
     private final JComboBox<Integer> yearCombo;
     private final MonthlyBarChartPanel barChartPanel;
     private final JLabel[] monthSummaryValueLabels = new JLabel[12];
@@ -40,17 +55,28 @@ public class RegistrationChartPanel extends JPanel {
     private StatCard peakMonthCard;
     private StatCard activeMonthsCard;
     private StatCard zeroMonthsCard;
+    private JLabel stripHeaderLabel;
 
     public RegistrationChartPanel(MockUserRepository userRepository) {
+        this(userRepository, null);
+    }
+
+    public RegistrationChartPanel(MockUserRepository userRepository, DirectMessageTcpClient tcpClient) {
         super(new BorderLayout(0, AppTheme.SPACING_MD));
         this.userRepository = userRepository;
+        this.tcpClient = tcpClient;
+        this.liveMode = tcpClient != null && tcpClient.isAuthenticated();
         this.yearCombo = new JComboBox<>(YEAR_OPTIONS);
 
         int initialYear = 2026;
-        int[] initialCounts = userRepository.getMonthlyRegistrationCounts(initialYear);
+        int[] initialCounts = liveMode ? new int[12] : userRepository.getMonthlyRegistrationCounts(initialYear);
+        this.displayedCounts = Arrays.copyOf(initialCounts, 12);
+        this.displayedYear = initialYear;
         this.barChartPanel = new MonthlyBarChartPanel(
                 "Biểu đồ đăng ký mới 12 tháng — Năm " + initialYear,
-                "Nguồn dữ liệu: COUNT(users.id) WHERE role = 'USER' theo từng tháng (1..12) tại múi giờ Asia/Ho_Chi_Minh (QUERY 7)",
+                liveMode
+                        ? "Đang tải dữ liệu đăng ký theo tháng từ PostgreSQL (QUERY 7)..."
+                        : "Nguồn dữ liệu: COUNT(users.id) WHERE role = 'USER' theo từng tháng (1..12) tại múi giờ Asia/Ho_Chi_Minh (QUERY 7)",
                 "Số lượng đăng ký mới",
                 "Trục hoành (X): 12 tháng trong năm (Tháng 1 – Tháng 12 • Múi giờ Asia/Ho_Chi_Minh)",
                 AppTheme.PRIMARY,
@@ -81,13 +107,37 @@ public class RegistrationChartPanel extends JPanel {
         add(topSection, BorderLayout.NORTH);
         add(centerSection, BorderLayout.CENTER);
 
-        this.userRepository.addDataChangeListener(this::refreshChartForSelectedYear);
-        refreshChartForSelectedYear();
+        if (!liveMode) {
+            this.userRepository.addDataChangeListener(this::refreshChartForSelectedYear);
+            refreshChartForSelectedYear();
+        } else {
+            refreshFromServer();
+        }
     }
 
     public void selectYear(int year) {
         yearCombo.setSelectedItem(year);
         refreshChartForSelectedYear();
+    }
+
+    public void refreshFromServer() {
+        refreshChartForSelectedYear();
+    }
+
+    public boolean isLoading() {
+        return loading;
+    }
+
+    public int getDisplayedYear() {
+        return displayedYear;
+    }
+
+    public int[] getDisplayedMonthlyCounts() {
+        return Arrays.copyOf(displayedCounts, 12);
+    }
+
+    public String getLastErrorMessage() {
+        return lastErrorMessage;
     }
 
     private JPanel createPageIntroBar() {
@@ -132,10 +182,14 @@ public class RegistrationChartPanel extends JPanel {
         emptyYearBtn.setToolTipText("Chuyển sang năm 2024 để kiểm tra trạng thái năm không có dữ liệu (Empty-Year State)");
         emptyYearBtn.addActionListener(e -> selectYear(2024));
 
+        JButton refreshBtn = createSecondaryButton("Làm mới", 88);
+        refreshBtn.addActionListener(e -> refreshChartForSelectedYear());
+
         controls.add(yearLabel);
         controls.add(yearCombo);
         controls.add(year2026Btn);
         controls.add(emptyYearBtn);
+        controls.add(refreshBtn);
 
         introPanel.add(textGroup, BorderLayout.CENTER);
         introPanel.add(controls, BorderLayout.EAST);
@@ -190,11 +244,11 @@ public class RegistrationChartPanel extends JPanel {
                 BorderFactory.createEmptyBorder(10, AppTheme.SPACING_MD, 10, AppTheme.SPACING_MD)
         ));
 
-        JLabel stripHeader = new JLabel(
-                "Bảng đối chiếu số liệu chi tiết 12 tháng (Khớp 100% với kết quả QUERY 7 trong script/03_admin_queries.sql):"
-        );
-        stripHeader.setFont(AppTheme.FONT_CAPTION_BOLD);
-        stripHeader.setForeground(AppTheme.TEXT_SECONDARY);
+        stripHeaderLabel = new JLabel(liveMode
+                ? "Bảng đối chiếu số liệu chi tiết 12 tháng (PostgreSQL — TCP • QUERY 7 trong script/03_admin_queries.sql):"
+                : "Bảng đối chiếu số liệu chi tiết 12 tháng (Khớp 100% với kết quả QUERY 7 trong script/03_admin_queries.sql):");
+        stripHeaderLabel.setFont(AppTheme.FONT_CAPTION_BOLD);
+        stripHeaderLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
         JPanel grid = new JPanel(new GridLayout(1, 12, 6, 0));
         grid.setOpaque(false);
@@ -221,7 +275,7 @@ public class RegistrationChartPanel extends JPanel {
             grid.add(cell);
         }
 
-        card.add(stripHeader, BorderLayout.NORTH);
+        card.add(stripHeaderLabel, BorderLayout.NORTH);
         card.add(grid, BorderLayout.CENTER);
         return card;
     }
@@ -229,7 +283,64 @@ public class RegistrationChartPanel extends JPanel {
     private void refreshChartForSelectedYear() {
         Integer selected = (Integer) yearCombo.getSelectedItem();
         int year = selected != null ? selected : 2026;
-        int[] counts = userRepository.getMonthlyRegistrationCounts(year);
+        if (!liveMode) {
+            int[] counts = userRepository.getMonthlyRegistrationCounts(year);
+            applyChartCounts(year, counts, false);
+            return;
+        }
+
+        final long reqId = loadSequence.incrementAndGet();
+        loading = true;
+        lastErrorMessage = "";
+        if (stripHeaderLabel != null) {
+            stripHeaderLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            stripHeaderLabel.setText("Đang tải số liệu đăng ký 12 tháng năm " + year + " từ PostgreSQL...");
+        }
+
+        new SwingWorker<DirectMessageTcpClient.YearlyRegistrationChartPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.YearlyRegistrationChartPayload doInBackground() throws Exception {
+                return tcpClient.fetchAdminYearlyRegistrationChart(year);
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != loadSequence.get()) {
+                    return;
+                }
+                loading = false;
+                try {
+                    DirectMessageTcpClient.YearlyRegistrationChartPayload payload = get();
+                    lastErrorMessage = "";
+                    if (stripHeaderLabel != null) {
+                        stripHeaderLabel.setForeground(AppTheme.TEXT_SECONDARY);
+                        stripHeaderLabel.setText(
+                                "Bảng đối chiếu số liệu chi tiết 12 tháng — Năm " + payload.year()
+                                        + " (PostgreSQL — TCP • QUERY 7)"
+                        );
+                    }
+                    applyChartCounts(payload.year(), payload.monthlyCounts(), true);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showChartError(year, "Yêu cầu tải biểu đồ đăng ký năm " + year + " bị gián đoạn.");
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải biểu đồ đăng ký năm " + year + " từ máy chủ."
+                            : cause.getMessage();
+                    showChartError(year, msg);
+                }
+            }
+        }.execute();
+    }
+
+    private void applyChartCounts(int year, int[] rawCounts, boolean fromServer) {
+        int[] counts = new int[12];
+        if (rawCounts != null) {
+            System.arraycopy(rawCounts, 0, counts, 0, Math.min(12, rawCounts.length));
+        }
+        this.displayedYear = year;
+        this.displayedCounts = Arrays.copyOf(counts, 12);
 
         int total = 0;
         int peak = 0;
@@ -259,12 +370,27 @@ public class RegistrationChartPanel extends JPanel {
             zeroMonthsCard.setCount(zeroMonths);
         }
 
+        String sourceTag = fromServer ? "PostgreSQL — TCP • QUERY 7" : "QUERY 7";
         String title = "Biểu đồ đăng ký mới 12 tháng — Năm " + year;
         String subtitle = total == 0
-                ? "Năm " + year + ": Trạng thái năm rỗng (Empty-Year State) — cả 12 tháng đều có 0 lượt đăng ký mới"
+                ? "Năm " + year + ": Trạng thái năm rỗng (Empty-Year State) — cả 12 tháng đều có 0 lượt đăng ký mới (" + sourceTag + ")"
                 : "Năm " + year + ": Tổng cộng " + total + " tài khoản đăng ký mới ("
-                + nonZeroMonths + " tháng có phát sinh, " + zeroMonths + " tháng bằng 0 • QUERY 7)";
+                + nonZeroMonths + " tháng có phát sinh, " + zeroMonths + " tháng bằng 0 • " + sourceTag + ")";
         barChartPanel.setChartData(year, counts, title, subtitle);
+    }
+
+    private void showChartError(int year, String message) {
+        this.lastErrorMessage = message;
+        if (stripHeaderLabel != null) {
+            stripHeaderLabel.setForeground(AppTheme.DANGER);
+            stripHeaderLabel.setText("Lỗi tải dữ liệu PostgreSQL: " + message);
+        }
+        barChartPanel.setChartData(
+                year,
+                new int[12],
+                "Biểu đồ đăng ký mới 12 tháng — Năm " + year,
+                "Lỗi tải dữ liệu từ máy chủ TCP: " + message
+        );
     }
 
     private JButton createSecondaryButton(String text, int width) {

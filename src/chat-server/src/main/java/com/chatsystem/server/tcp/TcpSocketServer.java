@@ -580,8 +580,27 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_GET_SPAM_REPORT_DETAIL" -> handleAdminGetSpamReportDetail(root);
             case "ADMIN_RESOLVE_SPAM_REPORT" -> handleAdminResolveSpamReport(actingAdmin, root);
             case "ADMIN_LIST_NEW_REGISTRATIONS" -> handleAdminListNewRegistrations(root);
+            case "ADMIN_GET_YEARLY_REGISTRATION_CHART" -> handleAdminGetYearlyRegistrationChart(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminGetYearlyRegistrationChart(JsonNode root) {
+        int defaultYear = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).getYear();
+        int year = root.has("year") && !root.get("year").isNull()
+                ? root.get("year").asInt(-1)
+                : defaultYear;
+
+        AdminUserService.YearlyRegistrationChartResultDto result = adminUserService.getYearlyRegistrationChart(year);
+
+        Map<String, Object> resp = okResponse("ADMIN_GET_YEARLY_REGISTRATION_CHART_RESULT");
+        resp.put("year", result.year());
+        resp.put("months", result.months());
+        resp.put("totalInYear", result.totalInYear());
+        resp.put("peakMonthCount", result.peakMonthCount());
+        resp.put("activeMonthsCount", result.activeMonthsCount());
+        resp.put("zeroMonthsCount", result.zeroMonthsCount());
+        return resp;
     }
 
     private Map<String, Object> handleAdminListNewRegistrations(JsonNode root) {

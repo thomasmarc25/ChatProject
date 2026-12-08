@@ -90,6 +90,14 @@ class TcpAdminAuthorizationTest {
                 )));
         when(adminUserService.listNewRegistrations("2026-02-01", "2026-02-28", "an", "CREATED_DESC"))
                 .thenReturn(new AdminUserService.AdminNewRegistrationsResultDto(java.util.List.of(), 0, 25, 0, 0));
+        when(adminUserService.getYearlyRegistrationChart(2026))
+                .thenReturn(new AdminUserService.YearlyRegistrationChartResultDto(
+                        2026,
+                        java.util.stream.IntStream.rangeClosed(1, 12)
+                                .mapToObj(m -> new AdminUserService.MonthlyRegistrationPointDto(m, m == 2 ? 5 : 0))
+                                .toList(),
+                        5, 5, 1, 11
+                ));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -292,5 +300,18 @@ class TcpAdminAuthorizationTest {
         assertTrue((Boolean) adminNewRegsOk.get("ok"));
         assertEquals("ADMIN_LIST_NEW_REGISTRATIONS_RESULT", adminNewRegsOk.get("type"));
         assertEquals(25, adminNewRegsOk.get("systemTotalRegistrations"));
+
+        Map<String, Object> userRegChartDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_GET_YEARLY_REGISTRATION_CHART\",\"sessionToken\":\"user-token\",\"year\":2026}");
+        assertFalse((Boolean) userRegChartDenied.get("ok"));
+        assertEquals("FORBIDDEN", userRegChartDenied.get("errorCode"));
+        assertEquals("ADMIN_GET_YEARLY_REGISTRATION_CHART_RESULT", userRegChartDenied.get("type"));
+
+        Map<String, Object> adminRegChartOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_GET_YEARLY_REGISTRATION_CHART\",\"sessionToken\":\"admin-token\",\"year\":2026}");
+        assertTrue((Boolean) adminRegChartOk.get("ok"));
+        assertEquals("ADMIN_GET_YEARLY_REGISTRATION_CHART_RESULT", adminRegChartOk.get("type"));
+        assertEquals(2026, adminRegChartOk.get("year"));
+        assertEquals(5, adminRegChartOk.get("totalInYear"));
     }
 }

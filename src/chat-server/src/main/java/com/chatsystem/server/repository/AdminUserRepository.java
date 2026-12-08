@@ -61,6 +61,12 @@ public class AdminUserRepository {
     ) {
     }
 
+    public record MonthlyCountRow(
+            int month,
+            int count
+    ) {
+    }
+
     private final JdbcTemplate jdbcTemplate;
 
     public AdminUserRepository(JdbcTemplate jdbcTemplate) {
@@ -285,5 +291,44 @@ public class AdminUserRepository {
                 Integer.class
         );
         return count != null ? count : 0;
+    }
+
+    /**
+     * Reuses Query 7 from {@code script/03_admin_queries.sql}:
+     * Returns all 12 calendar months (1..12) for {@code year} in {@code Asia/Ho_Chi_Minh}
+     * via {@code generate_series(1, 12)}, including zero-count months and retaining historical
+     * soft-deleted {@code role = 'USER'} registrations.
+     */
+    public List<MonthlyCountRow> findMonthlyRegistrationsForYear(int year) {
+        return jdbcTemplate.query(
+                """
+                WITH params AS (
+                    SELECT ?::INT AS target_year
+                ),
+                months AS (
+                    SELECT
+                        m.month_num,
+                        make_timestamptz(p.target_year, m.month_num, 1, 0, 0, 0, 'Asia/Ho_Chi_Minh') AS month_start,
+                        make_timestamptz(p.target_year, m.month_num, 1, 0, 0, 0, 'Asia/Ho_Chi_Minh') + INTERVAL '1 month' AS month_end
+                    FROM params p
+                    CROSS JOIN generate_series(1, 12) AS m(month_num)
+                )
+                SELECT
+                    m.month_num AS month,
+                    COUNT(u.id)::INT AS new_registrations_count
+                FROM months m
+                LEFT JOIN users u
+                    ON u.role = 'USER'
+                   AND u.created_at >= m.month_start
+                   AND u.created_at < m.month_end
+                GROUP BY m.month_num
+                ORDER BY m.month_num ASC
+                """,
+                (rs, rowNum) -> new MonthlyCountRow(
+                        rs.getInt("month"),
+                        rs.getInt("new_registrations_count")
+                ),
+                year
+        );
     }
 }

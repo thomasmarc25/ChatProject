@@ -10,6 +10,7 @@ import com.chatsystem.server.repository.AdminUserRepository;
 import com.chatsystem.server.repository.AdminUserRepository.AdminNewRegistrationRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserFriendRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
+import com.chatsystem.server.repository.AdminUserRepository.MonthlyCountRow;
 import com.chatsystem.server.repository.LoginHistoryRepository;
 import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistoryRow;
 import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistorySummary;
@@ -155,6 +156,22 @@ public class AdminUserService {
             int systemTotalRegistrations,
             int matchedActiveCount,
             int matchedSoftDeletedCount
+    ) {
+    }
+
+    public record MonthlyRegistrationPointDto(
+            int month,
+            int count
+    ) {
+    }
+
+    public record YearlyRegistrationChartResultDto(
+            int year,
+            List<MonthlyRegistrationPointDto> months,
+            int totalInYear,
+            int peakMonthCount,
+            int activeMonthsCount,
+            int zeroMonthsCount
     ) {
     }
 
@@ -702,6 +719,58 @@ public class AdminUserService {
                 systemTotal,
                 activeCount,
                 softDeletedCount
+        );
+    }
+
+    /**
+     * Annual Registration Chart query (Query 7 in {@code script/03_admin_queries.sql}).
+     * Always returns all 12 calendar months (1..12) for {@code year}, including zero-count months.
+     */
+    @Transactional(readOnly = true)
+    public YearlyRegistrationChartResultDto getYearlyRegistrationChart(int year) {
+        if (year < 1970 || year > 2100) {
+            throw new ProfileException(
+                    "VALIDATION_ERROR",
+                    "Năm thống kê không hợp lệ (" + year + "). Vui lòng chọn năm trong khoảng 1970–2100."
+            );
+        }
+
+        List<MonthlyCountRow> rows = adminUserRepository.findMonthlyRegistrationsForYear(year);
+        int[] countsByMonth = new int[12];
+        if (rows != null) {
+            for (MonthlyCountRow row : rows) {
+                if (row.month() >= 1 && row.month() <= 12) {
+                    countsByMonth[row.month() - 1] = Math.max(0, row.count());
+                }
+            }
+        }
+
+        List<MonthlyRegistrationPointDto> points = new ArrayList<>(12);
+        int total = 0;
+        int peak = 0;
+        int activeMonths = 0;
+        int zeroMonths = 0;
+        for (int i = 0; i < 12; i++) {
+            int c = countsByMonth[i];
+            points.add(new MonthlyRegistrationPointDto(i + 1, c));
+            total += c;
+            if (c > peak) {
+                peak = c;
+            }
+            if (c > 0) {
+                activeMonths++;
+            } else {
+                zeroMonths++;
+            }
+        }
+
+        return new YearlyRegistrationChartResultDto(
+                year,
+                List.copyOf(points),
+                total,
+                peak,
+                activeMonths,
+                zeroMonths
         );
     }
 

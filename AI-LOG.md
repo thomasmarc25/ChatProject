@@ -3750,3 +3750,52 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_new_regs_included.png` and `admin_new_regs_feb_excluded.png`; noticed minor footer collision with a long selected full name and shortened the right-side count text (`"Hiển thị X / Y đăng ký (PostgreSQL — TCP)"`) before final `chat-admin` rebuild.
    - **Pending Student Checks:** Manual Windows test of `Người dùng đăng ký mới` (register test user -> verify inclusion inside today's range -> verify exclusion in February/past range -> test name filter and sorting).
+
+---
+
+## Entry 55 — Connect Yearly Registration Chart to PostgreSQL via Admin Query 7 (Prompt 26)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 26 received: `2026-12-08 22:30:36 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (start): `2026-12-08 22:30:50 +07:00`; completion: `2026-12-08 22:35:15 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 26 (2026-12-08 22:30:36 +07:00) — Verbatim:**
+     ```text
+     Connect the yearly registration chart to PostgreSQL using the existing Admin SQL. Return all twelve months for the selected year, including zero-count months. Verify at least one nonzero month against the underlying account records.
+     ```
+4. **Purpose:**
+   - Connect the existing Admin Annual Registration Chart screen (`RegistrationChartPanel` + `MonthlyBarChartPanel`) to PostgreSQL via a new Admin-only TCP operation (`ADMIN_GET_YEARLY_REGISTRATION_CHART` -> `ADMIN_GET_YEARLY_REGISTRATION_CHART_RESULT`) directly reusing Query 7 from `script/03_admin_queries.sql` (`generate_series(1, 12)` + `Asia/Ho_Chi_Minh` month boundaries), returning all 12 months (`1..12`) including zero-count months and empty years, updating the 4 summary cards and 12-month numeric strip off-EDT via `SwingWorker`, and verifying nonzero months against the underlying `users` records end-to-end.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/AdminUserRepository.java`: added `MonthlyCountRow` and `findMonthlyRegistrationsForYear(int year)` directly reusing Query 7 from `script/03_admin_queries.sql` (`generate_series(1, 12)`, `make_timestamptz(..., 'Asia/Ho_Chi_Minh')`, `LEFT JOIN users u ON u.role = 'USER' AND ...` retaining soft-deleted accounts).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: added `MonthlyRegistrationPointDto`, `YearlyRegistrationChartResultDto`, and `@Transactional(readOnly = true) getYearlyRegistrationChart(int year)` validating year bounds (`1970..2100`), always returning all 12 months (`1..12`), and computing yearly totals, peak month, active months, and zero-count months.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_GET_YEARLY_REGISTRATION_CHART` -> `ADMIN_GET_YEARLY_REGISTRATION_CHART_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added JUnit 5 tests for 12-month normalization including zero-count months, empty year, invalid year rejection, and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `YearlyRegistrationChartPayload` and `fetchAdminYearlyRegistrationChart(int year)`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/RegistrationChartPanel.java`: added `RegistrationChartPanel(MockUserRepository, DirectMessageTcpClient)` loading PostgreSQL 12-month counts off-EDT via `SwingWorker`, added a `"Làm mới"` button, updated 4 summary cards + 12-cell numeric strip + `MonthlyBarChartPanel`, and displayed honest server error feedback on failure without falling back to mock data.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `RegistrationChartPanel` with `this.tcpClient` and triggered `refreshFromServer()` on navigating to `Biểu đồ đăng ký mới`.
+   - **Updated `AI-LOG.md` (`Entry 55`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `Biểu đồ đăng ký mới` (switch between 2026 and 2024 empty year, register a test user and refresh to see the current month increment by +1, and cross-check nonzero months against `Người dùng đăng ký mới` / `psql`) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_reg_chart_2026.png` and `admin_reg_chart_2024_empty.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `16.015 s`, 30 main Java files + 17 test files; 41/41 JUnit tests passed including `AdminUserServiceTest` 9/9 and `TcpAdminAuthorizationTest` `ADMIN_GET_YEARLY_REGISTRATION_CHART` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.441 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `6.115 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55467` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19115`, real Swing `AdminMainFrame` -> `RegistrationChartPanel`):**
+     - **PASS [Case 0 — Admin Authorization]:** Ordinary `USER` (`nguyenvanan`) denied (`FORBIDDEN`) on `ADMIN_GET_YEARLY_REGISTRATION_CHART`.
+     - **PASS [Case 1 — Baseline 12 Months & Underlying Account Cross-Check]:** Year `2026` returned all 12 months `[4, 5, 5, 4, 4, 3, 0, 0, 0, 0, 0, 0]` (total `25`, Months `7..12` = `0`); nonzero Months `1` (`4`) and `2` (`5`, including soft-deleted `@deleteduser01`) matched the underlying `users` records via `ADMIN_LIST_NEW_REGISTRATIONS` (Query 6) 100%.
+     - **PASS [Case 2 — New Account Increments Current Month]:** Registered `chart_p26` on `2026-12-08`, refreshed chart -> Month `12` incremented `0 -> 1`, 2026 counts became `[4, 5, 5, 4, 4, 3, 0, 0, 0, 0, 0, 1]` (total `26`, `7` active months, `5` zero months), matching both `ADMIN_LIST_NEW_REGISTRATIONS(2026-12-01..2026-12-31)` (`1`) and direct `psql` Query 7 output (`4,5,5,4,4,3,0,0,0,0,0,1`).
+     - **PASS [Case 3 — Empty Year 2024]:** Switching to `2024` returned `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` (`totalInYear=0`, `zeroMonthsCount=12`) and rendered the Empty-Year State banner cleanly.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_reg_chart_2026.png` and `admin_reg_chart_2024_empty.png` confirming crisp bars, axes, 12-month numeric strip, and empty-year state.
+   - **Pending Student Checks:** Manual Windows test of `Biểu đồ đăng ký mới` (2026 vs 2024 empty year + cross-checking nonzero months against `Người dùng đăng ký mới` / `psql`).

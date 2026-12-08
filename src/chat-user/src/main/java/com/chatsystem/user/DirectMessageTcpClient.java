@@ -1590,6 +1590,51 @@ public final class DirectMessageTcpClient {
         );
     }
 
+    public record YearlyRegistrationChartPayload(
+            int year,
+            int[] monthlyCounts,
+            int totalInYear,
+            int peakMonthCount,
+            int activeMonthsCount,
+            int zeroMonthsCount
+    ) {
+    }
+
+    /**
+     * Admin-only query ({@code ADMIN_GET_YEARLY_REGISTRATION_CHART}) backed by Query 7
+     * in {@code script/03_admin_queries.sql}. Always returns a 12-element array (months 1..12).
+     */
+    public YearlyRegistrationChartPayload fetchAdminYearlyRegistrationChart(int year) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_GET_YEARLY_REGISTRATION_CHART");
+        attachSessionToken(req);
+        req.put("year", year);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối tải biểu đồ đăng ký theo năm.");
+            throw new IOException(err);
+        }
+        int[] counts = new int[12];
+        JsonNode months = resp.path("months");
+        if (months.isArray()) {
+            for (JsonNode item : months) {
+                int m = item.path("month").asInt(0);
+                if (m >= 1 && m <= 12) {
+                    counts[m - 1] = Math.max(0, item.path("count").asInt(0));
+                }
+            }
+        }
+        return new YearlyRegistrationChartPayload(
+                resp.path("year").asInt(year),
+                counts,
+                resp.path("totalInYear").asInt(0),
+                resp.path("peakMonthCount").asInt(0),
+                resp.path("activeMonthsCount").asInt(0),
+                resp.path("zeroMonthsCount").asInt(12)
+        );
+    }
+
     private static AdminSpamReportItemPayload parseAdminSpamReportItem(JsonNode item) {
         Long dmId = (item.has("directMessageId") && !item.get("directMessageId").isNull())
                 ? item.get("directMessageId").asLong()

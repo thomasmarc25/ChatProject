@@ -148,7 +148,7 @@ public class AdminMainFrame extends JFrame {
         this.chatGroupManagementPanel = new ChatGroupManagementPanel(userRepository, this.tcpClient);
         this.spamReportPanel = new SpamReportPanel(userRepository, this.tcpClient);
         this.newUserRegistrationPanel = new NewUserRegistrationPanel(userRepository, this.tcpClient);
-        this.registrationChartPanel = new RegistrationChartPanel(userRepository);
+        this.registrationChartPanel = new RegistrationChartPanel(userRepository, this.tcpClient);
         FriendStatisticsPanel friendStatisticsPanel = new FriendStatisticsPanel(userRepository);
         UserActivityPanel userActivityPanel = new UserActivityPanel(userRepository);
         this.activityChartPanel = new ActivityChartPanel(userRepository);
@@ -222,7 +222,12 @@ public class AdminMainFrame extends JFrame {
                     this.newUserRegistrationPanel.refreshFromServer();
                 }
             }
-            case SidebarPanel.NAV_REGISTRATION_CHART -> contentCardLayout.show(contentDeckPanel, CARD_REGISTRATION_CHART);
+            case SidebarPanel.NAV_REGISTRATION_CHART -> {
+                contentCardLayout.show(contentDeckPanel, CARD_REGISTRATION_CHART);
+                if (this.tcpClient.isAuthenticated() && this.registrationChartPanel != null) {
+                    this.registrationChartPanel.refreshFromServer();
+                }
+            }
             case SidebarPanel.NAV_FRIEND_STATS -> contentCardLayout.show(contentDeckPanel, CARD_FRIEND_STATS);
             case SidebarPanel.NAV_USER_ACTIVITY -> contentCardLayout.show(contentDeckPanel, CARD_USER_ACTIVITY);
             case SidebarPanel.NAV_ACTIVITY_CHART -> contentCardLayout.show(contentDeckPanel, CARD_ACTIVITY_CHART);
