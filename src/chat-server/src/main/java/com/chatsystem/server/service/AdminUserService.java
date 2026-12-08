@@ -7,7 +7,10 @@ import com.chatsystem.server.repository.AdminUserRepository;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
+import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord;
+import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,10 +19,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Administrative user-directory query and update service backing {@code ADMIN_LIST_USERS}
- * and {@code ADMIN_UPDATE_USER}. Reuses Query 1 from {@code script/03_admin_queries.sql}
- * via {@link AdminUserRepository}, live presence from {@link PresenceService}, and profile
- * validation from {@link UserProfileService}.
+ * Administrative user-directory query, update, and soft-deletion service backing
+ * {@code ADMIN_LIST_USERS}, {@code ADMIN_UPDATE_USER}, and {@code ADMIN_DELETE_USER}.
+ * Reuses Query 1 from {@code script/03_admin_queries.sql} via {@link AdminUserRepository},
+ * live presence from {@link PresenceService}, profile validation from {@link UserProfileService},
+ * and Rule 8 soft-deletion semantics ({@code users.deleted_at}) preserving {@code ON DELETE RESTRICT}
+ * foreign keys.
  */
 @Service
 public class AdminUserService {
@@ -27,21 +32,35 @@ public class AdminUserService {
     public static final int DEFAULT_PAGE_SIZE = 10;
     public static final int MAX_PAGE_SIZE = 200;
 
+    public record DeletedUserResultDto(
+            long userId,
+            String username,
+            String fullName,
+            String email,
+            String deletionMode,
+            String deletedAt,
+            String message
+    ) {
+    }
+
     private final AdminUserRepository adminUserRepository;
     private final PresenceService presenceService;
     private final UserAccountRepository userAccountRepository;
     private final UserProfileService userProfileService;
+    private final AuthSessionManager authSessionManager;
 
     public AdminUserService(
             AdminUserRepository adminUserRepository,
             PresenceService presenceService,
             UserAccountRepository userAccountRepository,
-            UserProfileService userProfileService
+            UserProfileService userProfileService,
+            AuthSessionManager authSessionManager
     ) {
         this.adminUserRepository = adminUserRepository;
         this.presenceService = presenceService;
         this.userAccountRepository = userAccountRepository;
         this.userProfileService = userProfileService;
+        this.authSessionManager = authSessionManager;
     }
 
     @Transactional(readOnly = true)
@@ -159,6 +178,77 @@ public class AdminUserService {
             );
         }
         return userProfileService.updateProfile(targetUserId, fullName, email, address, dateOfBirth, gender);
+    }
+
+    /**
+     * Soft-deletes a target {@code USER} account by its persistent PostgreSQL {@code users.id},
+     * following Rule 8 of {@code docs/database-design.md} and the {@code ON DELETE RESTRICT}
+     * foreign-key design in {@code script/01_schema.sql}. Sets {@code users.deleted_at} so
+     * historical logs/messages remain intact while hiding the account from active directories
+     * and blocking future authentication. Immediately revokes active sessions for the deleted user.
+     */
+    @Transactional
+    public DeletedUserResultDto deleteUser(long actingAdminId, long targetUserId) {
+        if (targetUserId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Mã tài khoản cần xóa không hợp lệ.");
+        }
+        if (actingAdminId > 0 && actingAdminId == targetUserId) {
+            throw new ProfileException(
+                    "DELETE_RESTRICTED",
+                    "Không thể xóa chính tài khoản quản trị viên đang đăng nhập."
+            );
+        }
+
+        UserDeletionRecord existing = userAccountRepository.findByIdIncludingDeleted(targetUserId)
+                .orElseThrow(() -> new ProfileException(
+                        "NOT_FOUND",
+                        "Không tìm thấy tài khoản (ID #" + targetUserId + ") trong hệ thống."
+                ));
+
+        if (!"USER".equalsIgnoreCase(existing.role())) {
+            throw new ProfileException(
+                    "DELETE_RESTRICTED",
+                    "Không được phép xóa tài khoản quản trị viên (ADMIN) qua màn hình Quản lý người dùng."
+            );
+        }
+
+        if (existing.deletedAt() != null) {
+            throw new ProfileException(
+                    "ALREADY_DELETED",
+                    "Tài khoản @" + existing.username() + " (ID #" + targetUserId + ") đã được xóa trước đó."
+            );
+        }
+
+        UserDeletionRecord deleted;
+        try {
+            deleted = userAccountRepository.softDeleteUser(targetUserId)
+                    .orElseThrow(() -> new ProfileException(
+                            "ALREADY_DELETED",
+                            "Tài khoản @" + existing.username() + " (ID #" + targetUserId + ") đã được xóa trước đó."
+                    ));
+        } catch (DataIntegrityViolationException ex) {
+            throw new ProfileException(
+                    "DELETE_RESTRICTED",
+                    "Không thể xóa tài khoản @" + existing.username()
+                            + " do ràng buộc khóa ngoại hoặc toàn vẹn dữ liệu trong cơ sở dữ liệu."
+            );
+        }
+
+        if (authSessionManager != null) {
+            authSessionManager.invalidateAllForUser(targetUserId);
+        }
+
+        String summaryMessage = "Đã xóa mềm tài khoản @" + deleted.username()
+                + " (ID #" + deleted.id() + "). Dữ liệu lịch sử liên quan vẫn được bảo toàn.";
+        return new DeletedUserResultDto(
+                deleted.id(),
+                deleted.username(),
+                deleted.fullName(),
+                deleted.email(),
+                "SOFT_DELETE",
+                deleted.deletedAt(),
+                summaryMessage
+        );
     }
 
     private static String normalizeStatusFilter(String raw) {

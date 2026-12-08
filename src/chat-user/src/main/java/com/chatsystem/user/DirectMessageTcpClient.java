@@ -693,6 +693,44 @@ public final class DirectMessageTcpClient {
         return parseRegisteredUser(user);
     }
 
+    public record AdminDeleteUserPayload(
+            long userId,
+            String username,
+            String fullName,
+            String email,
+            String deletionMode,
+            String deletedAt,
+            String message
+    ) {
+    }
+
+    /**
+     * Soft-deletes a target user account identified strictly by its persistent database
+     * {@code userId} via the Admin-only TCP operation {@code ADMIN_DELETE_USER}.
+     * Returns clear Vietnamese error messages via {@link IOException} if deletion is restricted.
+     */
+    public AdminDeleteUserPayload deleteAdminUser(long userId) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_DELETE_USER");
+        attachSessionToken(req);
+        req.put("userId", userId);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối yêu cầu xóa người dùng.");
+            throw new IOException(err);
+        }
+        return new AdminDeleteUserPayload(
+                resp.path("userId").asLong(userId),
+                resp.path("username").asText(""),
+                resp.path("fullName").asText(""),
+                resp.path("email").asText(""),
+                resp.path("deletionMode").asText("SOFT_DELETE"),
+                resp.path("deletedAt").asText(""),
+                resp.path("message").asText("Đã xóa mềm tài khoản người dùng.")
+        );
+    }
+
     /**
      * Queries live server-side online presence for the given usernames (normalized lowercase keys).
      * Pass {@code null} or an empty collection to retrieve all currently online usernames.

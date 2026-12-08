@@ -11,19 +11,16 @@ import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
 import java.awt.Window;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 
 /**
  * Reusable modal confirmation dialog for User Management actions
@@ -31,7 +28,30 @@ import java.awt.event.MouseEvent;
  */
 public class ConfirmActionDialog extends JDialog {
 
+    /**
+     * Async server action executed off-EDT when confirming in live PostgreSQL mode.
+     * Returns a Vietnamese confirmation summary on success, or throws an exception
+     * carrying a clear Vietnamese restriction/error message on failure.
+     */
+    @FunctionalInterface
+    public interface AsyncConfirmHandler {
+        String execute() throws Exception;
+    }
+
+    private final boolean liveServerMode;
+    private final long targetUserId;
+    private final String confirmButtonText;
+    private final AsyncConfirmHandler asyncConfirmHandler;
+    private final Consumer<String> onAsyncSuccess;
+
     private boolean confirmed = false;
+    private volatile boolean requestInProgress = false;
+    private String lastStatusMessage = "";
+    private String resultMessage = "";
+
+    private JLabel statusLabel;
+    private JButton cancelButton;
+    private JButton confirmButton;
 
     public ConfirmActionDialog(
             Window owner,
@@ -42,7 +62,26 @@ public class ConfirmActionDialog extends JDialog {
             String confirmButtonText,
             Color confirmAccentColor
     ) {
+        this(owner, dialogTitle, headingText, descriptionText, targetUser, confirmButtonText, confirmAccentColor, null, null);
+    }
+
+    public ConfirmActionDialog(
+            Window owner,
+            String dialogTitle,
+            String headingText,
+            String descriptionText,
+            User targetUser,
+            String confirmButtonText,
+            Color confirmAccentColor,
+            AsyncConfirmHandler asyncConfirmHandler,
+            Consumer<String> onAsyncSuccess
+    ) {
         super(owner, dialogTitle, ModalityType.APPLICATION_MODAL);
+        this.liveServerMode = asyncConfirmHandler != null;
+        this.targetUserId = targetUser != null ? targetUser.getId() : -1L;
+        this.confirmButtonText = confirmButtonText;
+        this.asyncConfirmHandler = asyncConfirmHandler;
+        this.onAsyncSuccess = onAsyncSuccess;
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(AppTheme.SURFACE_CARD);
@@ -54,7 +93,7 @@ public class ConfirmActionDialog extends JDialog {
         setContentPane(root);
         pack();
         setMinimumSize(new Dimension(560, getPreferredSize().height));
-        setSize(new Dimension(580, Math.max(320, getPreferredSize().height)));
+        setSize(new Dimension(580, Math.max(330, getPreferredSize().height)));
         setResizable(false);
         setLocationRelativeTo(owner);
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
@@ -62,6 +101,49 @@ public class ConfirmActionDialog extends JDialog {
 
     public boolean isConfirmed() {
         return confirmed;
+    }
+
+    public boolean isRequestInProgress() {
+        return requestInProgress;
+    }
+
+    public long getTargetUserId() {
+        return targetUserId;
+    }
+
+    public String getStatusMessage() {
+        return lastStatusMessage;
+    }
+
+    public String getResultMessage() {
+        return resultMessage;
+    }
+
+    public JButton getConfirmButton() {
+        return confirmButton;
+    }
+
+    public JButton getCancelButton() {
+        return cancelButton;
+    }
+
+    public static ConfirmActionDialog createLiveDeleteUserDialog(
+            Window owner,
+            User user,
+            AsyncConfirmHandler deleteHandler,
+            Consumer<String> onSuccess
+    ) {
+        return new ConfirmActionDialog(
+                owner,
+                "Xác nhận xóa người dùng",
+                "Xóa tài khoản người dùng?",
+                "Tài khoản sẽ được đánh dấu xóa mềm (deleted_at) và ẩn khỏi danh sách hiện hành. Dữ liệu thống kê và lịch sử liên quan vẫn được bảo toàn theo ràng buộc khóa ngoại (ON DELETE RESTRICT).",
+                user,
+                "Xác nhận xóa",
+                AppTheme.DANGER,
+                deleteHandler,
+                onSuccess
+        );
     }
 
     public static boolean showDeleteUserConfirm(Window owner, User user) {
@@ -174,7 +256,10 @@ public class ConfirmActionDialog extends JDialog {
         ));
         userSummaryCard.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel nameLabel = new JLabel(user.getFullName() + " (@" + user.getUsername() + ")");
+        String identityHeading = liveServerMode && user.getId() > 0
+                ? user.getFullName() + " (@" + user.getUsername() + ")  •  ID #" + user.getId()
+                : user.getFullName() + " (@" + user.getUsername() + ")";
+        JLabel nameLabel = new JLabel(identityHeading);
         nameLabel.setFont(AppTheme.FONT_BODY_BOLD);
         nameLabel.setForeground(AppTheme.TEXT_PRIMARY);
         nameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -192,14 +277,22 @@ public class ConfirmActionDialog extends JDialog {
         userSummaryCard.add(Box.createVerticalStrut(4));
         userSummaryCard.add(metaLabel);
 
-        JLabel descLabel = new JLabel("<html><div style='width:380px;'>" + descriptionText + "</div></html>");
+        JLabel descLabel = new JLabel("<html><div style='width:390px;'>" + descriptionText + "</div></html>");
         descLabel.setFont(AppTheme.FONT_BODY);
         descLabel.setForeground(AppTheme.TEXT_SECONDARY);
         descLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
+        statusLabel = new JLabel("");
+        statusLabel.setFont(AppTheme.FONT_CAPTION_BOLD);
+        statusLabel.setForeground(AppTheme.DANGER);
+        statusLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        statusLabel.setVisible(false);
+
         body.add(userSummaryCard);
         body.add(Box.createVerticalStrut(AppTheme.SPACING_MD));
         body.add(descLabel);
+        body.add(Box.createVerticalStrut(AppTheme.SPACING_SM));
+        body.add(statusLabel);
         return body;
     }
 
@@ -216,24 +309,26 @@ public class ConfirmActionDialog extends JDialog {
                 )
         ));
 
-        JLabel noteLabel = new JLabel("Chế độ xem trước (in-memory)");
+        String footerNote = liveServerMode && targetUserId > 0
+                ? "Lưu trực tiếp vào PostgreSQL (ID #" + targetUserId + ")"
+                : (liveServerMode ? "Lưu trực tiếp vào PostgreSQL" : "Chế độ xem trước (in-memory)");
+        JLabel noteLabel = new JLabel(footerNote);
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, AppTheme.SPACING_SM, 0));
         buttons.setOpaque(false);
 
-        JButton cancelButton = AppTheme.createSecondaryButton("Hủy", 96);
+        cancelButton = AppTheme.createSecondaryButton("Hủy", 96);
         cancelButton.addActionListener(e -> {
-            confirmed = false;
-            dispose();
+            if (!requestInProgress) {
+                confirmed = false;
+                dispose();
+            }
         });
 
-        JButton confirmButton = AppTheme.createAccentButton(confirmButtonText, 164, confirmAccentColor);
-        confirmButton.addActionListener(e -> {
-            confirmed = true;
-            dispose();
-        });
+        confirmButton = AppTheme.createAccentButton(confirmButtonText, 164, confirmAccentColor);
+        confirmButton.addActionListener(e -> handleConfirmClick());
 
         buttons.add(cancelButton);
         buttons.add(confirmButton);
@@ -241,5 +336,83 @@ public class ConfirmActionDialog extends JDialog {
         footer.add(noteLabel, BorderLayout.WEST);
         footer.add(buttons, BorderLayout.EAST);
         return footer;
+    }
+
+    private void handleConfirmClick() {
+        if (!liveServerMode) {
+            confirmed = true;
+            dispose();
+            return;
+        }
+        if (requestInProgress) {
+            return;
+        }
+        requestInProgress = true;
+        cancelButton.setEnabled(false);
+        confirmButton.setEnabled(false);
+        confirmButton.setText("Đang xử lý...");
+        showInlineStatus("Đang gửi yêu cầu đến máy chủ TCP...", AppTheme.TEXT_SECONDARY);
+
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return asyncConfirmHandler.execute();
+            }
+
+            @Override
+            protected void done() {
+                requestInProgress = false;
+                try {
+                    String summary = get();
+                    confirmed = true;
+                    resultMessage = summary != null ? summary : "";
+                    lastStatusMessage = resultMessage;
+                    dispose();
+                    if (onAsyncSuccess != null) {
+                        onAsyncSuccess.accept(resultMessage);
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    restoreControlsAfterError("Yêu cầu bị gián đoạn trước khi hoàn tất.");
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể thực hiện thao tác xóa trên máy chủ."
+                            : cause.getMessage();
+                    restoreControlsAfterError(msg);
+                }
+            }
+        }.execute();
+    }
+
+    private void restoreControlsAfterError(String message) {
+        cancelButton.setEnabled(true);
+        confirmButton.setEnabled(true);
+        confirmButton.setText(confirmButtonText);
+        showInlineStatus(message, AppTheme.DANGER);
+    }
+
+    private void showInlineStatus(String message, Color color) {
+        lastStatusMessage = message != null ? message : "";
+        if (statusLabel == null) {
+            return;
+        }
+        if (lastStatusMessage.isBlank()) {
+            statusLabel.setText("");
+            statusLabel.setVisible(false);
+        } else {
+            statusLabel.setForeground(color);
+            statusLabel.setText("<html><div style='width:390px;'>" + escapeHtml(lastStatusMessage) + "</div></html>");
+            statusLabel.setVisible(true);
+        }
+        pack();
+        setSize(new Dimension(580, Math.max(330, getPreferredSize().height)));
+    }
+
+    private static String escapeHtml(String text) {
+        return text
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;");
     }
 }

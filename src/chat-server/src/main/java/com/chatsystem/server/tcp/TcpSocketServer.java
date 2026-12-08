@@ -531,8 +531,28 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_LIST_USERS" -> handleAdminListUsers(root);
             case "ADMIN_CREATE_USER" -> handleAdminCreateUser(root);
             case "ADMIN_UPDATE_USER" -> handleAdminUpdateUser(root);
+            case "ADMIN_DELETE_USER" -> handleAdminDeleteUser(actingAdmin, root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminDeleteUser(RegisteredUserDto actingAdmin, JsonNode root) {
+        long userId = root.path("userId").asLong(-1L);
+        if (userId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Thiếu mã tài khoản hợp lệ cần xóa.");
+        }
+        AdminUserService.DeletedUserResultDto deleted = adminUserService.deleteUser(actingAdmin.id(), userId);
+        closeLiveConnectionsForUser(deleted.username());
+
+        Map<String, Object> resp = okResponse("ADMIN_DELETE_USER_RESULT");
+        resp.put("userId", deleted.userId());
+        resp.put("username", deleted.username());
+        resp.put("fullName", deleted.fullName());
+        resp.put("email", deleted.email());
+        resp.put("deletionMode", deleted.deletionMode());
+        resp.put("deletedAt", deleted.deletedAt());
+        resp.put("message", deleted.message());
+        return resp;
     }
 
     private Map<String, Object> handleAdminUpdateUser(JsonNode root) {
@@ -672,6 +692,29 @@ public class TcpSocketServer implements SmartLifecycle {
                 set.remove(context);
                 if (set.isEmpty()) {
                     liveConnectionsByUsername.remove(username, set);
+                }
+            }
+        }
+    }
+
+    private void closeLiveConnectionsForUser(String username) {
+        if (username == null || username.isBlank()) {
+            return;
+        }
+        String key = username.strip().replace("@", "").toLowerCase(Locale.ROOT);
+        Set<ConnectionContext> contexts = liveConnectionsByUsername.remove(key);
+        if (contexts == null || contexts.isEmpty()) {
+            return;
+        }
+        for (ConnectionContext target : List.copyOf(contexts)) {
+            target.presenceUsername = null;
+            target.pendingPresenceUsername = null;
+            Socket s = target.socket;
+            if (s != null && !s.isClosed()) {
+                try {
+                    s.close();
+                } catch (IOException ignored) {
+                    // Best-effort disconnect for soft-deleted account
                 }
             }
         }

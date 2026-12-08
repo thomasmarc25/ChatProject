@@ -3191,3 +3191,55 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_edit_dup_email.png` and `admin_edit_after_reopen.png`.
    - **Pending Student Checks:** Manual Windows test of Edit User on Trọng's local PostgreSQL database (sort/filter so another user is at row 1 -> edit -> test duplicate email -> save -> reopen app to verify persistence and confirm original row 1 user is untouched).
+
+
+---
+
+## Entry 45 — Admin Delete User Action with Soft-Delete Semantics and Restriction Handling (Prompt 16)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 16 received: `2026-12-08 11:44:14 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-08 11:44:24 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 16 (2026-12-08 11:44:14 +07:00) — Verbatim:**
+     ```text
+     Implement the existing Admin Delete User action using the deletion semantics and foreign-key rules in the current database design. Keep the confirmation dialog and return a clear result if deletion is restricted. Test with a disposable account only. Verify the result after reopening Admin.
+     ```
+4. **Purpose:**
+   - Wire the existing Admin Delete User action (`ConfirmActionDialog` in `UserManagementPanel`) to an Admin-only TCP operation (`ADMIN_DELETE_USER` -> `ADMIN_DELETE_USER_RESULT`) implementing the database design's Rule 8 soft-deletion semantics (`users.deleted_at = GREATEST(created_at, now())`, preserving all `ON DELETE RESTRICT` historical/audit foreign keys), invalidating active sessions/presence for the deleted account, returning clear Vietnamese errors when deletion is restricted (self-delete, `ADMIN` target, already deleted, missing target, or DB integrity/FK restriction), refreshing the table, and verifying exclusively with a newly created disposable test account including persistence after reopening Admin.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/UserAccountRepository.java`: added `UserDeletionRecord`, `findByIdIncludingDeleted(long userId)`, and `softDeleteUser(long userId)` executing `UPDATE users SET deleted_at = GREATEST(created_at, now()), updated_at = GREATEST(created_at, now()) WHERE id = ? AND deleted_at IS NULL RETURNING ...` (Rule 8 soft deletion preserving all `ON DELETE RESTRICT` foreign keys across historical/audit tables).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: injected `AuthSessionManager`, added `DeletedUserResultDto` and `@Transactional public DeletedUserResultDto deleteUser(long actingAdminId, long targetUserId)` validating `targetUserId > 0`, blocking self-delete and `ADMIN` targets (`DELETE_RESTRICTED`), reporting already soft-deleted (`ALREADY_DELETED`) and missing (`NOT_FOUND`) accounts, translating `DataIntegrityViolationException` to `DELETE_RESTRICTED`, soft-deleting via `UserAccountRepository.softDeleteUser`, and revoking active sessions via `authSessionManager.invalidateAllForUser(targetUserId)`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_DELETE_USER` -> `ADMIN_DELETE_USER_RESULT` inside `handleAdminRequest(...)` (enforcing `authService.requireAdminUser(...)`) and added `closeLiveConnectionsForUser(String username)` to disconnect active presence sockets of a soft-deleted account.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added unit tests for soft deletion, session revocation, self-delete / `ADMIN` / already-deleted / missing / FK-constraint restriction handling, and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminDeleteUserPayload` and `deleteAdminUser(long userId)` sending `ADMIN_DELETE_USER`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/ConfirmActionDialog.java`: kept the existing confirmation dialog and preview constructors while adding live PostgreSQL async confirmation mode (`AsyncConfirmHandler`, `createLiveDeleteUserDialog(...)`) showing `ID #...`, Rule 8 soft-delete + `ON DELETE RESTRICT` explanation, off-EDT `SwingWorker` submission, and inline wrapped red Vietnamese error feedback keeping the dialog open if deletion is restricted.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createDeleteUserDialog(User)`, wired `openDeleteConfirmDialog(User)` in authenticated mode to `tcpClient.deleteAdminUser(user.getId())` + `refreshFromServer()`, and added a collapsible non-blocking action feedback banner showing the soft-delete confirmation message.
+   - **Updated `AI-LOG.md` (`Entry 45`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of Delete User on a disposable test account in `AdminMainFrame` (including reopening Admin) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_delete_confirm.png`, `admin_delete_restricted.png`, and `admin_delete_after_reopen.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `15.055 s`, 26 main Java files + 14 test files; 29/29 JUnit tests passed including `AdminUserServiceTest` 3/3 and `TcpAdminAuthorizationTest` `ADMIN_DELETE_USER` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.612 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `6.744 s`, 34 Java files; rebuilt after tightening `ConfirmActionDialog` HTML wrap width to `390px` for Windows DPI)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55457` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19105`, real Swing `AdminMainFrame` & `ConfirmActionDialog`, tested ONLY on a newly created disposable account `@disposable_del_01` ID #27):**
+     - **SETUP:** Created disposable user `@disposable_del_01` (`ID #27`), logged in once and recorded `app_open_events` so real `ON DELETE RESTRICT` child rows existed in `login_history` and `app_open_events`.
+     - **PASS [Case 0a & 0b]:** Ordinary `USER` calling `ADMIN_DELETE_USER` rejected (`FORBIDDEN`), and deleting already soft-deleted seeded user `#26` (`@deleteduser01`) returned clear Vietnamese error (`"đã được xóa trước đó"`).
+     - **PASS [Case 1 — Restricted Delete in UI]:** Attempting to delete signed-in `ADMIN` (`ID #25`) via `ConfirmActionDialog` kept the dialog open and displayed inline red error `"Không thể xóa chính tài khoản quản trị viên đang đăng nhập."`.
+     - **PASS [Case 2 — Cancel Confirmation]:** Opening confirmation for `@disposable_del_01` and clicking `"Hủy"` left the account untouched.
+     - **PASS [Case 3 — Soft Delete Disposable Account, Refresh & Session Revocation]:** Confirming deletion of `@disposable_del_01` (`ID #27`) closed the dialog, displayed the green confirmation banner, refreshed the table (`systemTotal` `25 -> 24`, `totalMatched = 0`), immediately revoked `@disposable_del_01`'s active session (`VALIDATE_SESSION` rejected), and blocked relogin.
+     - **PASS [Case 4 — Reopen Admin & Direct PostgreSQL Verification]:** Reopening a fresh authenticated `AdminMainFrame` confirmed `systemTotal = 24` and `0` matches for `disposable_del_01`. Direct `psql` checks confirmed `users` row `disposable_del_01` has `deleted_at IS NOT NULL` (`true`), `login_history` count = `1`, `app_open_events` count = `1` (`ON DELETE RESTRICT` historical rows preserved), and all `24` seeded active users untouched.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_delete_confirm.png`, `admin_delete_restricted.png`, and `admin_delete_after_reopen.png` confirming crisp Vietnamese text wrapping and live authenticated status.
+   - **Pending Student Checks:** Manual Windows test of Delete User on a newly created disposable test account in Trọng's local PostgreSQL database (test Cancel, test Confirm delete -> table refresh -> reopen Admin -> verify account stays removed and cannot log in).

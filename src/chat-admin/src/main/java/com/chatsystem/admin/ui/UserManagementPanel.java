@@ -109,11 +109,14 @@ public class UserManagementPanel extends JPanel {
     private JButton refreshButton;
     private JLabel recordCountLabel;
     private JPanel paginationButtonsPanel;
+    private JPanel actionFeedbackBanner;
+    private JLabel actionFeedbackLabel;
 
     private int currentPage = 1;
     private int totalPages = 1;
     private int lastTotalMatched = 0;
     private int lastSystemTotal = 0;
+    private String lastActionFeedback = "";
     private volatile boolean liveLoadFinished = false;
     private boolean suppressFilterEvents = false;
 
@@ -242,11 +245,71 @@ public class UserManagementPanel extends JPanel {
         tableCard.setBackground(AppTheme.SURFACE_CARD);
         tableCard.setBorder(BorderFactory.createLineBorder(AppTheme.BORDER, 1, true));
 
-        tableCard.add(createFilterToolbar(), BorderLayout.NORTH);
+        JPanel northContainer = new JPanel();
+        northContainer.setLayout(new BoxLayout(northContainer, BoxLayout.Y_AXIS));
+        northContainer.setBackground(AppTheme.SURFACE_CARD);
+        northContainer.add(createFilterToolbar());
+        northContainer.add(createActionFeedbackBanner());
+
+        tableCard.add(northContainer, BorderLayout.NORTH);
         tableCard.add(createTableScrollPane(), BorderLayout.CENTER);
         tableCard.add(createPaginationFooter(), BorderLayout.SOUTH);
 
         return tableCard;
+    }
+
+    private JPanel createActionFeedbackBanner() {
+        actionFeedbackBanner = new JPanel(new BorderLayout(AppTheme.SPACING_SM, 0));
+        actionFeedbackBanner.setBackground(AppTheme.SUCCESS_BG);
+        actionFeedbackBanner.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, AppTheme.BORDER),
+                BorderFactory.createEmptyBorder(8, AppTheme.SPACING_MD, 8, AppTheme.SPACING_MD)
+        ));
+        actionFeedbackLabel = new JLabel("");
+        actionFeedbackLabel.setFont(AppTheme.FONT_CAPTION_BOLD);
+        actionFeedbackLabel.setForeground(AppTheme.SUCCESS);
+
+        JButton dismissBtn = new JButton("Đóng");
+        dismissBtn.setFont(AppTheme.FONT_CAPTION);
+        dismissBtn.setForeground(AppTheme.TEXT_SECONDARY);
+        dismissBtn.setFocusPainted(false);
+        dismissBtn.setBorderPainted(false);
+        dismissBtn.setContentAreaFilled(false);
+        dismissBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        dismissBtn.addActionListener(e -> clearActionFeedback());
+
+        actionFeedbackBanner.add(actionFeedbackLabel, BorderLayout.CENTER);
+        actionFeedbackBanner.add(dismissBtn, BorderLayout.EAST);
+        actionFeedbackBanner.setVisible(false);
+        return actionFeedbackBanner;
+    }
+
+    public String getLastActionFeedback() {
+        return lastActionFeedback;
+    }
+
+    private void showActionFeedback(String message, boolean error) {
+        lastActionFeedback = message != null ? message : "";
+        if (actionFeedbackBanner == null || actionFeedbackLabel == null) {
+            return;
+        }
+        if (lastActionFeedback.isBlank()) {
+            actionFeedbackBanner.setVisible(false);
+            return;
+        }
+        actionFeedbackBanner.setBackground(error ? AppTheme.DANGER_BG : AppTheme.SUCCESS_BG);
+        actionFeedbackLabel.setForeground(error ? AppTheme.DANGER : AppTheme.SUCCESS);
+        actionFeedbackLabel.setText(lastActionFeedback);
+        actionFeedbackBanner.setVisible(true);
+        actionFeedbackBanner.revalidate();
+        actionFeedbackBanner.repaint();
+    }
+
+    private void clearActionFeedback() {
+        lastActionFeedback = "";
+        if (actionFeedbackBanner != null) {
+            actionFeedbackBanner.setVisible(false);
+        }
     }
 
     private JPanel createFilterToolbar() {
@@ -1122,7 +1185,38 @@ public class UserManagementPanel extends JPanel {
         createEditUserDialog(existingUser).setVisible(true);
     }
 
+    public ConfirmActionDialog createDeleteUserDialog(User user) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        if (liveServerMode) {
+            return ConfirmActionDialog.createLiveDeleteUserDialog(
+                    owner,
+                    user,
+                    () -> tcpClient.deleteAdminUser(user.getId()).message(),
+                    summaryMessage -> {
+                        showActionFeedback(summaryMessage, false);
+                        refreshFromServer();
+                    }
+            );
+        }
+        return new ConfirmActionDialog(
+                owner,
+                "Xác nhận xóa người dùng",
+                "Xóa tài khoản người dùng?",
+                "Tài khoản sẽ được đánh dấu xóa mềm (deleted_at) và ẩn khỏi danh sách hiện hành. Dữ liệu thống kê lịch sử vẫn được bảo toàn.",
+                user,
+                "Xác nhận xóa",
+                AppTheme.DANGER
+        );
+    }
+
     private void openDeleteConfirmDialog(User user) {
+        if (user == null) {
+            return;
+        }
+        if (liveServerMode) {
+            createDeleteUserDialog(user).setVisible(true);
+            return;
+        }
         Window owner = SwingUtilities.getWindowAncestor(this);
         if (ConfirmActionDialog.showDeleteUserConfirm(owner, user)) {
             userRepository.deleteUser(user.getId());

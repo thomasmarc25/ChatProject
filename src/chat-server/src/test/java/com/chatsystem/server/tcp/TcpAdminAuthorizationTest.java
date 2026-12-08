@@ -51,6 +51,13 @@ class TcpAdminAuthorizationTest {
                 ));
         when(adminUserService.updateUser(7L, "Trùng Email", "dup@test.vn", null, null, null))
                 .thenThrow(new ProfileException("DUPLICATE_EMAIL", "Địa chỉ email 'dup@test.vn' đã được sử dụng bởi tài khoản khác."));
+        when(adminUserService.deleteUser(25L, 42L))
+                .thenReturn(new AdminUserService.DeletedUserResultDto(
+                        42L, "disposable01", "Dùng Thử", "disp@test.vn", "SOFT_DELETE",
+                        "2026-12-08T11:50:00+07:00", "Đã xóa mềm tài khoản @disposable01 (ID #42)."
+                ));
+        when(adminUserService.deleteUser(25L, 25L))
+                .thenThrow(new ProfileException("DELETE_RESTRICTED", "Không thể xóa chính tài khoản quản trị viên đang đăng nhập."));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -132,5 +139,23 @@ class TcpAdminAuthorizationTest {
                 "{\"type\":\"ADMIN_UPDATE_USER\",\"sessionToken\":\"admin-token\",\"userId\":7,\"fullName\":\"Trùng Email\",\"email\":\"dup@test.vn\"}");
         assertFalse((Boolean) adminUpdateDupEmail.get("ok"));
         assertEquals("DUPLICATE_EMAIL", adminUpdateDupEmail.get("errorCode"));
+
+        Map<String, Object> userDeleteDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_DELETE_USER\",\"sessionToken\":\"user-token\",\"userId\":42}");
+        assertFalse((Boolean) userDeleteDenied.get("ok"));
+        assertEquals("FORBIDDEN", userDeleteDenied.get("errorCode"));
+        assertEquals("ADMIN_DELETE_USER_RESULT", userDeleteDenied.get("type"));
+
+        Map<String, Object> adminDeleteOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_DELETE_USER\",\"sessionToken\":\"admin-token\",\"userId\":42}");
+        assertTrue((Boolean) adminDeleteOk.get("ok"));
+        assertEquals("ADMIN_DELETE_USER_RESULT", adminDeleteOk.get("type"));
+        assertEquals("SOFT_DELETE", adminDeleteOk.get("deletionMode"));
+
+        Map<String, Object> adminDeleteRestricted = server.processJsonLine(
+                "{\"type\":\"ADMIN_DELETE_USER\",\"sessionToken\":\"admin-token\",\"userId\":25}");
+        assertFalse((Boolean) adminDeleteRestricted.get("ok"));
+        assertEquals("DELETE_RESTRICTED", adminDeleteRestricted.get("errorCode"));
+        assertEquals("ADMIN_DELETE_USER_RESULT", adminDeleteRestricted.get("type"));
     }
 }

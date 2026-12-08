@@ -58,6 +58,20 @@ public class UserAccountRepository {
         }
     }
 
+    /**
+     * Minimal projection including {@code deletedAt} used by soft-deletion checks
+     * (Rule 8 of {@code docs/database-design.md}).
+     */
+    public record UserDeletionRecord(
+            long id,
+            String username,
+            String fullName,
+            String email,
+            String role,
+            String deletedAt
+    ) {
+    }
+
     private final JdbcTemplate jdbcTemplate;
 
     public UserAccountRepository(JdbcTemplate jdbcTemplate) {
@@ -299,6 +313,57 @@ public class UserAccountRepository {
                 userId
         );
         return rows.stream().findFirst();
+    }
+
+    public Optional<UserDeletionRecord> findByIdIncludingDeleted(long userId) {
+        List<UserDeletionRecord> rows = jdbcTemplate.query(
+                """
+                SELECT id, username, full_name, email, role, deleted_at
+                FROM users
+                WHERE id = ?
+                """,
+                UserAccountRepository::mapDeletionRecord,
+                userId
+        );
+        return rows.stream().findFirst();
+    }
+
+    /**
+     * Soft-deletes an active user account per Rule 8 of {@code docs/database-design.md} and
+     * {@code script/01_schema.sql}: sets {@code users.deleted_at} and {@code users.updated_at}
+     * without executing a physical {@code DELETE}, preserving all {@code ON DELETE RESTRICT}
+     * historical/audit foreign keys across login, app-open, friendship, message, and spam-report tables.
+     */
+    public Optional<UserDeletionRecord> softDeleteUser(long userId) {
+        List<UserDeletionRecord> rows = jdbcTemplate.query(
+                """
+                UPDATE users
+                SET deleted_at = GREATEST(created_at, now()),
+                    updated_at = GREATEST(created_at, now())
+                WHERE id = ?
+                  AND deleted_at IS NULL
+                RETURNING id, username, full_name, email, role, deleted_at
+                """,
+                UserAccountRepository::mapDeletionRecord,
+                userId
+        );
+        return rows.stream().findFirst();
+    }
+
+    private static UserDeletionRecord mapDeletionRecord(ResultSet rs, int rowNum) throws SQLException {
+        OffsetDateTime deletedOdt = rs.getObject("deleted_at", OffsetDateTime.class);
+        Timestamp deletedTs = rs.getTimestamp("deleted_at");
+        String deletedAtFormatted = (deletedOdt != null || deletedTs != null)
+                ? formatTimestamp(deletedOdt, deletedTs)
+                : null;
+        return new UserDeletionRecord(
+                rs.getLong("id"),
+                rs.getString("username"),
+                rs.getString("full_name"),
+                rs.getString("email"),
+                rs.getString("role"),
+                deletedAtFormatted
+        );
     }
 
     private static AuthUserRecord mapAuthUser(ResultSet rs, int rowNum) throws SQLException {
