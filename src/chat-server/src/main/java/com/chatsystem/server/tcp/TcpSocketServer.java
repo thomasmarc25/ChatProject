@@ -530,8 +530,48 @@ public class TcpSocketServer implements SmartLifecycle {
             }
             case "ADMIN_LIST_USERS" -> handleAdminListUsers(root);
             case "ADMIN_CREATE_USER" -> handleAdminCreateUser(root);
+            case "ADMIN_UPDATE_USER" -> handleAdminUpdateUser(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminUpdateUser(JsonNode root) {
+        long userId = root.path("userId").asLong(-1L);
+        if (userId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Thiếu mã tài khoản hợp lệ cần chỉnh sửa.");
+        }
+        if ((root.has("role") && !root.get("role").isNull() && !root.get("role").asText("").isBlank())
+                || (root.has("locked") && !root.get("locked").isNull())
+                || (root.has("isLocked") && !root.get("isLocked").isNull())
+                || (root.has("password") && !root.get("password").isNull() && !root.get("password").asText("").isEmpty())) {
+            throw new AuthException(
+                    "FORBIDDEN",
+                    "Không được phép thay đổi vai trò, trạng thái khóa hoặc mật khẩu qua thao tác sửa thông tin."
+            );
+        }
+        String fullName = root.path("fullName").asText("");
+        String email = root.path("email").asText("");
+        String address = root.has("address") && !root.get("address").isNull()
+                ? root.get("address").asText("")
+                : null;
+        String dateOfBirth = root.has("dateOfBirth") && !root.get("dateOfBirth").isNull()
+                ? root.get("dateOfBirth").asText("")
+                : null;
+        String gender = root.has("gender") && !root.get("gender").isNull()
+                ? root.get("gender").asText("")
+                : null;
+
+        RegisteredUserDto updated = adminUserService.updateUser(
+                userId,
+                fullName,
+                email,
+                address,
+                dateOfBirth,
+                gender
+        );
+        Map<String, Object> resp = okResponse("ADMIN_UPDATE_USER_RESULT");
+        resp.put("user", updated);
+        return resp;
     }
 
     private Map<String, Object> handleAdminCreateUser(JsonNode root) {

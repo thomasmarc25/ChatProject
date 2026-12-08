@@ -895,7 +895,7 @@ public class UserManagementPanel extends JPanel {
                     userTable.setRowSelectionInterval(row, row);
                     Rectangle cellRect = userTable.getCellRect(row, col, false);
                     int relativeX = point.x - cellRect.x;
-                    User selectedUser = tableModel.getUserAt(row);
+                    User selectedUser = getUserAtViewRow(row);
                     if (selectedUser != null) {
                         if (relativeX < cellRect.width * 0.42) {
                             openUserFormDialog(selectedUser);
@@ -1069,13 +1069,34 @@ public class UserManagementPanel extends JPanel {
         );
     }
 
-    private void openUserFormDialog(User existingUser) {
+    /**
+     * Resolves the {@link User} at the given Swing table view row using
+     * {@link JTable#convertRowIndexToModel(int)} so sorting or filtering can never
+     * target the wrong persistent account.
+     */
+    public User getUserAtViewRow(int viewRow) {
+        if (viewRow < 0 || viewRow >= userTable.getRowCount()) {
+            return null;
+        }
+        int modelRow = userTable.convertRowIndexToModel(viewRow);
+        return tableModel.getUserAt(modelRow);
+    }
+
+    public UserFormDialog createEditUserDialog(User existingUser) {
         if (existingUser == null) {
-            createAddUserDialog().setVisible(true);
-            return;
+            return createAddUserDialog();
         }
         Window owner = SwingUtilities.getWindowAncestor(this);
-        UserFormDialog dialog = new UserFormDialog(
+        if (liveServerMode) {
+            return new UserFormDialog(
+                    owner,
+                    existingUser,
+                    (userId, fullName, email, address, dobText, gender) ->
+                            tcpClient.updateAdminUser(userId, fullName, email, address, dobText, gender),
+                    this::refreshFromServer
+            );
+        }
+        return new UserFormDialog(
                 owner,
                 existingUser,
                 (username, fullName, address, dateOfBirth, gender, email) -> {
@@ -1091,7 +1112,14 @@ public class UserManagementPanel extends JPanel {
                     loadOrFilterUsers();
                 }
         );
-        dialog.setVisible(true);
+    }
+
+    private void openUserFormDialog(User existingUser) {
+        if (existingUser == null) {
+            createAddUserDialog().setVisible(true);
+            return;
+        }
+        createEditUserDialog(existingUser).setVisible(true);
     }
 
     private void openDeleteConfirmDialog(User user) {

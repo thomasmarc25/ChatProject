@@ -11,6 +11,7 @@ import com.chatsystem.server.service.DirectMessageService;
 import com.chatsystem.server.service.ForgotPasswordService;
 import com.chatsystem.server.service.PresenceService;
 import com.chatsystem.server.service.UserProfileService;
+import com.chatsystem.server.service.UserProfileService.ProfileException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -43,6 +44,13 @@ class TcpAdminAuthorizationTest {
         AdminUserService adminUserService = mock(AdminUserService.class);
         when(adminUserService.listUsers("", "ALL", "ALL", "CREATED_ASC", 1, 10))
                 .thenReturn(new AdminUserListResultDto(java.util.List.of(), 0, 0, 0, 0, 0, 1, 10, 1));
+        when(adminUserService.updateUser(7L, "Tên Đã Sửa", "edited@test.vn", "Q1", "10/05/2001", "Nam"))
+                .thenReturn(new RegisteredUserDto(
+                        7L, "dangquanghuy", "Tên Đã Sửa", "edited@test.vn",
+                        "Q1", "2001-05-10", "MALE", "USER", "2026-02-01T09:00:00+07:00"
+                ));
+        when(adminUserService.updateUser(7L, "Trùng Email", "dup@test.vn", null, null, null))
+                .thenThrow(new ProfileException("DUPLICATE_EMAIL", "Địa chỉ email 'dup@test.vn' đã được sử dụng bởi tài khoản khác."));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -103,5 +111,26 @@ class TcpAdminAuthorizationTest {
         assertFalse((Boolean) adminCreateDup.get("ok"));
         assertEquals("DUPLICATE_USERNAME", adminCreateDup.get("errorCode"));
         assertEquals("ADMIN_CREATE_USER_RESULT", adminCreateDup.get("type"));
+
+        Map<String, Object> userUpdateDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_UPDATE_USER\",\"sessionToken\":\"user-token\",\"userId\":7,\"fullName\":\"Hack\",\"email\":\"h@test.vn\"}");
+        assertFalse((Boolean) userUpdateDenied.get("ok"));
+        assertEquals("FORBIDDEN", userUpdateDenied.get("errorCode"));
+        assertEquals("ADMIN_UPDATE_USER_RESULT", userUpdateDenied.get("type"));
+
+        Map<String, Object> adminUpdateTamper = server.processJsonLine(
+                "{\"type\":\"ADMIN_UPDATE_USER\",\"sessionToken\":\"admin-token\",\"userId\":7,\"fullName\":\"X\",\"email\":\"x@test.vn\",\"role\":\"ADMIN\"}");
+        assertFalse((Boolean) adminUpdateTamper.get("ok"));
+        assertEquals("FORBIDDEN", adminUpdateTamper.get("errorCode"));
+
+        Map<String, Object> adminUpdateOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_UPDATE_USER\",\"sessionToken\":\"admin-token\",\"userId\":7,\"fullName\":\"Tên Đã Sửa\",\"email\":\"edited@test.vn\",\"address\":\"Q1\",\"dateOfBirth\":\"10/05/2001\",\"gender\":\"Nam\"}");
+        assertTrue((Boolean) adminUpdateOk.get("ok"));
+        assertEquals("ADMIN_UPDATE_USER_RESULT", adminUpdateOk.get("type"));
+
+        Map<String, Object> adminUpdateDupEmail = server.processJsonLine(
+                "{\"type\":\"ADMIN_UPDATE_USER\",\"sessionToken\":\"admin-token\",\"userId\":7,\"fullName\":\"Trùng Email\",\"email\":\"dup@test.vn\"}");
+        assertFalse((Boolean) adminUpdateDupEmail.get("ok"));
+        assertEquals("DUPLICATE_EMAIL", adminUpdateDupEmail.get("errorCode"));
     }
 }

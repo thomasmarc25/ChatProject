@@ -3142,3 +3142,52 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_add_user_dup_error.png` and `admin_add_user_refreshed.png`.
    - **Pending Student Checks:** Manual Windows test of `+ Thêm người dùng` on Trọng's local PostgreSQL database (duplicate username/email error, valid creation -> appears after refresh, and logging in with the newly added account).
+
+
+---
+
+## Entry 44 — Admin Edit User Action by Persistent ID via Admin-Only TCP Operation (Prompt 15)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 15 received: `2026-12-08 11:34:31 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-08 11:34:53 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 15 (2026-12-08 11:34:31 +07:00) — Verbatim:**
+     ```text
+     Implement the Admin Edit User action against the selected user's persistent ID. Save permitted fields through the server and refresh the table. Verify that reopening the app shows the edit and that sorting or filtering the table cannot cause the wrong account to be edited.
+     ```
+4. **Purpose:**
+   - Implement the Admin Edit User action (`ADMIN_UPDATE_USER` -> `ADMIN_UPDATE_USER_RESULT`) targeting strictly the selected user's persistent PostgreSQL `users.id`, reusing `UserProfileService.updateProfile(...)` for permitted fields (`fullName`, `email`, `address`, `dateOfBirth`, `gender`) while keeping `username`, `role`, `is_locked`, and `password_hash` protected, refreshing the Admin table on save, using `convertRowIndexToModel` + persistent `userId` binding in Swing, and verifying persistence across app restart and safety under sorting and filtering.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: injected `UserAccountRepository` and `UserProfileService`, and added `@Transactional public RegisteredUserDto updateUser(long targetUserId, String fullName, String email, String address, String dateOfBirth, String gender)` validating `targetUserId > 0`, active target existence (`NOT_FOUND`), non-admin target (`role = 'USER'`, rejecting `ADMIN` with `FORBIDDEN`), and delegating directly to `userProfileService.updateProfile(...)` so only permitted fields (`full_name`, `email`, `address`, `date_of_birth`, `gender`, `updated_at`) are updated while `username`, `password_hash`, `role`, `is_locked`, and `deleted_at` remain protected.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_UPDATE_USER` -> `ADMIN_UPDATE_USER_RESULT` inside `handleAdminRequest(...)` (enforcing `authService.requireAdminUser(...)`), validating `userId > 0`, rejecting disallowed fields (`role`, `locked`, `isLocked`, `password`) with `FORBIDDEN`, and calling `adminUserService.updateUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java`: added unit tests for `updateUser` by persistent ID, rejection of `ADMIN` target (`FORBIDDEN`), and rejection of missing target (`NOT_FOUND`).
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added unit assertions verifying ordinary `USER` callers and `role`-tampering payloads receive `FORBIDDEN`, valid `ADMIN` callers succeed (`ADMIN_UPDATE_USER_RESULT`), and duplicate email returns `DUPLICATE_EMAIL`.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `updateAdminUser(long userId, String fullName, String email, String address, String dateOfBirth, String gender)` sending `ADMIN_UPDATE_USER`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserFormDialog.java`: added live PostgreSQL Edit User mode (`AsyncEditUserHandler`, `UserFormDialog(Window, User, AsyncEditUserHandler, Runnable)`) bound strictly to `targetUserId = existingUser.getId()`, rendering `usernameField` read-only with ID indicator (`ID #...`), running submission off-EDT via `SwingWorker`, displaying wrapped Vietnamese validation/duplicate errors inline without closing on failure, and preserving existing constructors for Add and offline preview modes.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `getUserAtViewRow(int viewRow)` converting view row indices via `userTable.convertRowIndexToModel(viewRow)` before looking up the `User` row, updated action-column click handling to use `getUserAtViewRow(row)`, added `createEditUserDialog(User)` wired to `tcpClient.updateAdminUser(...)` and `this::refreshFromServer`, and routed `openUserFormDialog(...)` cleanly.
+   - **Updated `AI-LOG.md` (`Entry 44`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of Edit User in `AdminMainFrame` under sorting/filtering and across app restart against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_edit_dup_email.png` and `admin_edit_after_reopen.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `17.259 s`, 26 main Java files + 14 test files; 28/28 JUnit tests passed including `AdminUserServiceTest` 2/2 and `TcpAdminAuthorizationTest` `ADMIN_UPDATE_USER` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.167 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.774 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55456` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19104`, real Swing `AdminMainFrame` & `UserFormDialog`):**
+     - **PASS [Case 1 — Duplicate Email Rejected]:** Editing `@dangquanghuy` (`ID #7`) with existing email `nguyenvanan@chatsystem.vn` kept `UserFormDialog` open and displayed the Vietnamese duplicate-email error inline.
+     - **PASS [Case 2 — Sorted & Filtered Edit by Persistent ID + Table Refresh]:** After sorting `"Tên Z–A"` and searching `"dangquanghuy"` so `ID #7` moved to View Row 0 (where `ID #1` `@nguyenvanan` originally sat), opening Edit from View Row 0 targeted `ID #7`, saved permitted fields (`Đặng Quang Huy (Đã Sửa)`, `dangquanghuy.edited@chatsystem.vn`, `12/08/2001`, `Khác`, `99 Pasteur, Quận 1, TP.HCM`), closed the dialog, and refreshed the table immediately.
+     - **PASS [Case 3 — Reopen Persistence & No Wrong Account Edited]:** Reopening a fresh `AdminMainFrame` confirmed `ID #1` (`@nguyenvanan`) remained untouched and `ID #7` (`@dangquanghuy`) retained all edited fields from PostgreSQL. Direct `psql` verification confirmed `id=7` updated (`dangquanghuy|dangquanghuy.edited@chatsystem.vn|OTHER|USER|false`) and `id=1` untouched (`nguyenvanan|nguyenvanan@chatsystem.vn|USER|false`).
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_edit_dup_email.png` and `admin_edit_after_reopen.png`.
+   - **Pending Student Checks:** Manual Windows test of Edit User on Trọng's local PostgreSQL database (sort/filter so another user is at row 1 -> edit -> test duplicate email -> save -> reopen app to verify persistence and confirm original row 1 user is untouched).

@@ -2,8 +2,12 @@ package com.chatsystem.server.service;
 
 import com.chatsystem.server.dto.AdminUserListItemDto;
 import com.chatsystem.server.dto.AdminUserListResultDto;
+import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.repository.AdminUserRepository;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
+import com.chatsystem.server.repository.UserAccountRepository;
+import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
+import com.chatsystem.server.service.UserProfileService.ProfileException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,10 +16,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Administrative user-directory query service backing {@code ADMIN_LIST_USERS}.
- * Reuses Query 1 from {@code script/03_admin_queries.sql} via {@link AdminUserRepository},
- * enriches each row with live online presence from {@link PresenceService}, applies optional
- * live presence filtering, and returns paginated rows plus exact summary counts.
+ * Administrative user-directory query and update service backing {@code ADMIN_LIST_USERS}
+ * and {@code ADMIN_UPDATE_USER}. Reuses Query 1 from {@code script/03_admin_queries.sql}
+ * via {@link AdminUserRepository}, live presence from {@link PresenceService}, and profile
+ * validation from {@link UserProfileService}.
  */
 @Service
 public class AdminUserService {
@@ -25,10 +29,19 @@ public class AdminUserService {
 
     private final AdminUserRepository adminUserRepository;
     private final PresenceService presenceService;
+    private final UserAccountRepository userAccountRepository;
+    private final UserProfileService userProfileService;
 
-    public AdminUserService(AdminUserRepository adminUserRepository, PresenceService presenceService) {
+    public AdminUserService(
+            AdminUserRepository adminUserRepository,
+            PresenceService presenceService,
+            UserAccountRepository userAccountRepository,
+            UserProfileService userProfileService
+    ) {
         this.adminUserRepository = adminUserRepository;
         this.presenceService = presenceService;
+        this.userAccountRepository = userAccountRepository;
+        this.userProfileService = userProfileService;
     }
 
     @Transactional(readOnly = true)
@@ -113,6 +126,39 @@ public class AdminUserService {
                 pageSize,
                 totalPages
         );
+    }
+
+    /**
+     * Updates permitted profile fields ({@code fullName}, {@code email}, {@code address},
+     * {@code dateOfBirth}, {@code gender}) for a specific active {@code USER} account identified
+     * strictly by its persistent PostgreSQL {@code users.id}. Reuses {@link UserProfileService}
+     * validation and uniqueness checks; never alters {@code username}, {@code role},
+     * {@code is_locked}, or {@code password_hash}.
+     */
+    @Transactional
+    public RegisteredUserDto updateUser(
+            long targetUserId,
+            String fullName,
+            String email,
+            String address,
+            String dateOfBirth,
+            String gender
+    ) {
+        if (targetUserId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Mã tài khoản cần chỉnh sửa không hợp lệ.");
+        }
+        AuthUserRecord target = userAccountRepository.findActiveById(targetUserId)
+                .orElseThrow(() -> new ProfileException(
+                        "NOT_FOUND",
+                        "Không tìm thấy người dùng (ID #" + targetUserId + ") đang hoạt động."
+                ));
+        if (!"USER".equalsIgnoreCase(target.role())) {
+            throw new ProfileException(
+                    "FORBIDDEN",
+                    "Không được phép chỉnh sửa tài khoản quản trị viên qua màn hình Quản lý người dùng."
+            );
+        }
+        return userProfileService.updateProfile(targetUserId, fullName, email, address, dateOfBirth, gender);
     }
 
     private static String normalizeStatusFilter(String raw) {

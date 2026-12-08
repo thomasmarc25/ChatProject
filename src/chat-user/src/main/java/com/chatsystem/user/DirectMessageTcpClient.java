@@ -654,6 +654,46 @@ public final class DirectMessageTcpClient {
     }
 
     /**
+     * Updates permitted profile fields for a specific user account identified strictly by its
+     * persistent database {@code userId} via the Admin-only TCP operation {@code ADMIN_UPDATE_USER}.
+     */
+    public RegisteredAccountPayload updateAdminUser(
+            long userId,
+            String fullName,
+            String email,
+            String address,
+            String dateOfBirth,
+            String gender
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_UPDATE_USER");
+        attachSessionToken(req);
+        req.put("userId", userId);
+        req.put("fullName", fullName);
+        req.put("email", email);
+        if (address != null && !address.isBlank()) {
+            req.put("address", address);
+        }
+        if (dateOfBirth != null && !dateOfBirth.isBlank()) {
+            req.put("dateOfBirth", dateOfBirth);
+        }
+        if (gender != null && !gender.isBlank()) {
+            req.put("gender", gender);
+        }
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối yêu cầu cập nhật thông tin người dùng.");
+            throw new IOException(err);
+        }
+        JsonNode user = resp.path("user");
+        if (user.isMissingNode() || user.isNull()) {
+            throw new IOException("Phản hồi từ máy chủ thiếu thông tin tài khoản đã cập nhật.");
+        }
+        return parseRegisteredUser(user);
+    }
+
+    /**
      * Queries live server-side online presence for the given usernames (normalized lowercase keys).
      * Pass {@code null} or an empty collection to retrieve all currently online usernames.
      * Intended for coordination with the Friends list UI.

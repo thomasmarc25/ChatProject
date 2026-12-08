@@ -60,6 +60,17 @@ public class UserFormDialog extends JDialog {
         ) throws Exception;
     }
 
+    public interface AsyncEditUserHandler {
+        void updateUser(
+                long userId,
+                String fullName,
+                String email,
+                String address,
+                String dateOfBirth,
+                String gender
+        ) throws Exception;
+    }
+
     private final JTextField usernameField;
     private final JTextField fullNameField;
     private final JTextField emailField;
@@ -71,8 +82,12 @@ public class UserFormDialog extends JDialog {
     private final JLabel validationLabel;
     private final UserFormSubmitListener submitListener;
     private final AsyncCreateUserHandler asyncCreateHandler;
+    private final AsyncEditUserHandler asyncEditHandler;
     private final Runnable onAsyncSuccess;
     private final boolean liveCreateMode;
+    private final boolean liveEditMode;
+    private final long targetUserId;
+    private final String targetUsername;
 
     private JButton saveButton;
     private JButton cancelButton;
@@ -80,19 +95,23 @@ public class UserFormDialog extends JDialog {
     private volatile boolean createdSuccessfully;
 
     public UserFormDialog(Window owner) {
-        this(owner, null, null, null, null);
+        this(owner, null, null, null, null, null);
     }
 
     public UserFormDialog(Window owner, User existingUser) {
-        this(owner, existingUser, null, null, null);
+        this(owner, existingUser, null, null, null, null);
     }
 
     public UserFormDialog(Window owner, User existingUser, UserFormSubmitListener submitListener) {
-        this(owner, existingUser, submitListener, null, null);
+        this(owner, existingUser, submitListener, null, null, null);
     }
 
     public UserFormDialog(Window owner, AsyncCreateUserHandler asyncCreateHandler, Runnable onAsyncSuccess) {
-        this(owner, null, null, asyncCreateHandler, onAsyncSuccess);
+        this(owner, null, null, asyncCreateHandler, null, onAsyncSuccess);
+    }
+
+    public UserFormDialog(Window owner, User existingUser, AsyncEditUserHandler asyncEditHandler, Runnable onAsyncSuccess) {
+        this(owner, existingUser, null, null, asyncEditHandler, onAsyncSuccess);
     }
 
     private UserFormDialog(
@@ -100,6 +119,7 @@ public class UserFormDialog extends JDialog {
             User existingUser,
             UserFormSubmitListener submitListener,
             AsyncCreateUserHandler asyncCreateHandler,
+            AsyncEditUserHandler asyncEditHandler,
             Runnable onAsyncSuccess
     ) {
         super(
@@ -109,8 +129,12 @@ public class UserFormDialog extends JDialog {
         );
         this.submitListener = submitListener;
         this.asyncCreateHandler = asyncCreateHandler;
+        this.asyncEditHandler = asyncEditHandler;
         this.onAsyncSuccess = onAsyncSuccess;
         this.liveCreateMode = (existingUser == null && asyncCreateHandler != null);
+        this.liveEditMode = (existingUser != null && asyncEditHandler != null);
+        this.targetUserId = existingUser != null ? existingUser.getId() : -1L;
+        this.targetUsername = existingUser != null ? existingUser.getUsername() : "";
 
         this.usernameField = createStyledTextField("Ví dụ: nguyenvanan");
         this.fullNameField = createStyledTextField("Ví dụ: Nguyễn Văn An");
@@ -128,6 +152,11 @@ public class UserFormDialog extends JDialog {
 
         if (existingUser != null) {
             populateFields(existingUser);
+            if (this.liveEditMode) {
+                this.usernameField.setEditable(false);
+                this.usernameField.setBackground(new Color(0xF3F4F6));
+                this.usernameField.setToolTipText("Tên đăng nhập cố định — chỉnh sửa theo mã tài khoản ID #" + this.targetUserId);
+            }
         }
 
         initDialogLayout(existingUser != null);
@@ -188,6 +217,14 @@ public class UserFormDialog extends JDialog {
         return createdSuccessfully;
     }
 
+    public boolean isSavedSuccessfully() {
+        return createdSuccessfully;
+    }
+
+    public long getTargetUserId() {
+        return targetUserId;
+    }
+
     private void populateFields(User user) {
         usernameField.setText(user.getUsername());
         fullNameField.setText(user.getFullName());
@@ -232,7 +269,9 @@ public class UserFormDialog extends JDialog {
         JLabel subtitleLabel = new JLabel(
                 liveCreateMode
                         ? "Tạo tài khoản người dùng mới trực tiếp vào PostgreSQL qua máy chủ TCP (vai trò USER)"
-                        : "Điền đầy đủ các thông tin hồ sơ tài khoản bên dưới (Tên đăng nhập, Họ tên, Địa chỉ, Ngày sinh, Giới tính, Email)"
+                        : liveEditMode
+                            ? "Chỉnh sửa thông tin tài khoản @" + targetUsername + " (ID #" + targetUserId + ") trực tiếp vào PostgreSQL"
+                            : "Điền đầy đủ các thông tin hồ sơ tài khoản bên dưới (Tên đăng nhập, Họ tên, Địa chỉ, Ngày sinh, Giới tính, Email)"
         );
         subtitleLabel.setFont(AppTheme.FONT_CAPTION);
         subtitleLabel.setForeground(AppTheme.TEXT_SECONDARY);
@@ -367,7 +406,9 @@ public class UserFormDialog extends JDialog {
         JLabel noteLabel = new JLabel(
                 liveCreateMode
                         ? "Lưu trực tiếp vào PostgreSQL qua máy chủ TCP"
-                        : "Chế độ xem trước (in-memory)"
+                        : liveEditMode
+                            ? "Lưu theo ID #" + targetUserId + " vào PostgreSQL qua máy chủ TCP"
+                            : "Chế độ xem trước (in-memory)"
         );
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
@@ -378,7 +419,10 @@ public class UserFormDialog extends JDialog {
         cancelButton = AppTheme.createSecondaryButton("Hủy", 100);
         cancelButton.addActionListener(e -> dispose());
 
-        saveButton = AppTheme.createPrimaryButton(liveCreateMode ? "Tạo tài khoản" : "Lưu thông tin", 148);
+        saveButton = AppTheme.createPrimaryButton(
+                liveCreateMode ? "Tạo tài khoản" : liveEditMode ? "Lưu thay đổi" : "Lưu thông tin",
+                148
+        );
         saveButton.addActionListener(e -> handleSave());
 
         buttonGroup.add(cancelButton);
@@ -407,6 +451,10 @@ public class UserFormDialog extends JDialog {
 
         if (liveCreateMode) {
             handleLiveCreate(username, fullName, email, dobText, gender != null ? gender : "Khác", address);
+            return;
+        }
+        if (liveEditMode) {
+            handleLiveEdit(fullName, email, dobText, gender != null ? gender : "Khác", address);
             return;
         }
 
@@ -503,6 +551,68 @@ public class UserFormDialog extends JDialog {
                     Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
                     String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
                             ? "Không thể tạo tài khoản người dùng mới."
+                            : cause.getMessage();
+                    setValidationMessage(msg, AppTheme.DANGER);
+                }
+            }
+        }.execute();
+    }
+
+    private void handleLiveEdit(
+            String fullName,
+            String email,
+            String dobText,
+            String gender,
+            String address
+    ) {
+        if (!dobText.isEmpty()) {
+            try {
+                LocalDate.parse(dobText, User.DATE_FORMATTER);
+            } catch (DateTimeParseException ex) {
+                setValidationMessage("Ngày sinh không đúng định dạng dd/MM/yyyy (Ví dụ: 14/03/2002).", AppTheme.DANGER);
+                return;
+            }
+        }
+
+        submitInProgress = true;
+        createdSuccessfully = false;
+        saveButton.setEnabled(false);
+        cancelButton.setEnabled(false);
+        setValidationMessage("Đang cập nhật thông tin tài khoản (ID #" + targetUserId + ") lên PostgreSQL...", AppTheme.TEXT_SECONDARY);
+
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                asyncEditHandler.updateUser(
+                        targetUserId,
+                        fullName,
+                        email,
+                        address,
+                        dobText.isEmpty() ? null : dobText,
+                        gender
+                );
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                submitInProgress = false;
+                saveButton.setEnabled(true);
+                cancelButton.setEnabled(true);
+                try {
+                    get();
+                    createdSuccessfully = true;
+                    if (onAsyncSuccess != null) {
+                        onAsyncSuccess.run();
+                    }
+                    dispose();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setValidationMessage("Yêu cầu cập nhật thông tin bị gián đoạn.", AppTheme.DANGER);
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể cập nhật thông tin người dùng."
                             : cause.getMessage();
                     setValidationMessage(msg, AppTheme.DANGER);
                 }
