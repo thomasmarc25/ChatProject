@@ -1313,6 +1313,72 @@ public final class DirectMessageTcpClient {
         return parseDirectConversation(conv);
     }
 
+    public record SpamReportPayload(
+            long id,
+            long reporterId,
+            String reporterUsername,
+            String reporterFullName,
+            long reportedUserId,
+            String reportedUsername,
+            String reportedFullName,
+            Long directMessageId,
+            String reason,
+            String messageSnapshot,
+            String status,
+            String createdAt
+    ) {
+    }
+
+    /**
+     * Submits a spam report to PostgreSQL via {@code SUBMIT_SPAM_REPORT}.
+     * The server derives {@code reporter_id} strictly from the authenticated session token.
+     */
+    public SpamReportPayload submitSpamReport(
+            String reportedUsername,
+            Long directMessageId,
+            String reason,
+            String messageSnapshot
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "SUBMIT_SPAM_REPORT");
+        attachSessionToken(req);
+        req.put("reportedUsername", reportedUsername);
+        if (directMessageId != null && directMessageId > 0) {
+            req.put("directMessageId", directMessageId);
+        }
+        req.put("reason", reason);
+        if (messageSnapshot != null && !messageSnapshot.isBlank()) {
+            req.put("messageSnapshot", messageSnapshot.strip());
+        }
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối lưu báo cáo spam.");
+            throw new IOException(err);
+        }
+        JsonNode r = resp.path("report");
+        if (r.isMissingNode() || r.isNull()) {
+            throw new IOException("Phản hồi từ máy chủ thiếu thông tin báo cáo spam đã lưu.");
+        }
+        Long dmId = (r.has("directMessageId") && !r.get("directMessageId").isNull())
+                ? r.get("directMessageId").asLong()
+                : null;
+        return new SpamReportPayload(
+                r.path("id").asLong(),
+                r.path("reporterId").asLong(),
+                r.path("reporterUsername").asText(""),
+                r.path("reporterFullName").asText(""),
+                r.path("reportedUserId").asLong(),
+                r.path("reportedUsername").asText(""),
+                r.path("reportedFullName").asText(""),
+                dmId,
+                r.path("reason").asText(""),
+                r.path("messageSnapshot").isNull() ? null : r.path("messageSnapshot").asText(null),
+                r.path("status").asText("PENDING"),
+                r.path("createdAt").asText("")
+        );
+    }
+
     private static DirectConversationPayload parseDirectConversation(JsonNode item) {
         return new DirectConversationPayload(
                 item.path("peerUserId").asLong(),

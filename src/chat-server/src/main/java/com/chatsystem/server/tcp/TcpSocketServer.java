@@ -16,6 +16,7 @@ import com.chatsystem.server.service.DirectMessageService;
 import com.chatsystem.server.service.ForgotPasswordService;
 import com.chatsystem.server.service.ForgotPasswordService.ForgotPasswordException;
 import com.chatsystem.server.service.PresenceService;
+import com.chatsystem.server.service.SpamReportService;
 import com.chatsystem.server.service.UserProfileService;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -82,6 +83,7 @@ public class TcpSocketServer implements SmartLifecycle {
     private final UserProfileService userProfileService;
     private final ForgotPasswordService forgotPasswordService;
     private final AdminUserService adminUserService;
+    private final SpamReportService spamReportService;
     private final ObjectMapper objectMapper;
     private final String host;
     private final int configuredPort;
@@ -94,6 +96,37 @@ public class TcpSocketServer implements SmartLifecycle {
     private volatile ExecutorService clientExecutor;
     private volatile Thread acceptThread;
 
+    public TcpSocketServer(
+            DirectMessageService directMessageService,
+            AccountRegistrationService accountRegistrationService,
+            AuthService authService,
+            PresenceService presenceService,
+            UserProfileService userProfileService,
+            ForgotPasswordService forgotPasswordService,
+            AdminUserService adminUserService,
+            ObjectMapper objectMapper,
+            String host,
+            int configuredPort,
+            boolean enabled,
+            int presenceTimeoutMs
+    ) {
+        this(
+                directMessageService,
+                accountRegistrationService,
+                authService,
+                presenceService,
+                userProfileService,
+                forgotPasswordService,
+                adminUserService,
+                null,
+                objectMapper,
+                host,
+                configuredPort,
+                enabled,
+                presenceTimeoutMs
+        );
+    }
+
     @Autowired
     public TcpSocketServer(
             DirectMessageService directMessageService,
@@ -103,6 +136,7 @@ public class TcpSocketServer implements SmartLifecycle {
             UserProfileService userProfileService,
             ForgotPasswordService forgotPasswordService,
             AdminUserService adminUserService,
+            SpamReportService spamReportService,
             ObjectMapper objectMapper,
             @Value("${chat.tcp.host:127.0.0.1}") String host,
             @Value("${chat.tcp.port:9090}") int configuredPort,
@@ -116,6 +150,7 @@ public class TcpSocketServer implements SmartLifecycle {
         this.userProfileService = userProfileService;
         this.forgotPasswordService = forgotPasswordService;
         this.adminUserService = adminUserService;
+        this.spamReportService = spamReportService;
         this.objectMapper = objectMapper;
         this.host = host;
         this.configuredPort = configuredPort;
@@ -230,6 +265,7 @@ public class TcpSocketServer implements SmartLifecycle {
                 case "GET_DIRECT_MESSAGES" -> handleGetDirectMessages(root, context);
                 case "GET_DIRECT_CONVERSATIONS" -> handleGetDirectConversations(root, context);
                 case "OPEN_DIRECT_CONVERSATION" -> handleOpenDirectConversation(root, context);
+                case "SUBMIT_SPAM_REPORT" -> handleSubmitSpamReport(root, context);
                 default -> errorResponse("ERROR", "Yêu cầu không được hỗ trợ: " + type);
             };
         } catch (RegistrationException ex) {
@@ -953,6 +989,53 @@ public class TcpSocketServer implements SmartLifecycle {
         return resp;
     }
 
+    private Map<String, Object> handleSubmitSpamReport(JsonNode root, ConnectionContext context) {
+        RegisteredUserDto actingUser = authService.requireAuthenticatedUser(resolveSessionToken(root, context));
+        if (root.has("reporterId") && !root.get("reporterId").isNull()) {
+            long requestedReporterId = root.get("reporterId").asLong(-1L);
+            if (requestedReporterId > 0 && requestedReporterId != actingUser.id()) {
+                throw new AuthException("FORBIDDEN", "Không được phép gửi báo cáo spam dưới danh nghĩa tài khoản khác.");
+            }
+        }
+        if (root.has("reporterUsername") && !root.get("reporterUsername").isNull()) {
+            String requestedReporter = root.get("reporterUsername").asText("").strip().replace("@", "");
+            if (!requestedReporter.isEmpty() && !requestedReporter.equalsIgnoreCase(actingUser.username())) {
+                throw new AuthException("FORBIDDEN", "Không được phép gửi báo cáo spam dưới danh nghĩa tài khoản khác.");
+            }
+        }
+
+        String reportedUsername = root.has("reportedUsername") && !root.get("reportedUsername").isNull()
+                ? root.get("reportedUsername").asText("")
+                : null;
+        Long reportedUserId = (root.has("reportedUserId") && !root.get("reportedUserId").isNull())
+                ? root.get("reportedUserId").asLong(-1L)
+                : null;
+        Long directMessageId = (root.has("directMessageId") && !root.get("directMessageId").isNull())
+                ? root.get("directMessageId").asLong(-1L)
+                : null;
+        String reason = root.has("reason") && !root.get("reason").isNull()
+                ? root.get("reason").asText("")
+                : "";
+        String messageSnapshot = root.has("messageSnapshot") && !root.get("messageSnapshot").isNull()
+                ? root.get("messageSnapshot").asText("")
+                : null;
+
+        SpamReportService.SpamReportDto saved = spamReportService.submitReport(
+                actingUser.id(),
+                reportedUsername,
+                reportedUserId,
+                directMessageId,
+                reason,
+                messageSnapshot
+        );
+
+        Map<String, Object> resp = okResponse("SUBMIT_SPAM_REPORT_RESULT");
+        resp.put("report", saved);
+        resp.put("message", "Đã lưu báo cáo spam #" + saved.id()
+                + " đối với tài khoản @" + saved.reportedUsername() + " (Trạng thái: Chờ xử lý).");
+        return resp;
+    }
+
     private static String resolveSessionToken(JsonNode root, ConnectionContext context) {
         if (root.has("sessionToken") && !root.get("sessionToken").isNull()) {
             String fromPayload = root.get("sessionToken").asText("");
@@ -988,6 +1071,7 @@ public class TcpSocketServer implements SmartLifecycle {
             case "GET_DIRECT_MESSAGES" -> "GET_DIRECT_MESSAGES_RESULT";
             case "GET_DIRECT_CONVERSATIONS" -> "GET_DIRECT_CONVERSATIONS_RESULT";
             case "OPEN_DIRECT_CONVERSATION" -> "OPEN_DIRECT_CONVERSATION_RESULT";
+            case "SUBMIT_SPAM_REPORT" -> "SUBMIT_SPAM_REPORT_RESULT";
             default -> "ERROR";
         };
     }

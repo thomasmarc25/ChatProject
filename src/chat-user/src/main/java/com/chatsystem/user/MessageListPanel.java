@@ -206,6 +206,32 @@ final class MessageListPanel extends JScrollPane {
         return Collections.unmodifiableList(messages);
     }
 
+    /**
+     * Returns the most relevant persisted message for spam-report evidence:
+     * prefers a selected persisted message ({@code db-<id>}), otherwise falls back to
+     * the most recent incoming persisted message in the active thread.
+     */
+    ChatData.Message latestEvidenceMessage() {
+        if (!selectedMessageIds.isEmpty()) {
+            ChatData.Message chosen = null;
+            for (ChatData.Message m : messages) {
+                if (m != null && m.id() != null && selectedMessageIds.contains(m.id()) && m.id().startsWith("db-")) {
+                    chosen = m;
+                }
+            }
+            if (chosen != null) {
+                return chosen;
+            }
+        }
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            ChatData.Message m = messages.get(i);
+            if (m != null && !m.outgoing() && m.id() != null && m.id().startsWith("db-")) {
+                return m;
+            }
+        }
+        return null;
+    }
+
     private List<ChatData.Message> resolveMessages(ChatData.Conversation conversation) {
         if (conversation == null) {
             return List.of();

@@ -742,11 +742,24 @@ final class ChatPanel extends JPanel {
             Ui.field(p, 3, "", Ui.button("Đưa vào ô soạn tin", () -> { composer.setText(suggestion.getText()); d.dispose(); }));
             Ui.field(p, 4, "Lưu ý", new JLabel("Mẫu tĩnh; chưa kết nối LLM, không gửi dữ liệu."));
         } else if (type.equals("spam")) {
-            String targetUsername = current != null ? current.username() : "";
-            String targetName = current != null ? current.name() : "(Chưa chọn)";
-            boolean isSampleSpamThread = ChatData.SAMPLE_SPAM_REPORTED_USERNAME.equals(targetUsername);
+            String targetUsername = (current != null && !current.group()) ? current.username() : "";
+            String targetName = (current != null && !current.group())
+                    ? current.name()
+                    : (current != null && current.group()
+                            ? "(Nhóm chat — chỉ hỗ trợ báo cáo tài khoản cá nhân 1-1)"
+                            : "(Chưa chọn)");
+            boolean isSampleSpamThread = !tcpClient.isAuthenticated()
+                    && ChatData.SAMPLE_SPAM_REPORTED_USERNAME.equals(targetUsername);
+
+            ChatData.Message evidenceMsg = (tcpClient.isAuthenticated() && current != null && !current.group())
+                    ? messages.latestEvidenceMessage()
+                    : null;
+            Long evidenceDirectMessageId = parsePersistedMessageId(evidenceMsg);
+
             Ui.field(p, 0, "Người báo cáo", new JLabel(session.displayLabel()));
-            Ui.field(p, 1, "Người bị báo cáo", new JLabel(targetName + " (@" + targetUsername + ")"));
+            Ui.field(p, 1, "Người bị báo cáo", new JLabel(
+                    targetUsername.isEmpty() ? targetName : targetName + " (@" + targetUsername + ")"
+            ));
             JComboBox<String> reasonBox = new JComboBox<>(new String[]{"Tin nhắn quảng cáo", "Lừa đảo", "Quấy rối", "Khác"});
             if (isSampleSpamThread) reasonBox.setSelectedItem("Lừa đảo");
             Ui.field(p, 2, "Lý do", reasonBox);
@@ -754,9 +767,89 @@ final class ChatPanel extends JPanel {
             desc.setLineWrap(true); desc.setWrapStyleWord(true);
             if (isSampleSpamThread) {
                 desc.setText(ChatData.SAMPLE_SPAM_REASON + "\nBản chụp tin nhắn mẫu: \"" + ChatData.SAMPLE_SPAM_SNAPSHOT + "\"");
+            } else if (evidenceMsg != null && evidenceMsg.text() != null && !evidenceMsg.text().isBlank()) {
+                desc.setText(evidenceMsg.text());
             }
             Ui.field(p, 3, "Mô tả & Bản chụp", new JScrollPane(desc));
-            Ui.field(p, 4, "", Ui.primaryButton("Gửi báo cáo", () -> Ui.demo(d)));
+
+            JLabel statusLabel = new JLabel(
+                    evidenceDirectMessageId != null
+                            ? "Đính kèm tin nhắn #" + evidenceDirectMessageId + " từ cuộc trò chuyện hiện tại."
+                            : (tcpClient.isAuthenticated()
+                                    ? "Báo cáo sẽ được lưu vào PostgreSQL qua máy chủ TCP (" + tcpClient.endpoint() + ")."
+                                    : "Chế độ xem trước — đăng nhập tài khoản thật để gửi báo cáo spam.")
+            );
+            statusLabel.setForeground(Ui.MUTED);
+            Ui.field(p, 4, "Trạng thái", statusLabel);
+
+            JButton submitBtn = Ui.primaryButton("Gửi báo cáo", () -> {});
+            submitBtn.addActionListener(ev -> {
+                if (!tcpClient.isAuthenticated()) {
+                    statusLabel.setForeground(Ui.DANGER);
+                    statusLabel.setText("Phiên xem trước chưa xác thực — vui lòng đăng nhập tài khoản thật để gửi báo cáo.");
+                    return;
+                }
+                if (current == null || current.group() || targetUsername.isBlank()) {
+                    statusLabel.setForeground(Ui.DANGER);
+                    statusLabel.setText("Vui lòng mở cuộc trò chuyện riêng 1-1 với tài khoản cần báo cáo.");
+                    return;
+                }
+                String reason = reasonBox.getSelectedItem() != null ? reasonBox.getSelectedItem().toString().trim() : "";
+                if (reason.isEmpty()) {
+                    statusLabel.setForeground(Ui.DANGER);
+                    statusLabel.setText("Vui lòng chọn lý do báo cáo spam.");
+                    return;
+                }
+                String snapshot = desc.getText() != null ? desc.getText().trim() : "";
+
+                submitBtn.setEnabled(false);
+                submitBtn.setText("Đang gửi...");
+                d.getRootPane().putClientProperty("spam.inProgress", Boolean.TRUE);
+                statusLabel.setForeground(Ui.MUTED);
+                statusLabel.setText("Đang gửi báo cáo spam lên máy chủ...");
+
+                new SwingWorker<DirectMessageTcpClient.SpamReportPayload, Void>() {
+                    @Override
+                    protected DirectMessageTcpClient.SpamReportPayload doInBackground() throws Exception {
+                        return tcpClient.submitSpamReport(
+                                targetUsername,
+                                evidenceDirectMessageId,
+                                reason,
+                                snapshot.isEmpty() ? null : snapshot
+                        );
+                    }
+
+                    @Override
+                    protected void done() {
+                        d.getRootPane().putClientProperty("spam.inProgress", Boolean.FALSE);
+                        try {
+                            DirectMessageTcpClient.SpamReportPayload saved = get();
+                            d.getRootPane().putClientProperty("spam.submittedReportId", saved.id());
+                            statusLabel.setForeground(Ui.SUCCESS);
+                            statusLabel.setText("Đã lưu báo cáo spam #" + saved.id()
+                                    + " đối với @" + saved.reportedUsername() + " (Trạng thái: Chờ xử lý).");
+                            submitBtn.setText("Đã gửi báo cáo");
+                            submitBtn.setEnabled(false);
+                        } catch (Exception ex) {
+                            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                            String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                                    ? "Không thể gửi báo cáo spam lên máy chủ TCP."
+                                    : cause.getMessage();
+                            statusLabel.setForeground(Ui.DANGER);
+                            statusLabel.setText(msg);
+                            submitBtn.setText("Gửi báo cáo");
+                            submitBtn.setEnabled(true);
+                        }
+                    }
+                }.execute();
+            });
+            Ui.field(p, 5, "", submitBtn);
+
+            d.getRootPane().putClientProperty("spam.reasonBox", reasonBox);
+            d.getRootPane().putClientProperty("spam.descArea", desc);
+            d.getRootPane().putClientProperty("spam.submitButton", submitBtn);
+            d.getRootPane().putClientProperty("spam.statusLabel", statusLabel);
+            d.getRootPane().putClientProperty("spam.inProgress", Boolean.FALSE);
         } else {
             boolean createMode = type.equals("create") || current == null;
             JTextField name = Ui.input("Tên nhóm");
@@ -805,6 +898,18 @@ final class ChatPanel extends JPanel {
         d.setSize(Math.max(680, d.getWidth()), Math.max(560, d.getHeight()));
         d.setLocationRelativeTo(owner);
         return d;
+    }
+
+    private static Long parsePersistedMessageId(ChatData.Message msg) {
+        if (msg == null || msg.id() == null || !msg.id().startsWith("db-")) {
+            return null;
+        }
+        try {
+            long parsed = Long.parseLong(msg.id().substring(3));
+            return parsed > 0 ? parsed : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     private String[] buildGroupMemberItems(boolean createMode, String initialMemberUsername) {

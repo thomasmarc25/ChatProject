@@ -3501,3 +3501,54 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_chat_groups_list.png`, `admin_group_members_dialog.png`, and `admin_group_admins_dialog.png`.
    - **Pending Student Checks:** Manual Windows test of `Quản lý nhóm chat` (filter, sort, Thành viên, Admin nhóm) on Trọng's local PostgreSQL database.
+
+
+---
+
+## Entry 51 — Persist User Spam Reports to PostgreSQL via TCP Server (Prompt 22)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 22 received: `2026-12-08 20:36:47 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (start): `2026-12-08 20:37:10 +07:00`; completion: `2026-12-08 20:45:18 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 22 (2026-12-08 20:36:47 +07:00) — Verbatim:**
+     ```text
+     Connect the existing User spam-report dialog to a TCP server operation that persists the report in PostgreSQL. Derive the reporter from the authenticated session, record the selected reported account and the fields required by the schema, and show success only after saving. Verify one submission from A about B using test accounts.
+     ```
+4. **Purpose:**
+   - Connect the existing User `"Báo cáo spam"` dialog in `ChatPanel` to a new authenticated TCP operation (`SUBMIT_SPAM_REPORT` -> `SUBMIT_SPAM_REPORT_RESULT`) that derives `reporter_id` strictly from the server-side authenticated session, validates the selected reported account and all `spam_reports` schema constraints (`chk_spam_reports_no_self`, `chk_spam_reports_reason_nonempty`, `status = 'PENDING'`, optional validated `direct_message_id` and `message_snapshot`), persists the row in PostgreSQL, shows Vietnamese success feedback only after the server confirms the save, and verifies one end-to-end submission from test account A about test account B.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/repository/SpamReportRepository.java`: `InsertedSpamReportRow`, `insertSpamReport(reporterId, reportedUserId, directMessageId, reason, messageSnapshot)` persisting into `spam_reports` with `status = 'PENDING'`, `resolved_by = NULL`, `resolved_at = NULL`, and PostgreSQL `DEFAULT now()` `created_at`; plus `findDirectMessageContentBetween(messageId, userAId, userBId)` to validate optional `direct_message_id` ownership between reporter and reported user.
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/service/SpamReportService.java`: `@Transactional submitReport(...)` deriving `reporterId` exclusively from the server-side authenticated session, resolving active `reported_user_id` (`NOT_FOUND` if missing/deleted), rejecting self-reports (`VALIDATION_ERROR`, matching `chk_spam_reports_no_self`), validating non-blank `reason` (`<= 500` chars) and optional `messageSnapshot` (`<= 2000` chars), verifying optional `directMessageId` belongs to the pair (and falling back to message content as snapshot if blank), and returning `SpamReportDto`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `SpamReportService` (keeping backward-compatible 12-arg constructor), handled `SUBMIT_SPAM_REPORT` -> `SUBMIT_SPAM_REPORT_RESULT` + `resultTypeFor` mapping, enforced `authService.requireAuthenticatedUser(...)`, and explicitly rejected client-supplied spoofed `reporterId`/`reporterUsername` with `FORBIDDEN`.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/SpamReportServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpSpamReportTest.java`: JUnit 5 tests verifying session-derived reporter persistence, self-report/blank-reason/unknown-user/invalid-message validation, unauthenticated rejection (`UNAUTHENTICATED`), and spoofed reporter rejection (`FORBIDDEN`).
+   - **Client (`src/chat-user/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `SpamReportPayload` record and `submitSpamReport(reportedUsername, directMessageId, reason, messageSnapshot)` invoking `SUBMIT_SPAM_REPORT`.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/MessageListPanel.java`: added `latestEvidenceMessage()` returning a selected persisted message (`db-<id>`) or most recent incoming persisted message for optional spam-report evidence attachment.
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/ChatPanel.java`: wired `createDialog("spam")` to submit via `SwingWorker` + `tcpClient.submitSpamReport(...)`, pre-filling reporter identity from session, selected reported 1-to-1 peer, and optional persisted message evidence; blocking unauthenticated preview/group submissions honestly; displaying green confirmation (`"Đã lưu báo cáo spam #<id> đối với @<reported> (Trạng thái: Chờ xử lý)."`) ONLY AFTER server persistence succeeds; and preserving inputs/re-enabling submit button on failure.
+   - **Updated `AI-LOG.md` (`Entry 51`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of submitting a spam report from User A about User B against his local PostgreSQL database, inspect the created row in `spam_reports`, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `user_spam_report_saved.png` and `preview_p22/12-dialog-spam.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `12.376 s`, 30 main Java files + 17 test files; 36/36 JUnit tests passed including `SpamReportServiceTest` 1/1 and `TcpSpamReportTest` 1/1)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.514 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.852 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55463` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19111`, real `REGISTER` test accounts `spam_rep_a` [ID #27] and `spam_rep_b` [ID #28], real Swing `UserApp` -> `ChatPanel.createDialog("spam")`):**
+     - **PASS [Case 0A — Unauthenticated]:** Unauthenticated `SUBMIT_SPAM_REPORT` rejected by server.
+     - **PASS [Case 0B — Self-Report]:** User A reporting self (`spam_rep_a`) rejected with `"Không thể tự báo cáo tài khoản của chính mình."`
+     - **PASS [Case 1 — Server Failure Honesty]:** Submitting against unreachable TCP port `19199` showed red connection error (`Connection refused`), kept submit button enabled, and did NOT claim success (`submittedReportId == null`).
+     - **PASS [Case 2 — Real Submission A about B]:** User B sent a persisted DM (`dmId=12`) to User A; User A opened the real Swing `"Báo cáo spam"` dialog for `@spam_rep_b`, selected `"Lừa đảo"`, edited description/snapshot, clicked `"Gửi báo cáo"`, and received green confirmation (`reportId=6`, `dmId=12`, status `"Chờ xử lý"`).
+     - **PASS [Direct PostgreSQL Verification via `psql`]:** Verified persisted row in `spam_reports`: `spam_rep_a|spam_rep_b|PENDING|true|true|true|Lừa đảo` (`reporter_id = 27`, `reported_user_id = 28`, `status = 'PENDING'`, `direct_message_id = 12`, `resolved_by IS NULL`, `resolved_at IS NULL`, `reason = 'Lừa đảo'`).
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `user_spam_report_saved.png` and `preview_p22/12-dialog-spam.png` confirming clean alignment, readable Vietnamese diacritics, and zero text clipping.
+   - **Pending Student Checks:** Manual interactive Windows test on Trọng's local PostgreSQL database (User A logs in -> opens 1-to-1 chat with User B -> opens `Báo cáo spam` -> submits -> verifies green confirmation with `#id` and checks `SELECT * FROM spam_reports` in `psql`).
