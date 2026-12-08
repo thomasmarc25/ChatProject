@@ -3,6 +3,7 @@ package com.chatsystem.admin.ui;
 import com.chatsystem.admin.components.StatCard;
 import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.model.User;
+import com.chatsystem.admin.model.UserFriendRecord;
 import com.chatsystem.admin.table.UserTableModel;
 import com.chatsystem.admin.theme.AppTheme;
 import com.chatsystem.user.DirectMessageTcpClient;
@@ -1313,14 +1314,43 @@ public class UserManagementPanel extends JPanel {
         createUserLoginHistoryDialog(user).setVisible(true);
     }
 
-    private void openUserFriendsDialog(User user) {
+    public UserFriendsDialog createUserFriendsDialog(User user) {
         Window owner = SwingUtilities.getWindowAncestor(this);
-        UserFriendsDialog dialog = new UserFriendsDialog(
+        if (liveServerMode) {
+            return new UserFriendsDialog(
+                    owner,
+                    user,
+                    userId -> {
+                        List<DirectMessageTcpClient.AdminUserFriendPayload> payloads =
+                                tcpClient.fetchAdminUserFriends(userId);
+                        List<UserFriendRecord> mapped = new ArrayList<>(payloads.size());
+                        for (DirectMessageTcpClient.AdminUserFriendPayload item : payloads) {
+                            mapped.add(new UserFriendRecord(
+                                    item.friendUserId(),
+                                    item.friendUsername(),
+                                    item.friendFullName(),
+                                    item.friendEmail(),
+                                    parseCreatedDate(item.friendshipCreatedAt()),
+                                    item.friendLocked(),
+                                    item.friendOnline()
+                            ));
+                        }
+                        return mapped;
+                    }
+            );
+        }
+        return new UserFriendsDialog(
                 owner,
                 user,
                 userRepository.getDirectFriendsForUser(user.getId())
         );
-        dialog.setVisible(true);
+    }
+
+    private void openUserFriendsDialog(User user) {
+        if (user == null) {
+            return;
+        }
+        createUserFriendsDialog(user).setVisible(true);
     }
 
     /**

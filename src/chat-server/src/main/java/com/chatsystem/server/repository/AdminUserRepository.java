@@ -34,6 +34,16 @@ public class AdminUserRepository {
     ) {
     }
 
+    public record AdminUserFriendRow(
+            long friendUserId,
+            String friendUsername,
+            String friendFullName,
+            String friendEmail,
+            boolean friendLocked,
+            String friendshipCreatedAtVn
+    ) {
+    }
+
     private final JdbcTemplate jdbcTemplate;
 
     public AdminUserRepository(JdbcTemplate jdbcTemplate) {
@@ -121,6 +131,54 @@ public class AdminUserRepository {
                 keyword,
                 status,
                 sort
+        );
+    }
+
+    /**
+     * Reuses Query 2B from {@code script/03_admin_queries.sql}: returns ONLY accepted direct
+     * friendships from {@code friendships} for an active target user, excluding soft-deleted
+     * friends ({@code friend.deleted_at IS NULL}) and never including {@code PENDING},
+     * {@code REJECTED}, or {@code CANCELLED} rows from {@code friend_requests}.
+     */
+    public List<AdminUserFriendRow> findAcceptedDirectFriends(long targetUserId) {
+        return jdbcTemplate.query(
+                """
+                SELECT
+                    friend.id AS friend_user_id,
+                    friend.username AS friend_username,
+                    friend.full_name AS friend_full_name,
+                    friend.email AS friend_email,
+                    friend.is_locked AS friend_is_locked,
+                    f.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS friendship_created_at_vn
+                FROM users tu
+                JOIN friendships f
+                    ON f.user_low_id = tu.id OR f.user_high_id = tu.id
+                JOIN users friend
+                    ON friend.id = CASE
+                        WHEN f.user_low_id = tu.id THEN f.user_high_id
+                        ELSE f.user_low_id
+                    END
+                WHERE tu.id = ?
+                  AND tu.deleted_at IS NULL
+                  AND friend.deleted_at IS NULL
+                ORDER BY friend.full_name ASC, friend.id ASC
+                """,
+                (rs, rowNum) -> {
+                    LocalDateTime createdVn = rs.getObject("friendship_created_at_vn", LocalDateTime.class);
+                    if (createdVn == null) {
+                        Timestamp ts = rs.getTimestamp("friendship_created_at_vn");
+                        createdVn = ts != null ? ts.toLocalDateTime() : null;
+                    }
+                    return new AdminUserFriendRow(
+                            rs.getLong("friend_user_id"),
+                            rs.getString("friend_username"),
+                            rs.getString("friend_full_name"),
+                            rs.getString("friend_email"),
+                            rs.getBoolean("friend_is_locked"),
+                            createdVn != null ? createdVn.format(ISO_LOCAL_DATE_TIME) : ""
+                    );
+                },
+                targetUserId
         );
     }
 }

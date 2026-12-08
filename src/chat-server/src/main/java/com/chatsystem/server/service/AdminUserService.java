@@ -4,6 +4,7 @@ import com.chatsystem.server.dto.AdminUserListItemDto;
 import com.chatsystem.server.dto.AdminUserListResultDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.repository.AdminUserRepository;
+import com.chatsystem.server.repository.AdminUserRepository.AdminUserFriendRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
 import com.chatsystem.server.repository.LoginHistoryRepository;
 import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistoryRow;
@@ -78,6 +79,17 @@ public class AdminUserService {
             int systemTotalLogins,
             int systemUniqueUsers,
             int systemOpenSessions
+    ) {
+    }
+
+    public record AdminUserFriendItemDto(
+            long friendUserId,
+            String friendUsername,
+            String friendFullName,
+            String friendEmail,
+            boolean friendLocked,
+            boolean friendOnline,
+            String friendshipCreatedAt
     ) {
     }
 
@@ -431,6 +443,40 @@ public class AdminUserService {
                 summary.uniqueUsers(),
                 summary.openSessions()
         );
+    }
+
+    /**
+     * Lists ONLY actual accepted direct friendships from PostgreSQL {@code friendships}
+     * (reusing Query 2B from {@code script/03_admin_queries.sql}) for a selected active user,
+     * enriched with live online presence from {@link PresenceService}. Pending or rejected
+     * requests in {@code friend_requests} are never returned.
+     */
+    @Transactional(readOnly = true)
+    public List<AdminUserFriendItemDto> listUserFriends(long targetUserId) {
+        if (targetUserId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Mã tài khoản cần xem danh sách bạn bè không hợp lệ.");
+        }
+        userAccountRepository.findActiveById(targetUserId)
+                .orElseThrow(() -> new ProfileException(
+                        "NOT_FOUND",
+                        "Không tìm thấy tài khoản đang hoạt động (ID #" + targetUserId + ")."
+                ));
+
+        List<AdminUserFriendRow> rows = adminUserRepository.findAcceptedDirectFriends(targetUserId);
+        List<AdminUserFriendItemDto> items = new ArrayList<>(rows.size());
+        for (AdminUserFriendRow row : rows) {
+            boolean online = presenceService != null && presenceService.isOnlineByUsername(row.friendUsername());
+            items.add(new AdminUserFriendItemDto(
+                    row.friendUserId(),
+                    row.friendUsername(),
+                    row.friendFullName(),
+                    row.friendEmail(),
+                    row.friendLocked(),
+                    online,
+                    row.friendshipCreatedAtVn()
+            ));
+        }
+        return List.copyOf(items);
     }
 
     private static LocalDate parseOptionalDate(String raw, String fieldLabel) {

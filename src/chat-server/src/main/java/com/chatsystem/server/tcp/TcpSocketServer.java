@@ -537,8 +537,22 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_UNLOCK_USER" -> handleAdminSetUserLock(actingAdmin, root, Boolean.FALSE, "ADMIN_UNLOCK_USER_RESULT");
             case "ADMIN_UPDATE_PASSWORD" -> handleAdminUpdatePassword(actingAdmin, root);
             case "ADMIN_LIST_LOGIN_HISTORY" -> handleAdminListLoginHistory(root);
+            case "ADMIN_LIST_USER_FRIENDS" -> handleAdminListUserFriends(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminListUserFriends(JsonNode root) {
+        long userId = root.path("userId").asLong(-1L);
+        if (userId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Thiếu mã tài khoản hợp lệ cần xem danh sách bạn bè.");
+        }
+        List<AdminUserService.AdminUserFriendItemDto> friends = adminUserService.listUserFriends(userId);
+        Map<String, Object> resp = okResponse("ADMIN_LIST_USER_FRIENDS_RESULT");
+        resp.put("userId", userId);
+        resp.put("totalFriends", friends.size());
+        resp.put("friends", friends);
+        return resp;
     }
 
     private Map<String, Object> handleAdminListLoginHistory(JsonNode root) {

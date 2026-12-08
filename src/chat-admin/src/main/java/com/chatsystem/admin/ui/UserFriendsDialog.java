@@ -13,44 +13,176 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
-import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.JTableHeader;
 import java.awt.BorderLayout;
 import java.awt.Component;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Window;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Modal dialog displaying the accepted direct friends list for a selected user account.
+ * Supports both static preview data and live PostgreSQL loading via {@link AsyncFriendsLoader}.
  */
 public class UserFriendsDialog extends JDialog {
 
+    @FunctionalInterface
+    public interface AsyncFriendsLoader {
+        List<UserFriendRecord> load(long userId) throws Exception;
+    }
+
+    private final User targetUser;
+    private final boolean liveServerMode;
+    private final AsyncFriendsLoader asyncLoader;
+    private final FriendsTableModel tableModel;
+    private final JTable table;
+    private final AtomicLong loadSequence = new AtomicLong(0);
+
+    private JLabel badgeLabel;
+    private JLabel noteLabel;
+    private JButton refreshButton;
+    private volatile boolean liveLoadFinished = false;
+
     public UserFriendsDialog(Window owner, User user, List<UserFriendRecord> friends) {
+        this(owner, user, friends, null);
+    }
+
+    public UserFriendsDialog(Window owner, User user, AsyncFriendsLoader asyncLoader) {
+        this(owner, user, List.of(), asyncLoader);
+    }
+
+    private UserFriendsDialog(
+            Window owner,
+            User user,
+            List<UserFriendRecord> initialFriends,
+            AsyncFriendsLoader asyncLoader
+    ) {
         super(
                 owner,
                 "Danh sách bạn bè — " + user.getFullName() + " (@" + user.getUsername() + ")",
                 ModalityType.APPLICATION_MODAL
         );
+        this.targetUser = user;
+        this.liveServerMode = asyncLoader != null;
+        this.asyncLoader = asyncLoader;
+        this.tableModel = new FriendsTableModel(this.liveServerMode ? List.of() : initialFriends);
+        this.table = new JTable(tableModel);
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(AppTheme.SURFACE_CARD);
 
-        root.add(createHeader(user, friends.size()), BorderLayout.NORTH);
-        root.add(createTableSection(friends), BorderLayout.CENTER);
-        root.add(createFooter(friends.size()), BorderLayout.SOUTH);
+        root.add(createHeader(user, tableModel.getRowCount()), BorderLayout.NORTH);
+        root.add(createTableSection(), BorderLayout.CENTER);
+        root.add(createFooter(tableModel.getRowCount()), BorderLayout.SOUTH);
 
         setContentPane(root);
-        setSize(new Dimension(840, 480));
-        setMinimumSize(new Dimension(740, 400));
+        setSize(new Dimension(880, 500));
+        setMinimumSize(new Dimension(760, 420));
         setLocationRelativeTo(owner);
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+
+        if (this.liveServerMode) {
+            reloadFromServer();
+        } else {
+            this.liveLoadFinished = true;
+        }
+    }
+
+    public long getTargetUserId() {
+        return targetUser.getId();
+    }
+
+    public boolean isLiveLoadFinished() {
+        return liveLoadFinished;
+    }
+
+    public int getFriendCount() {
+        return tableModel.getRowCount();
+    }
+
+    public UserFriendRecord getFriendAt(int rowIndex) {
+        return tableModel.getFriendAt(rowIndex);
+    }
+
+    public JButton getRefreshButton() {
+        return refreshButton;
+    }
+
+    public void reloadFromServer() {
+        if (!liveServerMode) {
+            liveLoadFinished = true;
+            return;
+        }
+        final long reqId = loadSequence.incrementAndGet();
+        liveLoadFinished = false;
+        if (refreshButton != null) {
+            refreshButton.setEnabled(false);
+        }
+        if (noteLabel != null) {
+            noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            noteLabel.setText("Đang tải danh sách bạn bè của @" + targetUser.getUsername() + " từ PostgreSQL...");
+        }
+
+        new SwingWorker<List<UserFriendRecord>, Void>() {
+            @Override
+            protected List<UserFriendRecord> doInBackground() throws Exception {
+                return asyncLoader.load(targetUser.getId());
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != loadSequence.get()) {
+                    return;
+                }
+                if (refreshButton != null) {
+                    refreshButton.setEnabled(true);
+                }
+                try {
+                    List<UserFriendRecord> loaded = get();
+                    List<UserFriendRecord> safe = loaded != null ? loaded : List.of();
+                    tableModel.setFriends(safe);
+                    updateCountsAndFooter(safe.size());
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showLoadError("Yêu cầu tải danh sách bạn bè bị gián đoạn.");
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải danh sách bạn bè từ máy chủ TCP."
+                            : cause.getMessage();
+                    showLoadError(msg);
+                } finally {
+                    liveLoadFinished = true;
+                }
+            }
+        }.execute();
+    }
+
+    private void updateCountsAndFooter(int count) {
+        if (badgeLabel != null) {
+            badgeLabel.setText("Bạn bè trực tiếp: " + count);
+        }
+        if (noteLabel != null) {
+            noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            noteLabel.setText(count == 0
+                    ? "Người dùng này hiện chưa có bạn bè trực tiếp nào trong PostgreSQL."
+                    : "Chỉ hiển thị quan hệ đã chấp nhận (friendships); lời mời đang chờ, bị từ chối và TK đã xóa mềm không xuất hiện.");
+        }
+    }
+
+    private void showLoadError(String message) {
+        if (noteLabel != null) {
+            noteLabel.setForeground(AppTheme.DANGER);
+            noteLabel.setText("Lỗi tải dữ liệu: " + message);
+        }
     }
 
     private JPanel createHeader(User user, int count) {
@@ -75,9 +207,10 @@ public class UserFriendsDialog extends JDialog {
         titleLabel.setForeground(AppTheme.TEXT_PRIMARY);
         titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
+        String idTag = liveServerMode && user.getId() > 0 ? "  •  ID #" + user.getId() : "";
         JLabel subLabel = new JLabel(
-                user.getFullName() + " (@" + user.getUsername() + ")  •  " + user.getEmail()
-                        + "  •  Quan hệ kết bạn đã chấp nhận (ACCEPTED)"
+                user.getFullName() + " (@" + user.getUsername() + ")" + idTag
+                        + "  •  Quan hệ kết bạn đã chấp nhận (friendships)"
         );
         subLabel.setFont(AppTheme.FONT_CAPTION);
         subLabel.setForeground(AppTheme.TEXT_SECONDARY);
@@ -87,15 +220,21 @@ public class UserFriendsDialog extends JDialog {
         textCol.add(Box.createVerticalStrut(4));
         textCol.add(subLabel);
 
-        JLabel badgeLabel = new JLabel("Bạn bè trực tiếp: " + count);
+        refreshButton = AppTheme.createSecondaryButton("Làm mới", 84);
+        refreshButton.setPreferredSize(new Dimension(84, 32));
+        refreshButton.setVisible(liveServerMode);
+        refreshButton.addActionListener(e -> reloadFromServer());
+
+        badgeLabel = new JLabel("Bạn bè trực tiếp: " + count);
         badgeLabel.setFont(AppTheme.FONT_CAPTION_BOLD);
         badgeLabel.setForeground(AppTheme.SUCCESS);
         badgeLabel.setOpaque(true);
         badgeLabel.setBackground(AppTheme.SUCCESS_BG);
         badgeLabel.setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 12));
 
-        JPanel badgeWrapper = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
+        JPanel badgeWrapper = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 4));
         badgeWrapper.setOpaque(false);
+        badgeWrapper.add(refreshButton);
         badgeWrapper.add(badgeLabel);
 
         header.add(textCol, BorderLayout.CENTER);
@@ -103,7 +242,7 @@ public class UserFriendsDialog extends JDialog {
         return header;
     }
 
-    private JPanel createTableSection(List<UserFriendRecord> friends) {
+    private JPanel createTableSection() {
         JPanel body = new JPanel(new BorderLayout());
         body.setBackground(AppTheme.PAGE_BG);
         body.setBorder(BorderFactory.createEmptyBorder(
@@ -113,7 +252,6 @@ public class UserFriendsDialog extends JDialog {
                 AppTheme.CONTENT_PADDING
         ));
 
-        JTable table = new JTable(new FriendsTableModel(friends));
         AppTheme.configureSharedTable(table);
 
         DefaultTableCellRenderer centerRenderer = new DefaultTableCellRenderer();
@@ -152,10 +290,12 @@ public class UserFriendsDialog extends JDialog {
                 )
         ));
 
-        String info = count == 0
-                ? "Người dùng này hiện chưa có bạn bè trực tiếp nào."
-                : "Các lời mời đang chờ (PENDING) và tài khoản đã xóa mềm không được tính vào danh sách này.";
-        JLabel noteLabel = new JLabel(info);
+        String info = liveServerMode
+                ? "Đang tải danh sách bạn bè từ PostgreSQL..."
+                : (count == 0
+                        ? "Người dùng này hiện chưa có bạn bè trực tiếp nào."
+                        : "Các lời mời đang chờ (PENDING) và tài khoản đã xóa mềm không được tính vào danh sách này.");
+        noteLabel = new JLabel(info);
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
 
@@ -182,7 +322,19 @@ public class UserFriendsDialog extends JDialog {
         private final List<UserFriendRecord> friends;
 
         private FriendsTableModel(List<UserFriendRecord> friends) {
-            this.friends = friends;
+            this.friends = new ArrayList<>(friends != null ? friends : List.of());
+        }
+
+        private void setFriends(List<UserFriendRecord> updated) {
+            this.friends.clear();
+            if (updated != null) {
+                this.friends.addAll(updated);
+            }
+            fireTableDataChanged();
+        }
+
+        private UserFriendRecord getFriendAt(int rowIndex) {
+            return friends.get(rowIndex);
         }
 
         @Override

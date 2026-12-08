@@ -878,6 +878,51 @@ public final class DirectMessageTcpClient {
         );
     }
 
+    public record AdminUserFriendPayload(
+            long friendUserId,
+            String friendUsername,
+            String friendFullName,
+            String friendEmail,
+            boolean friendLocked,
+            boolean friendOnline,
+            String friendshipCreatedAt
+    ) {
+    }
+
+    /**
+     * Fetches accepted direct friendships ({@code friendships} table only, excluding soft-deleted
+     * users and never including pending/rejected requests) for a selected user via
+     * {@code ADMIN_LIST_USER_FRIENDS}.
+     */
+    public List<AdminUserFriendPayload> fetchAdminUserFriends(long userId) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_LIST_USER_FRIENDS");
+        attachSessionToken(req);
+        req.put("userId", userId);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể tải danh sách bạn bè từ máy chủ.");
+            throw new IOException(err);
+        }
+        List<AdminUserFriendPayload> result = new ArrayList<>();
+        JsonNode arr = resp.path("friends");
+        if (arr.isArray()) {
+            for (JsonNode item : arr) {
+                result.add(new AdminUserFriendPayload(
+                        item.path("friendUserId").asLong(),
+                        item.path("friendUsername").asText(""),
+                        item.path("friendFullName").asText(""),
+                        item.path("friendEmail").asText(""),
+                        item.path("friendLocked").asBoolean(false),
+                        item.path("friendOnline").asBoolean(false),
+                        item.path("friendshipCreatedAt").asText("")
+                ));
+            }
+        }
+        return result;
+    }
+
     /**
      * Queries live server-side online presence for the given usernames (normalized lowercase keys).
      * Pass {@code null} or an empty collection to retrieve all currently online usernames.

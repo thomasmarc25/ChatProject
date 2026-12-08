@@ -78,6 +78,10 @@ class TcpAdminAuthorizationTest {
                 .thenReturn(new AdminUserService.AdminLoginHistoryResultDto(java.util.List.of(), 0, 5, 3, 1));
         when(adminUserService.listLoginHistory(7L, "", null, null, "ASC"))
                 .thenReturn(new AdminUserService.AdminLoginHistoryResultDto(java.util.List.of(), 0, 5, 3, 1));
+        when(adminUserService.listUserFriends(1L))
+                .thenReturn(java.util.List.of(new AdminUserService.AdminUserFriendItemDto(
+                        2L, "tranthibich", "Trần Thị Bích Ngọc", "bich@test.vn", false, true, "2026-01-20T09:00:00"
+                )));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -232,5 +236,17 @@ class TcpAdminAuthorizationTest {
                 "{\"type\":\"ADMIN_LIST_LOGIN_HISTORY\",\"sessionToken\":\"admin-token\",\"userId\":7,\"sortOrder\":\"ASC\"}");
         assertTrue((Boolean) adminUserHistoryOk.get("ok"));
         assertEquals("ADMIN_LIST_LOGIN_HISTORY_RESULT", adminUserHistoryOk.get("type"));
+
+        Map<String, Object> userFriendsDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_USER_FRIENDS\",\"sessionToken\":\"user-token\",\"userId\":1}");
+        assertFalse((Boolean) userFriendsDenied.get("ok"));
+        assertEquals("FORBIDDEN", userFriendsDenied.get("errorCode"));
+        assertEquals("ADMIN_LIST_USER_FRIENDS_RESULT", userFriendsDenied.get("type"));
+
+        Map<String, Object> adminFriendsOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_USER_FRIENDS\",\"sessionToken\":\"admin-token\",\"userId\":1}");
+        assertTrue((Boolean) adminFriendsOk.get("ok"));
+        assertEquals("ADMIN_LIST_USER_FRIENDS_RESULT", adminFriendsOk.get("type"));
+        assertEquals(1, adminFriendsOk.get("totalFriends"));
     }
 }

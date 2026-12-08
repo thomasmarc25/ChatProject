@@ -3399,3 +3399,54 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_login_history_system.png` and `admin_login_history_user_a.png`.
    - **Pending Student Checks:** Manual Windows test of both login-history views using two accounts with different login times on Trọng's local PostgreSQL database.
+
+
+---
+
+## Entry 49 — Connect Admin Selected User's Friends View to Accepted PostgreSQL Friendships (Prompt 20)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 20 received: `2026-12-08 13:04:56 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-08 13:05:10 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 20 (2026-12-08 13:04:56 +07:00) — Verbatim:**
+     ```text
+     Connect the selected user's friends view in Admin to actual accepted friendships in PostgreSQL. Verify that accepting a request in Phuc's flow adds the friend after refresh and unfriending removes them. Pending or rejected requests must not appear as friends.
+     ```
+4. **Purpose:**
+   - Connect the Admin selected-user friends dialog (`UserFriendsDialog` opened from `UserManagementPanel`) to real accepted friendships in PostgreSQL via a new Admin-only TCP operation (`ADMIN_LIST_USER_FRIENDS` -> `ADMIN_LIST_USER_FRIENDS_RESULT`) reusing Query 2B from `script/03_admin_queries.sql` (strictly querying `friendships`, excluding soft-deleted accounts, never showing `PENDING` or `REJECTED` friend requests, enriched with live `PresenceService` status), adding a live refresh control inside `UserFriendsDialog`, and verifying end-to-end with Phúc's real `FriendRequestDao`/`FriendshipDao` flows (accept request -> appears after refresh, reject request -> never appears, pending request -> never appears, unfriend -> disappears after refresh).
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/AdminUserRepository.java`: added `AdminUserFriendRow` and `findAcceptedDirectFriends(long targetUserId)` directly reusing Query 2B from `script/03_admin_queries.sql` (joins `friendships` only, excludes soft-deleted accounts `deleted_at IS NULL`, retains locked friends, and never includes `PENDING`, `REJECTED`, or `CANCELLED` rows from `friend_requests`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: added `AdminUserFriendItemDto` and `listUserFriends(long targetUserId)` validating active target user existence (`NOT_FOUND`) and enriching each accepted friend with live online presence from `PresenceService`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_LIST_USER_FRIENDS` -> `ADMIN_LIST_USER_FRIENDS_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added unit tests for accepted direct friends + live presence, missing target (`NOT_FOUND`), and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminUserFriendPayload` and `fetchAdminUserFriends(long userId)` sending `ADMIN_LIST_USER_FRIENDS`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserFriendsDialog.java`: kept existing preview constructor and added live PostgreSQL mode (`AsyncFriendsLoader`) showing `ID #...`, a live `"Làm mới"` button, off-EDT `SwingWorker` loading with stale-response guard, dynamic `"Bạn bè trực tiếp: N"` badge, and clear Vietnamese empty/error states.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createUserFriendsDialog(User)` wired in authenticated mode to `tcpClient.fetchAdminUserFriends(user.getId())`.
+   - **Updated `AI-LOG.md` (`Entry 49`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of Admin selected-user friends view alongside Phúc's accept/reject/unfriend flows against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_user_friends_after_accept.png` and `admin_user_friends_after_unfriend.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `10.734 s`, 27 main Java files + 15 test files; 33/33 JUnit tests passed including `AdminUserServiceTest` 6/6 and `TcpAdminAuthorizationTest` `ADMIN_LIST_USER_FRIENDS` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `3.612 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `3.934 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55461` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19109`, real Swing `AdminMainFrame` + `UserFriendsDialog` + Phúc's actual `FriendRequestService` & `FriendshipService`):**
+     - **PASS [Case 0 — Authorization]:** Ordinary `USER` calling `ADMIN_LIST_USER_FRIENDS` rejected (`FORBIDDEN`).
+     - **PASS [Case 1 — Accepted Only + Live Presence]:** Opening `UserFriendsDialog` for `nguyenvanan` (`ID #1`) displayed strictly its `3` active accepted friends (`lehoangnam`, locked `phamminhchau`, and online `tranthibich` showing `Trực tuyến`), excluding soft-deleted `deleteduser01`, pending requests (`ngothuyduong`, `duongtuananh`), and rejected request (`dangquanghuy`).
+     - **PASS [Case 2 — Accept Request in Phúc's Flow]:** Accepting seeded request `#14` (`duongtuananh` -> `nguyenvanan`) via Phúc's `FriendRequestService` and clicking `"Làm mới"` inside `UserFriendsDialog` updated the list from `3 -> 4` friends with `duongtuananh` displayed.
+     - **PASS [Case 3 — Unfriend in Phúc's Flow]:** Unfriending `duongtuananh` (`#11`) via Phúc's `FriendshipService` and clicking `"Làm mới"` removed `duongtuananh` (`4 -> 3` friends).
+     - **PASS [Case 4 — Pending & Rejected Excluded]:** Opening `UserFriendsDialog` for `vothuytrang` (`#16`) showed `0` friends while request `#15` (`phanminhkhoi` -> `vothuytrang`) was `PENDING`, and remained `0` friends after rejecting request `#15` via Phúc's `FriendRequestService` and refreshing.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification. (Note: first E2E script run passed all 5 cases before `PreviewCapture` picked up `CHATSYSTEM_DB_URL`; clearing `CHATSYSTEM_DB_URL` before `PreviewCapture` passed cleanly with exit code 0.)
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_user_friends_after_accept.png` and `admin_user_friends_after_unfriend.png`.
+   - **Pending Student Checks:** Manual Windows test of Admin selected-user friends view alongside Phúc's friend request accept/reject and unfriend screens on Trọng's local PostgreSQL database.

@@ -304,4 +304,46 @@ class AdminUserServiceTest {
         );
         assertEquals("VALIDATION_ERROR", badFormat.errorCode());
     }
+
+    @Test
+    void listsAcceptedDirectFriendsWithLivePresenceAndRejectsMissingUser() {
+        AdminUserRepository repo = mock(AdminUserRepository.class);
+        PresenceService presence = mock(PresenceService.class);
+        UserAccountRepository accountRepo = mock(UserAccountRepository.class);
+
+        AuthUserRecord target = new AuthUserRecord(
+                1L, "nguyenvanan", "hash", "Nguyễn Văn An", "an@test.vn",
+                null, "2002-03-14", "MALE", "USER", false, "2026-01-01T06:30:00+07:00"
+        );
+        when(accountRepo.findActiveById(1L)).thenReturn(Optional.of(target));
+        when(accountRepo.findActiveById(999L)).thenReturn(Optional.empty());
+        when(repo.findAcceptedDirectFriends(1L)).thenReturn(List.of(
+                new AdminUserRepository.AdminUserFriendRow(
+                        2L, "tranthibich", "Trần Thị Bích Ngọc", "bich@test.vn", false, "2026-01-20T09:00:00"
+                ),
+                new AdminUserRepository.AdminUserFriendRow(
+                        4L, "phamminhchau", "Phạm Minh Châu", "chau@test.vn", true, "2026-02-01T10:00:00"
+                )
+        ));
+        when(presence.isOnlineByUsername("tranthibich")).thenReturn(true);
+        when(presence.isOnlineByUsername("phamminhchau")).thenReturn(false);
+
+        AdminUserService service = new AdminUserService(
+                repo, presence, accountRepo, mock(UserProfileService.class),
+                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                mock(PasswordHasher.class), mock(LoginHistoryRepository.class)
+        );
+
+        List<AdminUserService.AdminUserFriendItemDto> friends = service.listUserFriends(1L);
+        assertEquals(2, friends.size());
+        assertEquals("tranthibich", friends.get(0).friendUsername());
+        assertTrue(friends.get(0).friendOnline());
+        assertFalse(friends.get(0).friendLocked());
+        assertEquals("phamminhchau", friends.get(1).friendUsername());
+        assertTrue(friends.get(1).friendLocked());
+        assertFalse(friends.get(1).friendOnline());
+
+        ProfileException missing = assertThrows(ProfileException.class, () -> service.listUserFriends(999L));
+        assertEquals("NOT_FOUND", missing.errorCode());
+    }
 }
