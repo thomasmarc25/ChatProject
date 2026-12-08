@@ -3602,3 +3602,54 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_spam_reports_list.png` and `admin_spam_report_detail.png`; noticed minor ellipsis on `"Trạng thái TK hiện tại: Hoạt động (is_locked = FAL..."` in detail card and shortened it to `"Trạng thái TK: ..."` before final `chat-admin` build.
    - **Pending Student Checks:** Manual Windows test (submit a report as User A about User B -> log in as `admin` -> open `Báo cáo spam` -> verify the new report, test date/username filters, sorting, and `Chi tiết` dialog).
+
+---
+
+## Entry 53 — Admin Spam-Report Resolution Reusing Shared Account Lock (Prompt 24)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 24 received: `2026-12-08 21:35:02 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (start): `2026-12-08 21:35:14 +07:00`; completion: `2026-12-08 21:40:16 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 24 (2026-12-08 21:35:02 +07:00) — Verbatim:**
+     ```text
+     Implement the existing Admin action for resolving a spam report. Persist the resulting status and reuse the account-lock operation when Admin chooses to lock the reported account. Keep the report and account state consistent if an operation fails. Verify that the outcome survives refresh and that the locked account cannot log in.
+     ```
+4. **Purpose:**
+   - Implement the existing Admin spam-report resolution action (`ADMIN_RESOLVE_SPAM_REPORT`) inside a single `@Transactional` PostgreSQL boundary in `SpamReportService`, persisting `spam_reports.status = 'RESOLVED'`, `resolved_by = actingAdminId`, and `resolved_at = GREATEST(created_at, now())` (honoring `chk_spam_reports_resolution_consistency`), reusing the shared `AccountLockService` from Prompt 17 when Admin chooses to lock/unlock the reported account, guaranteeing atomic rollback of both report status and account state if either step fails, closing live TCP sessions only after commit, wiring `SpamReportPanel`, `SpamReportDetailDialog`, and `ConfirmActionDialog`, and verifying end-to-end that resolution + lock survive refresh, failure keeps both tables consistent, and the locked account cannot log in.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/SpamReportRepository.java`: added `markSpamReportResolved(reportId, resolvedByAdminId)` updating `status = 'RESOLVED'`, `resolved_by = ?`, and `resolved_at = GREATEST(created_at, now())`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/SpamReportService.java`: injected `AccountLockService` via `@Autowired` constructor (preserving 2-arg compatibility), added `ResolvedSpamReportDto`, and implemented `@Transactional resolveSpamReport(actingAdminId, reportId, rawLockAction)` supporting `LOCK`, `UNLOCK`, and `NONE` inside a single PostgreSQL transaction so any failure in `AccountLockService.setAccountLocked(...)` atomically rolls back `spam_reports` without revoking sessions.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_RESOLVE_SPAM_REPORT` -> `ADMIN_RESOLVE_SPAM_REPORT_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`, and called `closeLiveConnectionsForUser(...)` strictly after the transaction commits.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/SpamReportServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpSpamReportTest.java`: added JUnit 5 tests verifying `LOCK` (reusing `AccountLockService`), `NONE` (skipping lock), failure propagation for transactional rollback, and `USER` caller `FORBIDDEN` enforcement on `ADMIN_RESOLVE_SPAM_REPORT`.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `ResolvedSpamReportPayload` and `resolveAdminSpamReport(reportId, lockAction)`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/ConfirmActionDialog.java`: added `SpamResolveHandler`, `createLiveSpamReportResolveDialog(...)` with optional lock checkbox (toggling dynamically between `"Khóa TK & Đã xử lý"` and `"Đánh dấu Đã xử lý"` when unlocked, or `"Mở khóa tài khoản"` when already locked), inline red error preservation on failure, and `SwingWorker` execution.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/SpamReportPanel.java`: wired `openLockConfirmForReport(...)` and `createResolveDialogForRecord(...)` to `tcpClient.resolveAdminSpamReport(...)` followed by `refreshFromServer()` on success.
+   - **Updated `AI-LOG.md` (`Entry 53`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of resolving a spam report (with and without locking) in Admin and verifying the locked user cannot log in against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_spam_resolve_dialog.png`, `admin_spam_resolved_list.png`, and `admin_spam_resolved_detail.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `15.085 s`, 30 main Java files + 17 test files; 39/39 JUnit tests passed including `SpamReportServiceTest` 3/3 and `TcpSpamReportTest` 2/2)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.198 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `6.025 s`, 34 Java files; fixed initial `LocalDateTime` -> `LocalDate` summary-user argument type in `ConfirmActionDialog`)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55465` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19113`, real `REGISTER` test accounts `spam_a`, `spam_b`, `spam_c`, real Swing `AdminMainFrame` -> `SpamReportPanel` -> `ConfirmActionDialog` -> `SpamReportDetailDialog`):**
+     - **PASS [Case 0 — Admin Authorization]:** Ordinary `USER` (`spam_a`) denied (`FORBIDDEN`) on `ADMIN_RESOLVE_SPAM_REPORT`.
+     - **PASS [Case 1 — Atomic Failure Consistency / Rollback]:** Resolving + locking Report `#8` (targeting `admin`) failed cleanly inside `AccountLockService` (`"Không thể thay đổi trạng thái khóa của chính tài khoản quản trị viên đang đăng nhập."`); dialog displayed red inline error without closing; refreshing from PostgreSQL confirmed Report `#8` rolled back to `PENDING`, `resolved_by = NULL`, `resolved_at = NULL`, and `admin.is_locked = FALSE`.
+     - **PASS [Case 2 — Resolve Without Lock]:** Unchecking the lock checkbox for Report `#7` (`spam_c`) persisted `status = 'RESOLVED'` (`resolved_by = admin`) while leaving `spam_c` unlocked and able to log in.
+     - **PASS [Case 3A — Resolve With Lock Survives Refresh & Reopen]:** Confirming Report `#6` (`spam_b`) with lock checked persisted `status = 'RESOLVED'` (`resolved_by = admin`, `resolved_at` populated) AND `spam_b.is_locked = TRUE`; verified after table refresh AND after closing and reopening a brand-new `AdminMainFrame` and `SpamReportDetailDialog`.
+     - **PASS [Case 3B — Locked Account Revoked & Cannot Log In]:** `spam_b`'s prior authenticated session was invalidated immediately, and attempting a fresh login as `spam_b` was rejected with `"Tài khoản @spam_b hiện đang bị khóa. Vui lòng liên hệ quản trị viên."`
+     - **PASS [Direct PostgreSQL Verification via `psql`]:** Confirmed exact persisted state across all 3 test reports: `spam_b|RESOLVED|admin|true|true ; spam_c|RESOLVED|admin|true|false ; admin|PENDING|NULL|false|false`.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_spam_resolve_dialog.png`, `admin_spam_resolved_list.png`, and `admin_spam_resolved_detail.png` confirming clean alignment, readable Vietnamese diacritics, and zero text clipping.
+   - **Pending Student Checks:** Manual Windows test on Trọng's local PostgreSQL database (resolve one test report with lock checked -> refresh & reopen Admin -> verify reported account cannot log in -> optionally resolve another without locking).

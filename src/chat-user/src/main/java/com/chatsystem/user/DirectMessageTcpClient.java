@@ -1475,6 +1475,46 @@ public final class DirectMessageTcpClient {
         return parseAdminSpamReportItem(report);
     }
 
+    public record ResolvedSpamReportPayload(
+            AdminSpamReportItemPayload report,
+            boolean accountLockChanged,
+            boolean reportedUserLocked,
+            String message
+    ) {
+    }
+
+    /**
+     * Admin-only atomic resolution ({@code ADMIN_RESOLVE_SPAM_REPORT}) persisting
+     * {@code spam_reports.status = 'RESOLVED'} and optionally locking or unlocking the
+     * reported account via the shared server-side account-lock operation.
+     *
+     * @param reportId   primary key of the spam report to resolve
+     * @param lockAction {@code "LOCK"}, {@code "UNLOCK"}, or {@code "NONE"}
+     */
+    public ResolvedSpamReportPayload resolveAdminSpamReport(long reportId, String lockAction) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_RESOLVE_SPAM_REPORT");
+        attachSessionToken(req);
+        req.put("reportId", reportId);
+        req.put("lockAction", (lockAction == null || lockAction.isBlank()) ? "NONE" : lockAction.strip());
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối xử lý báo cáo spam.");
+            throw new IOException(err);
+        }
+        JsonNode report = resp.path("report");
+        if (report.isMissingNode() || report.isNull()) {
+            throw new IOException("Phản hồi từ máy chủ thiếu thông tin báo cáo spam sau khi xử lý.");
+        }
+        return new ResolvedSpamReportPayload(
+                parseAdminSpamReportItem(report),
+                resp.path("accountLockChanged").asBoolean(false),
+                resp.path("reportedUserLocked").asBoolean(false),
+                resp.path("message").asText("Đã xử lý báo cáo spam thành công.")
+        );
+    }
+
     private static AdminSpamReportItemPayload parseAdminSpamReportItem(JsonNode item) {
         Long dmId = (item.has("directMessageId") && !item.get("directMessageId").isNull())
                 ? item.get("directMessageId").asLong()

@@ -578,8 +578,44 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_LIST_GROUP_MEMBERS" -> handleAdminListGroupMembers(root);
             case "ADMIN_LIST_SPAM_REPORTS" -> handleAdminListSpamReports(root);
             case "ADMIN_GET_SPAM_REPORT_DETAIL" -> handleAdminGetSpamReportDetail(root);
+            case "ADMIN_RESOLVE_SPAM_REPORT" -> handleAdminResolveSpamReport(actingAdmin, root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminResolveSpamReport(RegisteredUserDto actingAdmin, JsonNode root) {
+        if (spamReportService == null) {
+            return errorResponse("ADMIN_RESOLVE_SPAM_REPORT_RESULT", "Dịch vụ báo cáo spam chưa được cấu hình trên máy chủ.");
+        }
+        long reportId = root.path("reportId").asLong(-1L);
+        if (reportId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Thiếu mã báo cáo spam hợp lệ cần xử lý.");
+        }
+        String lockAction;
+        if (root.has("lockAction") && !root.get("lockAction").isNull() && !root.get("lockAction").asText("").isBlank()) {
+            lockAction = root.get("lockAction").asText("");
+        } else if (root.has("lockReportedAccount") && !root.get("lockReportedAccount").isNull() && root.get("lockReportedAccount").isBoolean()) {
+            lockAction = root.get("lockReportedAccount").asBoolean() ? "LOCK" : "NONE";
+        } else {
+            lockAction = "NONE";
+        }
+
+        SpamReportService.ResolvedSpamReportDto result = spamReportService.resolveSpamReport(
+                actingAdmin.id(),
+                reportId,
+                lockAction
+        );
+        // Only close live client sockets AFTER the @Transactional DB commit has succeeded.
+        if (result.accountLockChanged() && result.reportedUserLocked()) {
+            closeLiveConnectionsForUser(result.report().reportedUsername());
+        }
+
+        Map<String, Object> resp = okResponse("ADMIN_RESOLVE_SPAM_REPORT_RESULT");
+        resp.put("report", result.report());
+        resp.put("accountLockChanged", result.accountLockChanged());
+        resp.put("reportedUserLocked", result.reportedUserLocked());
+        resp.put("message", result.message());
+        return resp;
     }
 
     private Map<String, Object> handleAdminListSpamReports(JsonNode root) {

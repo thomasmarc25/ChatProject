@@ -147,5 +147,34 @@ class TcpSpamReportTest {
         assertTrue((Boolean) okDetail.get("ok"));
         assertEquals("ADMIN_GET_SPAM_REPORT_DETAIL_RESULT", okDetail.get("type"));
         verify(spamService).getAdminSpamReportDetail(6L);
+
+        Map<String, Object> forbiddenResolve = server.processJsonLine(
+                "{\"type\":\"ADMIN_RESOLVE_SPAM_REPORT\",\"sessionToken\":\"user-token\",\"reportId\":6,\"lockAction\":\"LOCK\"}");
+        assertFalse((Boolean) forbiddenResolve.get("ok"));
+        assertEquals("FORBIDDEN", forbiddenResolve.get("errorCode"));
+        assertEquals("ADMIN_RESOLVE_SPAM_REPORT_RESULT", forbiddenResolve.get("type"));
+
+        AdminSpamReportItemDto resolvedItem = new AdminSpamReportItemDto(
+                6L, "2026-12-08T20:44:50",
+                27L, "spam_rep_a", "Người Báo Cáo A",
+                28L, "spam_rep_b", "Tài Khoản Bị Báo Cáo B",
+                true, false,
+                12L, "2026-12-08T20:44:45",
+                "Lừa đảo", "Nội dung spam",
+                "RESOLVED", "admin", "2026-12-08T21:40:00"
+        );
+        when(spamService.resolveSpamReport(25L, 6L, "LOCK")).thenReturn(
+                new SpamReportService.ResolvedSpamReportDto(
+                        resolvedItem, true, true, "Đã xử lý báo cáo spam #6 (RESOLVED)."
+                )
+        );
+
+        Map<String, Object> okResolve = server.processJsonLine(
+                "{\"type\":\"ADMIN_RESOLVE_SPAM_REPORT\",\"sessionToken\":\"admin-token\",\"reportId\":6,\"lockAction\":\"LOCK\"}");
+        assertTrue((Boolean) okResolve.get("ok"));
+        assertEquals("ADMIN_RESOLVE_SPAM_REPORT_RESULT", okResolve.get("type"));
+        assertEquals(true, okResolve.get("accountLockChanged"));
+        assertEquals(true, okResolve.get("reportedUserLocked"));
+        verify(spamService).resolveSpamReport(25L, 6L, "LOCK");
     }
 }

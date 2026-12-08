@@ -6,7 +6,9 @@ import com.chatsystem.server.repository.SpamReportRepository.AdminSpamReportSumm
 import com.chatsystem.server.repository.SpamReportRepository.InsertedSpamReportRow;
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
+import com.chatsystem.server.service.AccountLockService.AccountLockResultDto;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -76,15 +78,34 @@ public class SpamReportService {
     ) {
     }
 
+    public record ResolvedSpamReportDto(
+            AdminSpamReportItemDto report,
+            boolean accountLockChanged,
+            boolean reportedUserLocked,
+            String message
+    ) {
+    }
+
     private final SpamReportRepository spamReportRepository;
     private final UserAccountRepository userAccountRepository;
+    private final AccountLockService accountLockService;
 
     public SpamReportService(
             SpamReportRepository spamReportRepository,
             UserAccountRepository userAccountRepository
     ) {
+        this(spamReportRepository, userAccountRepository, null);
+    }
+
+    @Autowired
+    public SpamReportService(
+            SpamReportRepository spamReportRepository,
+            UserAccountRepository userAccountRepository,
+            AccountLockService accountLockService
+    ) {
         this.spamReportRepository = spamReportRepository;
         this.userAccountRepository = userAccountRepository;
+        this.accountLockService = accountLockService;
     }
 
     @Transactional
@@ -266,6 +287,89 @@ public class SpamReportService {
                         "Không tìm thấy báo cáo spam #" + reportId + "."
                 ));
         return toAdminItemDto(row);
+    }
+
+    /**
+     * Atomically resolves a spam report ({@code status = 'RESOLVED'}, {@code resolved_by}, {@code resolved_at})
+     * and optionally locks or unlocks the reported user by reusing the shared {@link AccountLockService}.
+     * <p>
+     * Runs inside a single {@link Transactional} boundary: if updating the report OR locking/unlocking
+     * the reported account fails for any reason, Spring rolls back the entire PostgreSQL transaction so
+     * {@code spam_reports} and {@code users.is_locked} remain strictly consistent (and active sessions
+     * are only invalidated if both database steps succeed).
+     */
+    @Transactional
+    public ResolvedSpamReportDto resolveSpamReport(
+            long actingAdminId,
+            long reportId,
+            String rawLockAction
+    ) {
+        if (actingAdminId <= 0) {
+            throw new ProfileException("UNAUTHENTICATED", "Phiên quản trị viên không hợp lệ.");
+        }
+        if (reportId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Mã báo cáo spam không hợp lệ.");
+        }
+        String lockAction = normalizeLockAction(rawLockAction);
+
+        AdminSpamReportRow existing = spamReportRepository.findAdminSpamReportById(reportId)
+                .orElseThrow(() -> new ProfileException(
+                        "NOT_FOUND",
+                        "Không tìm thấy báo cáo spam #" + reportId + "."
+                ));
+
+        boolean updatedReport = spamReportRepository.markSpamReportResolved(reportId, actingAdminId);
+        if (!updatedReport) {
+            throw new ProfileException("NOT_FOUND", "Không thể cập nhật báo cáo spam #" + reportId + ".");
+        }
+
+        boolean accountLockChanged = false;
+        AccountLockResultDto lockResult = null;
+        if ("LOCK".equals(lockAction) || "UNLOCK".equals(lockAction)) {
+            if (accountLockService == null) {
+                throw new ProfileException("INTERNAL_ERROR", "Dịch vụ khóa/mở khóa tài khoản chưa sẵn sàng.");
+            }
+            boolean targetLocked = "LOCK".equals(lockAction);
+            // Executes inside this same @Transactional boundary; any exception rolls back markSpamReportResolved too.
+            lockResult = accountLockService.setAccountLocked(actingAdminId, existing.reportedUserId(), targetLocked);
+            accountLockChanged = true;
+        }
+
+        AdminSpamReportRow refreshed = spamReportRepository.findAdminSpamReportById(reportId)
+                .orElseThrow(() -> new ProfileException(
+                        "NOT_FOUND",
+                        "Không tìm thấy báo cáo spam #" + reportId + " sau khi cập nhật."
+                ));
+        AdminSpamReportItemDto dto = toAdminItemDto(refreshed);
+
+        String summary;
+        if (lockResult != null) {
+            summary = "Đã xử lý báo cáo spam #" + reportId + " (RESOLVED). " + lockResult.message();
+        } else {
+            summary = "Đã đánh dấu báo cáo spam #" + reportId + " là Đã xử lý (RESOLVED). Tài khoản @"
+                    + dto.reportedUsername() + " giữ nguyên trạng thái hiện tại.";
+        }
+
+        return new ResolvedSpamReportDto(
+                dto,
+                accountLockChanged,
+                dto.reportedUserLocked(),
+                summary
+        );
+    }
+
+    private static String normalizeLockAction(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "NONE";
+        }
+        String upper = raw.strip().toUpperCase(Locale.ROOT);
+        return switch (upper) {
+            case "LOCK", "UNLOCK", "NONE" -> upper;
+            default -> throw new ProfileException(
+                    "VALIDATION_ERROR",
+                    "Hành động khóa tài khoản không hợp lệ: " + raw + " (chỉ chấp nhận LOCK, UNLOCK hoặc NONE)."
+            );
+        };
     }
 
     private static AdminSpamReportItemDto toAdminItemDto(AdminSpamReportRow row) {

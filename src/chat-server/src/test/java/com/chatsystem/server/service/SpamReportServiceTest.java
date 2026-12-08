@@ -142,4 +142,89 @@ class SpamReportServiceTest {
         );
         assertEquals("NOT_FOUND", missingDetail.errorCode());
     }
+
+    @Test
+    void resolvesSpamReportReusingAccountLockServiceAndPropagatesFailureForAtomicRollback() {
+        SpamReportRepository spamRepo = mock(SpamReportRepository.class);
+        UserAccountRepository accountRepo = mock(UserAccountRepository.class);
+        AccountLockService lockService = mock(AccountLockService.class);
+
+        AdminSpamReportRow pendingRow = new AdminSpamReportRow(
+                6L, "2026-12-08T21:00:00",
+                27L, "spam_rep_a", "Người Báo Cáo A",
+                28L, "spam_rep_b", "Tài Khoản Bị Báo Cáo B",
+                false, false,
+                12L, "2026-12-08T20:59:55",
+                "Lừa đảo", "Link lừa đảo",
+                "PENDING", null, null
+        );
+        AdminSpamReportRow resolvedLockedRow = new AdminSpamReportRow(
+                6L, "2026-12-08T21:00:00",
+                27L, "spam_rep_a", "Người Báo Cáo A",
+                28L, "spam_rep_b", "Tài Khoản Bị Báo Cáo B",
+                true, false,
+                12L, "2026-12-08T20:59:55",
+                "Lừa đảo", "Link lừa đảo",
+                "RESOLVED", "admin", "2026-12-08T21:05:00"
+        );
+        AdminSpamReportRow resolvedUnlockedRow = new AdminSpamReportRow(
+                7L, "2026-12-08T21:01:00",
+                27L, "spam_rep_a", "Người Báo Cáo A",
+                29L, "spam_rep_c", "Tài Khoản C",
+                false, false,
+                null, null,
+                "Tin nhắn quảng cáo", "Quảng cáo",
+                "RESOLVED", "admin", "2026-12-08T21:06:00"
+        );
+
+        when(spamRepo.findAdminSpamReportById(6L))
+                .thenReturn(Optional.of(pendingRow), Optional.of(resolvedLockedRow));
+        when(spamRepo.markSpamReportResolved(6L, 25L)).thenReturn(true);
+        when(lockService.setAccountLocked(25L, 28L, true)).thenReturn(
+                new AccountLockService.AccountLockResultDto(
+                        28L, "spam_rep_b", "Tài Khoản Bị Báo Cáo B", "b@test.vn",
+                        true, "LOCKED", "2026-12-08T21:05:00+07:00",
+                        "Đã khóa tài khoản @spam_rep_b (ID #28)."
+                )
+        );
+
+        SpamReportService service = new SpamReportService(spamRepo, accountRepo, lockService);
+
+        SpamReportService.ResolvedSpamReportDto lockedRes = service.resolveSpamReport(25L, 6L, "LOCK");
+        assertEquals("RESOLVED", lockedRes.report().status());
+        assertEquals(true, lockedRes.accountLockChanged());
+        assertEquals(true, lockedRes.reportedUserLocked());
+        verify(spamRepo).markSpamReportResolved(6L, 25L);
+        verify(lockService).setAccountLocked(25L, 28L, true);
+
+        // Resolve without locking (NONE) must not call AccountLockService
+        when(spamRepo.findAdminSpamReportById(7L))
+                .thenReturn(Optional.of(resolvedUnlockedRow), Optional.of(resolvedUnlockedRow));
+        when(spamRepo.markSpamReportResolved(7L, 25L)).thenReturn(true);
+        SpamReportService.ResolvedSpamReportDto noneRes = service.resolveSpamReport(25L, 7L, "NONE");
+        assertEquals("RESOLVED", noneRes.report().status());
+        assertEquals(false, noneRes.accountLockChanged());
+        assertEquals(false, noneRes.reportedUserLocked());
+
+        // Failure in AccountLockService (e.g. target is ADMIN or deleted) propagates RuntimeException so @Transactional rolls back
+        AdminSpamReportRow adminTargetReport = new AdminSpamReportRow(
+                8L, "2026-12-08T21:02:00",
+                27L, "spam_rep_a", "Người Báo Cáo A",
+                25L, "admin", "Quản Trị Viên",
+                false, false,
+                null, null,
+                "Test", "Test",
+                "PENDING", null, null
+        );
+        when(spamRepo.findAdminSpamReportById(8L)).thenReturn(Optional.of(adminTargetReport));
+        when(spamRepo.markSpamReportResolved(8L, 25L)).thenReturn(true);
+        when(lockService.setAccountLocked(25L, 25L, true))
+                .thenThrow(new ProfileException("FORBIDDEN", "Không được phép khóa tài khoản quản trị viên."));
+
+        ProfileException lockFailed = assertThrows(
+                ProfileException.class,
+                () -> service.resolveSpamReport(25L, 8L, "LOCK")
+        );
+        assertEquals("FORBIDDEN", lockFailed.errorCode());
+    }
 }

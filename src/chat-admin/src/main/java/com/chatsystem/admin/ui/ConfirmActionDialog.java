@@ -8,6 +8,7 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -38,11 +39,17 @@ public class ConfirmActionDialog extends JDialog {
         String execute() throws Exception;
     }
 
+    @FunctionalInterface
+    public interface SpamResolveHandler {
+        String execute(boolean lockReportedAccount) throws Exception;
+    }
+
     private final boolean liveServerMode;
     private final long targetUserId;
-    private final String confirmButtonText;
+    private String confirmButtonText;
     private final AsyncConfirmHandler asyncConfirmHandler;
     private final Consumer<String> onAsyncSuccess;
+    private final JCheckBox optionalCheckBox;
 
     private boolean confirmed = false;
     private volatile boolean requestInProgress = false;
@@ -62,7 +69,7 @@ public class ConfirmActionDialog extends JDialog {
             String confirmButtonText,
             Color confirmAccentColor
     ) {
-        this(owner, dialogTitle, headingText, descriptionText, targetUser, confirmButtonText, confirmAccentColor, null, null);
+        this(owner, dialogTitle, headingText, descriptionText, targetUser, confirmButtonText, confirmAccentColor, null, null, null);
     }
 
     public ConfirmActionDialog(
@@ -76,12 +83,28 @@ public class ConfirmActionDialog extends JDialog {
             AsyncConfirmHandler asyncConfirmHandler,
             Consumer<String> onAsyncSuccess
     ) {
+        this(owner, dialogTitle, headingText, descriptionText, targetUser, confirmButtonText, confirmAccentColor, asyncConfirmHandler, onAsyncSuccess, null);
+    }
+
+    private ConfirmActionDialog(
+            Window owner,
+            String dialogTitle,
+            String headingText,
+            String descriptionText,
+            User targetUser,
+            String confirmButtonText,
+            Color confirmAccentColor,
+            AsyncConfirmHandler asyncConfirmHandler,
+            Consumer<String> onAsyncSuccess,
+            JCheckBox optionalCheckBox
+    ) {
         super(owner, dialogTitle, ModalityType.APPLICATION_MODAL);
         this.liveServerMode = asyncConfirmHandler != null;
         this.targetUserId = targetUser != null ? targetUser.getId() : -1L;
         this.confirmButtonText = confirmButtonText;
         this.asyncConfirmHandler = asyncConfirmHandler;
         this.onAsyncSuccess = onAsyncSuccess;
+        this.optionalCheckBox = optionalCheckBox;
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(AppTheme.SURFACE_CARD);
@@ -93,10 +116,14 @@ public class ConfirmActionDialog extends JDialog {
         setContentPane(root);
         pack();
         setMinimumSize(new Dimension(560, getPreferredSize().height));
-        setSize(new Dimension(580, Math.max(330, getPreferredSize().height)));
+        setSize(new Dimension(590, Math.max(335, getPreferredSize().height)));
         setResizable(false);
         setLocationRelativeTo(owner);
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+    }
+
+    public JCheckBox getOptionalCheckBox() {
+        return optionalCheckBox;
     }
 
     public boolean isConfirmed() {
@@ -244,6 +271,88 @@ public class ConfirmActionDialog extends JDialog {
         return dialog.isConfirmed();
     }
 
+    public static ConfirmActionDialog createLiveSpamReportResolveDialog(
+            Window owner,
+            SpamReportRecord report,
+            SpamResolveHandler resolveHandler,
+            Consumer<String> onSuccess
+    ) {
+        boolean alreadyLocked = report.isReportedUserLocked();
+        User summaryUser = new User(
+                report.getReportedUserId(),
+                report.getReportedUsername(),
+                report.getReportedFullName(),
+                "",
+                null,
+                "",
+                "Báo cáo #" + report.getId() + " (" + report.getReason() + ")",
+                report.getCreatedAt() != null ? report.getCreatedAt().toLocalDate() : null,
+                false,
+                alreadyLocked
+        );
+
+        String title;
+        String heading;
+        String desc;
+        String initialActionText;
+        Color initialAccent;
+        JCheckBox lockBox = null;
+
+        if (alreadyLocked) {
+            title = "Xác nhận mở khóa tài khoản bị báo cáo";
+            heading = "Mở khóa tài khoản @" + report.getReportedUsername() + " từ báo cáo #" + report.getId() + "?";
+            desc = "Tài khoản @" + report.getReportedUsername()
+                    + " sẽ được mở khóa qua thao tác quản lý tài khoản dùng chung và báo cáo #"
+                    + report.getId() + " giữ trạng thái Đã xử lý (RESOLVED) trong PostgreSQL.";
+            initialActionText = "Mở khóa tài khoản";
+            initialAccent = AppTheme.SUCCESS;
+        } else {
+            title = "Xử lý báo cáo spam #" + report.getId();
+            heading = "Xử lý báo cáo spam #" + report.getId() + " — @" + report.getReportedUsername();
+            desc = "Báo cáo sẽ được lưu trạng thái Đã xử lý (RESOLVED) kèm quản trị viên và thời gian xử lý. "
+                    + "Nếu chọn khóa tài khoản, cả hai thay đổi được thực hiện trong cùng một giao dịch PostgreSQL để đảm bảo nhất quán.";
+            initialActionText = "Khóa TK & Đã xử lý";
+            initialAccent = AppTheme.DANGER;
+
+            lockBox = new JCheckBox(
+                    "Đồng thời khóa tài khoản @" + report.getReportedUsername() + " (không thể đăng nhập mới)",
+                    true
+            );
+            lockBox.setFont(AppTheme.FONT_BODY_BOLD);
+            lockBox.setForeground(AppTheme.TEXT_PRIMARY);
+            lockBox.setOpaque(false);
+            lockBox.setAlignmentX(Component.LEFT_ALIGNMENT);
+        }
+
+        final JCheckBox finalLockBox = lockBox;
+        ConfirmActionDialog dialog = new ConfirmActionDialog(
+                owner,
+                title,
+                heading,
+                desc,
+                summaryUser,
+                initialActionText,
+                initialAccent,
+                () -> resolveHandler.execute(finalLockBox != null && finalLockBox.isSelected()),
+                onSuccess,
+                finalLockBox
+        );
+
+        if (finalLockBox != null) {
+            finalLockBox.addActionListener(e -> {
+                boolean willLock = finalLockBox.isSelected();
+                String nextText = willLock ? "Khóa TK & Đã xử lý" : "Đánh dấu Đã xử lý";
+                Color nextAccent = willLock ? AppTheme.DANGER : AppTheme.PRIMARY;
+                dialog.confirmButtonText = nextText;
+                if (!dialog.requestInProgress && dialog.confirmButton != null) {
+                    dialog.confirmButton.setText(nextText);
+                    dialog.confirmButton.setBackground(nextAccent);
+                }
+            });
+        }
+        return dialog;
+    }
+
     private JPanel createHeader(String headingText, Color accentColor) {
         JPanel header = new JPanel(new BorderLayout());
         header.setBackground(AppTheme.SURFACE_CARD);
@@ -292,11 +401,13 @@ public class ConfirmActionDialog extends JDialog {
         nameLabel.setForeground(AppTheme.TEXT_PRIMARY);
         nameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel metaLabel = new JLabel(
-                "Email: " + user.getEmail()
+        String emailOrContext = user.getEmail() != null ? user.getEmail() : "";
+        String metaText = emailOrContext.startsWith("Báo cáo #")
+                ? emailOrContext + "  •  TK: " + user.getAccountStatusLabel()
+                : "Email: " + emailOrContext
                         + "  •  TK: " + user.getAccountStatusLabel()
-                        + "  •  Phiên: " + user.getPresenceStatusLabel()
-        );
+                        + "  •  Phiên: " + user.getPresenceStatusLabel();
+        JLabel metaLabel = new JLabel(metaText);
         metaLabel.setFont(AppTheme.FONT_CAPTION);
         metaLabel.setForeground(AppTheme.TEXT_SECONDARY);
         metaLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -319,6 +430,10 @@ public class ConfirmActionDialog extends JDialog {
         body.add(userSummaryCard);
         body.add(Box.createVerticalStrut(AppTheme.SPACING_MD));
         body.add(descLabel);
+        if (optionalCheckBox != null) {
+            body.add(Box.createVerticalStrut(AppTheme.SPACING_SM + 4));
+            body.add(optionalCheckBox);
+        }
         body.add(Box.createVerticalStrut(AppTheme.SPACING_SM));
         body.add(statusLabel);
         return body;
@@ -378,6 +493,9 @@ public class ConfirmActionDialog extends JDialog {
         requestInProgress = true;
         cancelButton.setEnabled(false);
         confirmButton.setEnabled(false);
+        if (optionalCheckBox != null) {
+            optionalCheckBox.setEnabled(false);
+        }
         confirmButton.setText("Đang xử lý...");
         showInlineStatus("Đang gửi yêu cầu đến máy chủ TCP...", AppTheme.TEXT_SECONDARY);
 
@@ -405,7 +523,7 @@ public class ConfirmActionDialog extends JDialog {
                 } catch (ExecutionException ex) {
                     Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
                     String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
-                            ? "Không thể thực hiện thao tác xóa trên máy chủ."
+                            ? "Không thể thực hiện thao tác trên máy chủ."
                             : cause.getMessage();
                     restoreControlsAfterError(msg);
                 }
@@ -416,6 +534,9 @@ public class ConfirmActionDialog extends JDialog {
     private void restoreControlsAfterError(String message) {
         cancelButton.setEnabled(true);
         confirmButton.setEnabled(true);
+        if (optionalCheckBox != null) {
+            optionalCheckBox.setEnabled(true);
+        }
         confirmButton.setText(confirmButtonText);
         showInlineStatus(message, AppTheme.DANGER);
     }

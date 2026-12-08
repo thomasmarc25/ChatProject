@@ -246,6 +246,26 @@ public class SpamReportRepository {
     }
 
     /**
+     * Marks a {@code spam_reports} row as {@code RESOLVED} with the acting administrator's ID
+     * and PostgreSQL server timestamp {@code GREATEST(created_at, now())}, satisfying
+     * {@code chk_spam_reports_resolution_consistency}.
+     */
+    public boolean markSpamReportResolved(long reportId, long resolvedByAdminId) {
+        int updated = jdbcTemplate.update(
+                """
+                UPDATE spam_reports
+                SET status = 'RESOLVED',
+                    resolved_by = ?,
+                    resolved_at = GREATEST(created_at, now())
+                WHERE id = ?
+                """,
+                resolvedByAdminId,
+                reportId
+        );
+        return updated > 0;
+    }
+
+    /**
      * System-wide counts across all persisted {@code spam_reports} for the Admin summary cards.
      */
     public AdminSpamReportSummaryRow fetchAdminSpamReportSummary() {

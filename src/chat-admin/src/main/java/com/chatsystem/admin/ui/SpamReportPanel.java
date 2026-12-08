@@ -113,6 +113,7 @@ public class SpamReportPanel extends JPanel {
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
     private boolean resettingControls = false;
+    private String lastActionBannerMessage = "";
 
     public SpamReportPanel(MockUserRepository userRepository) {
         this(userRepository, null);
@@ -207,6 +208,36 @@ public class SpamReportPanel extends JPanel {
             resettingControls = false;
         }
         applyFiltersAndSort();
+    }
+
+    public ConfirmActionDialog createResolveDialogForRecord(SpamReportRecord report) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        return ConfirmActionDialog.createLiveSpamReportResolveDialog(
+                owner,
+                report,
+                lockReportedAccount -> {
+                    String lockAction;
+                    if (report.isReportedUserLocked()) {
+                        lockAction = "UNLOCK";
+                    } else {
+                        lockAction = lockReportedAccount ? "LOCK" : "NONE";
+                    }
+                    DirectMessageTcpClient.ResolvedSpamReportPayload res =
+                            tcpClient.resolveAdminSpamReport(report.getId(), lockAction);
+                    return res.message();
+                },
+                successMessage -> {
+                    lastActionBannerMessage = successMessage != null ? successMessage : "";
+                    if (validationBanner != null) {
+                        validationBanner.setVisible(false);
+                    }
+                    refreshFromServer();
+                }
+        );
+    }
+
+    public String getLastActionBannerMessage() {
+        return lastActionBannerMessage;
     }
 
     public SpamReportDetailDialog createDetailDialogForRecord(SpamReportRecord record) {
@@ -1006,18 +1037,12 @@ public class SpamReportPanel extends JPanel {
     }
 
     private void openLockConfirmForReport(SpamReportRecord report) {
-        Window owner = SwingUtilities.getWindowAncestor(this);
         if (liveMode) {
-            JOptionPane.showMessageDialog(
-                    owner,
-                    "Chức năng khóa tài khoản và đánh dấu xử lý trực tiếp từ màn hình Báo cáo spam\n"
-                            + "sẽ được kết nối ở bước tiếp theo. Hiện tại bạn có thể khóa/mở khóa tài khoản @"
-                            + report.getReportedUsername() + " trong mục \"Quản lý người dùng\".",
-                    "Chưa kích hoạt xử lý báo cáo spam",
-                    JOptionPane.INFORMATION_MESSAGE
-            );
+            ConfirmActionDialog dialog = createResolveDialogForRecord(report);
+            dialog.setVisible(true);
             return;
         }
+        Window owner = SwingUtilities.getWindowAncestor(this);
         User reportedUser = userRepository.findUserById(report.getReportedUserId()).orElse(null);
         if (reportedUser == null) {
             return;
