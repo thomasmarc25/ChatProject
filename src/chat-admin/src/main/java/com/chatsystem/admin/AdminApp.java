@@ -43,9 +43,7 @@ public final class AdminApp {
         }
 
         final boolean openPreview = previewMode;
-        final DirectMessageTcpClient client = (host != null || port > 0)
-                ? new DirectMessageTcpClient(host, port)
-                : DirectMessageTcpClient.fromEnvironment();
+        final DirectMessageTcpClient client = DirectMessageTcpClient.forEndpoint(host, port);
 
         SwingUtilities.invokeLater(() -> {
             AppTheme.setupLookAndFeel();

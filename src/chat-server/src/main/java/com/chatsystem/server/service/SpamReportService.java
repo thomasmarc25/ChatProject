@@ -422,4 +422,15 @@ public class SpamReportService {
             default -> "TIME_DESC";
         };
     }
+
+    /**
+     * Compatibility entry point for {@code REPORT_SPAM} TCP requests: persists a spam report
+     * by delegating to {@link #submitReport(long, String, Long, Long, String, String)} and
+     * returning the inserted report ID.
+     */
+    @Transactional
+    public long report(long reporter, String username, long messageId, String rawReason) {
+        Long dmId = messageId > 0 ? messageId : null;
+        return submitReport(reporter, username, null, dmId, rawReason, null).id();
+    }
 }

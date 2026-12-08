@@ -274,6 +274,7 @@ public class UserAccountRepository {
                 FROM users
                 WHERE LOWER(username) = LOWER(?)
                   AND deleted_at IS NULL
+                FOR SHARE
                 """,
                 UserAccountRepository::mapAuthUser,
                 username

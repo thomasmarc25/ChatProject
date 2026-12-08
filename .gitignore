@@ -3,3 +3,7 @@
 .idea/
 .vscode/
 .tools/
+
+release/*.jar
+release/chatproject.properties
+release/ChatProject-version2-local.zip

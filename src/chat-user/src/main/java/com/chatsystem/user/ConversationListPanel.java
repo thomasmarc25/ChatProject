@@ -67,7 +67,7 @@ final class ConversationListPanel extends JPanel {
                             ? ChatData.CONVERSATIONS
                             : initialConversations
             );
-            this.groupConversations = List.of();
+            this.groupConversations = new ArrayList<>();
         }
         this.onSelect = onSelect;
         setBackground(Ui.BG);
@@ -397,6 +397,67 @@ final class ConversationListPanel extends JPanel {
         return created;
     }
 
+    void addConversations(List<ChatData.Conversation> added) {
+        boolean changed = false;
+        for (var conversation : added) {
+            int index = -1;
+            for (int i = 0; i < conversations.size(); i++) {
+                if (conversations.get(i).username().equalsIgnoreCase(conversation.username())) {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0) {
+                conversations.add(conversation);
+                changed = true;
+            } else if (!conversation.group()) {
+                ChatData.Conversation prior = conversations.get(index);
+                if (prior.online() != conversation.online() || !prior.name().equals(conversation.name())) {
+                    conversations.set(index, new ChatData.Conversation(conversation.username(), conversation.name(),
+                            conversation.initials(), conversation.color(), prior.preview(), prior.time(),
+                            conversation.online(), false, false, List.of()));
+                    changed = true;
+                }
+            }
+        }
+        if (changed) filter();
+    }
+
+    void replaceGroups(List<ChatData.Conversation> updated) {
+        List<ChatData.Conversation> nextGroups = updated == null ? List.of() : updated;
+        if (authenticatedDirectMode) {
+            if (groupConversations.equals(nextGroups)
+                    && conversations.stream().filter(ChatData.Conversation::group).toList().equals(nextGroups)) {
+                return;
+            }
+            groupConversations.clear();
+            groupConversations.addAll(nextGroups);
+        } else if (conversations.stream().filter(ChatData.Conversation::group).toList().equals(nextGroups)) {
+            return;
+        }
+        conversations.removeIf(ChatData.Conversation::group);
+        conversations.addAll(nextGroups);
+        filter(false);
+    }
+
+    private void filter() {
+        filter(false);
+    }
+
+    void open(ChatData.Conversation conversation) {
+        addConversations(List.of(conversation));
+        groupsOnly = false;
+        search.setText("");
+        filter();
+        for (int row = 0; row < model.size(); row++) {
+            if (model.get(row).username().equalsIgnoreCase(conversation.username())) {
+                list.setSelectedIndex(row);
+                list.ensureIndexIsVisible(row);
+                return;
+            }
+        }
+    }
+
     void groupsOnly(boolean value) {
         if (groupsOnly == value && !loading) {
             return;
@@ -589,7 +650,8 @@ final class ConversationListPanel extends JPanel {
             setBackground(selected ? Ui.SOFT_BLUE : Color.WHITE);
             avatar.setIcon(new AvatarIcon(value.initials(), value.color(), 44));
             name.setText(value.name()); preview.setText(value.preview()); time.setText(value.time());
-            status.setText(value.online() ? "● Online" : "● Offline");
+            status.setText(value.group() ? (value.encrypted() ? "E2EE" : "")
+                    : value.online() ? "● Online" : "● Offline");
             status.setForeground(value.online() ? Ui.SUCCESS : Ui.MUTED);
             return this;
         }

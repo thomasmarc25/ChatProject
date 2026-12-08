@@ -31,7 +31,7 @@ import java.util.stream.Collectors;
  * app-open events, direct-message events, and group-message events aligned 1:1 with
  * {@code script/02_seed.sql} and {@code script/03_admin_queries.sql}.
  */
-public class MockUserRepository {
+public class MockUserRepository implements AdminRepository {
 
     private record FriendshipEdge(long userLowId, long userHighId, LocalDate createdAt) {
     }
@@ -452,6 +452,18 @@ public class MockUserRepository {
             String gender,
             String email
     ) {
+        return addUser(username, fullName, address, dateOfBirth, gender, email, "");
+    }
+
+    public User addUser(
+            String username,
+            String fullName,
+            String address,
+            LocalDate dateOfBirth,
+            String gender,
+            String email,
+            String password
+    ) {
         long newId = nextUserId++;
         LocalDate today = LocalDate.now();
         User created = new User(
@@ -494,12 +506,14 @@ public class MockUserRepository {
     }
 
     public void toggleLockUser(long userId) {
-        boolean newLockedState = false;
+        findUserById(userId).ifPresent(existing -> setLocked(userId, !existing.isLocked()));
+    }
+
+    public void setLocked(long userId, boolean newLockedState) {
         boolean found = false;
         for (int i = 0; i < users.size(); i++) {
             User existing = users.get(i);
             if (existing.getId() == userId) {
-                newLockedState = !existing.isLocked();
                 users.set(i, existing.withLocked(newLockedState));
                 found = true;
                 break;
@@ -512,13 +526,22 @@ public class MockUserRepository {
     }
 
     public void toggleLockReportedUserFromSpamReport(long reportId) {
+        for (SpamReportRecord report : spamReports) {
+            if (report.getId() == reportId) {
+                findUserById(report.getReportedUserId())
+                        .ifPresent(user -> setReportedUserLocked(reportId, !user.isLocked()));
+                return;
+            }
+        }
+    }
+
+    public void setReportedUserLocked(long reportId, boolean newLockState) {
         for (int i = 0; i < spamReports.size(); i++) {
             SpamReportRecord report = spamReports.get(i);
             if (report.getId() == reportId) {
                 long targetUserId = report.getReportedUserId();
                 Optional<User> userOpt = findUserById(targetUserId);
                 if (userOpt.isPresent()) {
-                    boolean newLockState = !userOpt.get().isLocked();
                     for (int uIdx = 0; uIdx < users.size(); uIdx++) {
                         if (users.get(uIdx).getId() == targetUserId) {
                             users.set(uIdx, users.get(uIdx).withLocked(newLockState));
@@ -548,6 +571,11 @@ public class MockUserRepository {
                 spamReports.set(i, r.withResolutionAndLockState(locked, newStatus, resolvedBy, resolvedTime));
             }
         }
+    }
+
+    @Override
+    public void setPassword(long id, String password) {
+        // The preview has no accounts that can authenticate.
     }
 
     public void deleteUser(long userId) {

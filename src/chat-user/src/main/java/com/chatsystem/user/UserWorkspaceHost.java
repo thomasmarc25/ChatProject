@@ -30,7 +30,8 @@ public final class UserWorkspaceHost extends JPanel {
     private final DirectMessageTcpClient tcpClient;
     private final ChatPanel chat;
     private final PeoplePanel friends;
-    private final PeoplePanel requests;
+    private final PeoplePanel previewRequests;
+    private final FriendRequestsPanel liveRequests;
     private final PeoplePanel people;
     private final AccountPanel account;
     private final Consumer<String> onNavigationChanged;
@@ -57,9 +58,14 @@ public final class UserWorkspaceHost extends JPanel {
         this.onNavigationChanged = onNavigationChanged;
 
         this.chat = new ChatPanel(session, this.tcpClient);
-        this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog);
-        this.requests = new PeoplePanel("Yêu cầu kết bạn", this::openChatForTarget, chat::openCreateGroupDialog);
-        this.people = new PeoplePanel("Tìm người", this::openChatForTarget, chat::openCreateGroupDialog);
+        var personalClient = this.tcpClient.isAuthenticated() ? this.tcpClient : null;
+        this.friends = new PeoplePanel("Bạn bè", this::openChatForTarget, chat::openCreateGroupDialog, personalClient);
+        this.previewRequests = personalClient == null
+                ? new PeoplePanel("Yêu cầu kết bạn", this::openChatForTarget, chat::openCreateGroupDialog) : null;
+        this.liveRequests = personalClient == null
+                ? null : new FriendRequestsPanel(new FriendRequestService(personalClient), session.username());
+        this.people = new PeoplePanel("Tìm người", this::openChatForTarget, chat::openCreateGroupDialog, personalClient);
+        this.chat.setOnGroupOpened(() -> openChatPage());
         this.account = new AccountPanel(
                 session,
                 signedInSettingsOnly,
@@ -70,7 +76,7 @@ public final class UserWorkspaceHost extends JPanel {
 
         add(chat, CARD_MESSAGES);
         add(friends, CARD_FRIENDS);
-        add(requests, CARD_REQUESTS);
+        add(liveRequests == null ? previewRequests : liveRequests, CARD_REQUESTS);
         add(people, CARD_PEOPLE);
         add(account, CARD_ACCOUNT);
     }
@@ -94,6 +100,7 @@ public final class UserWorkspaceHost extends JPanel {
             chat.showGroups();
         } else if (PAGE_SEARCH.equals(pageName) || CARD_PEOPLE.equals(pageName)) {
             cards.show(this, CARD_PEOPLE);
+            people.refreshFriends();
         } else if (PAGE_SETTINGS.equals(pageName) || CARD_ACCOUNT.equals(pageName)) {
             cards.show(this, CARD_ACCOUNT);
             if (tcpClient.isAuthenticated()) {
@@ -101,8 +108,10 @@ public final class UserWorkspaceHost extends JPanel {
             }
         } else if (PAGE_FRIENDS.equals(pageName)) {
             cards.show(this, CARD_FRIENDS);
+            friends.refreshFriends();
         } else if (PAGE_REQUESTS.equals(pageName)) {
             cards.show(this, CARD_REQUESTS);
+            if (liveRequests != null) liveRequests.refresh();
         } else {
             cards.show(this, CARD_MESSAGES);
             chat.conversationList.groupsOnly(false);
@@ -125,6 +134,13 @@ public final class UserWorkspaceHost extends JPanel {
 
     private void openChatForTarget(String target) {
         openPrivateConversation(target);
+    }
+
+    private void openChatPage() {
+        cards.show(this, CARD_MESSAGES);
+        if (onNavigationChanged != null) {
+            onNavigationChanged.accept(PAGE_MESSAGES);
+        }
     }
 
     // --- Public inspection & verification helpers (no UI duplication) ---
@@ -221,7 +237,7 @@ public final class UserWorkspaceHost extends JPanel {
     }
 
     public JTable getRequestsTable() {
-        return requests.table;
+        return liveRequests == null ? previewRequests.table : liveRequests.table;
     }
 
     public JTable getPeopleTable() {

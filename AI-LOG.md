@@ -2907,6 +2907,71 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `forgot_password_mail_fail.png`, `forgot_password_success.png`, and `forgot_password_dialog.png` (refined label wrap width to `330px` and dialog size to `680x420` after initial visual inspection).
    - **Pending Student Checks:** Manual Windows test with Trọng's own runtime SMTP configuration (`CHAT_SMTP_*`) to confirm a real email arrives in an actual test mailbox / personal inbox.
 
+---
+
+## Version 2 — Phúc's User features
+
+1. **AI tool and platform:** OpenAI Codex desktop on Windows. Exact model variant unavailable.
+2. **Session observed:** 2026-12-03 16:13:54 UTC+07:00 (Asia/Bangkok).
+3. **Observed prompt:** The full request is recorded in [the task prompt](ai_prompts/version2-phuc.md).
+4. **Purpose:** Build and verify User 6–9, 11d–h, and 12a–g against the shared Swing, TCP, and PostgreSQL architecture.
+5. **AI contributions:** See the completion record below.
+6. **Student review and independent work:** STUDENT TO COMPLETE.
+7. **Evidence:** Full chat export pending student capture.
+8. **Verification:** See the completion record below.
+
+### Completion record
+
+- Added authenticated TCP sessions, heartbeat presence, PostgreSQL-backed search,
+  friend invitation/response, unfriend and directional blocking. Removed the
+  standalone Swing application's JDBC connection and PostgreSQL dependency.
+- Implemented server-side private history search and per-viewer hiding, exact-ID
+  Swing context navigation, background LLM requests, and editable suggestions.
+- Implemented group CRUD within the shared membership and role rules. Added
+  client-side AES-GCM encryption and RSA-OAEP envelopes, server-validated rotation
+  and a password-protected local key. The migration adds request IDs to existing
+  tables for safe retries. Updated the demo guide and repeatable verification
+  harnesses.
+- Built all modules with Eclipse Temurin 21.0.13.1, Maven 3.10.1 and PostgreSQL
+  17.12. `mvn -f src/chat-server/pom.xml clean verify`,
+  `mvn -f src/chat-user/pom.xml clean install` and
+  `mvn -f src/chat-admin/pom.xml clean verify` passed. Compiled the Swing harness
+  with `javac --release 21`. `PreviewCapture` rendered 17 windows and passed
+  its Version 1 filter and navigation assertions.
+- Used a separate PostgreSQL instance on loopback port 55461 and fresh seeded
+  databases for independent tests. Applied and reapplied
+  `05_version2_client_requests.sql`. Both `04_verify.sql` and
+  `verify_person1.sql` passed on fresh seed data. An initial SQL suite invocation
+  used a database already changed by the social test and was rerun on a fresh
+  seed. The SQL suite confirmed all original seed row counts.
+- `python script/verify-v2.py --port 19096 --llm unset` passed real TCP tests
+  for session enforcement, impersonation rejection, presence, opposite-direction
+  invitations, acceptance, rejection, removal and block, offline delivery
+  and duplicate prevention, global search, access-scoped history and group roles.
+- `java ... com.chatsystem.user.VerifyV2Swing 19107` passed Swing login, W08,
+  W09, offline private delivery, duplicate-text search, global result navigation,
+  selected-message hiding and reopening, group creation from online friends,
+  rename, add, promote, remove and encrypted receipt after reopening. The first
+  Swing run exposed a routing defect when a group was created from Friends. After
+  the route was fixed, the test verified that the new group opened on screen.
+- `VerifyV2Swing 19107 5` passed the targeted encrypted-rejoin and stale-key-plan
+  checks and exercised the People Search invitation, chat and block actions.
+  `VerifyV2Swing 19107 --clear-history` verified the clear-history menu action
+  against the persisted sender and recipient views. SQL verified that both test
+  encrypted messages had NULL content, nonempty ciphertext, 12-byte nonces and
+  distinct key versions. The removed account had no version 2 envelope, and the
+  promoted role was present in `group_members`.
+- The LLM HTTP fixture validated request data, successful responses, HTTP 429 and
+  a provider timeout. Swing verified that only the selected draft text was used
+  and that an edited response replaced that selection. `python script/verify-v2.py
+  --port 19108 --only-llm --llm real` received an actual model-generated
+  response via local llama.cpp b12942 and SmolLM2-135M-Instruct Q4_K_M.
+  No cloud credentials were used.
+- The teammate-owned final account/presence/conversation contract and Admin 3
+  live UI were unavailable at the fetched head. The standalone demo used the
+  existing password format, a TCP heartbeat, and the direct-message pair. Group
+  records and roles were verified against the shared SQL tables. Student review
+  and independent contributions are pending.
 
 ---
 
@@ -3960,3 +4025,48 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_activity_chart_2026.png` and `admin_activity_chart_2024_empty.png`; noticed minor ellipsis on the subtitle and Query 10 callout banner at 1280px and tightened both labels cleanly before final `chat-admin` rebuild.
    - **Pending Student Checks:** Manual Windows test of `Biểu đồ hoạt động` (2026 vs 2024 empty year + opening User app twice as the same account in one month and confirming Month 12 increments by +1 rather than +2).
+
+---
+
+## Final project integration and verification
+
+1. **AI tool and platform:** OpenAI Codex desktop on Windows. Exact model variant unavailable.
+2. **Session observed:** 2026-12-06T20:39:43+07:00 (Asia/Bangkok), before source changes.
+3. **Observed prompt:** [Full user task captured in this session](ai_prompts/final-integration.md).
+4. **Purpose:** Preserve both histories and deliver the authenticated Swing, TCP and PostgreSQL system.
+5. **AI contributions:** Recorded in the completion record below.
+6. **Independent student work:** STUDENT TO COMPLETE.
+7. **Evidence:** Chat export and student review pending.
+8. **Verification:** Recorded in the completion record below.
+
+### Completion record
+
+- Integrated `origin/main` at `b3ffe0a2f6dcb4981a7e60eaa79ef5c8f762d0a1`
+  into local `Phúc`. The two-parent merge is `3b180f5`. Preserved both AI logs,
+  replaced the duplicate session registry and connected account, social,
+  private-message and group commands to one authenticated TCP identity.
+- After the user explicitly approved first contact before friendship, enabled direct messaging to active, unblocked accounts from People Search. Two-way block enforcement remains in the server.
+- Implemented Admin account management, live queries for all nine Admin
+  screens, spam reporting and review, session revocation, direct-message
+  notification and private group key rewrapping on password change. Connected
+  both desktops' normal personal navigation to the signed-in client.
+- Added runnable release JAR packaging, shared runtime configuration, TCP and
+  Swing regression scripts, and [the final verification matrix](docs/final-project-verification.md).
+  The release and isolated test credentials were supplied by runtime settings.
+- The first full suite on the host-default JDK 25 failed due to Mockito's
+  Byte Buddy version. A JDK 25 diagnostic run with
+  `-Dnet.bytebuddy.experimental=true` passed, then the final builds ran under
+  Temurin 21.0.13.1. All 20 Spring tests passed on JDK 21.
+- An initial repeated clear-history check reused data already cleared by the
+  full Swing run. Reran the intended scenario on fresh seed data. The final
+  Swing harness also learned to account for incoming sender prefixes and
+  renderer model types. Running screenshots exposed stale Admin group and
+  friend summary cards. Updated those cards and verified them in the live UI.
+- Final runtime verification included loopback SMTP success and rollback on
+  rejection, LLM HTTP fixture success/429/timeout, a real local llama.cpp
+  model response, TCP access control, and PostgreSQL key version and ciphertext
+  checks. The exact commands and evidence are in the verification matrix.
+- **Student review and independent work:** STUDENT TO COMPLETE.
+- **Evidence:** [Final test matrix](docs/final-project-verification.md).
+  Running Swing captures are in [screenshots/version2-final](screenshots/version2-final/).
+  Chat export and the student self-assessment remain pending.

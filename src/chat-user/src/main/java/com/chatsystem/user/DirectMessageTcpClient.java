@@ -12,15 +12,21 @@ import java.io.OutputStreamWriter;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.security.GeneralSecurityException;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,7 +37,7 @@ import java.util.function.Consumer;
  * Carries an opaque server-issued {@code sessionToken} after real login; unauthenticated
  * preview/demo instances carry {@code null} and cannot invoke protected server operations.
  */
-public final class DirectMessageTcpClient {
+public final class DirectMessageTcpClient implements AutoCloseable {
 
     public static final String DEFAULT_HOST = "127.0.0.1";
     public static final int DEFAULT_PORT = 9090;
@@ -354,6 +360,10 @@ public final class DirectMessageTcpClient {
     private final String launchId;
     private volatile String sessionToken;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private GroupChatClient groups;
+    private PresenceConnection standalonePresence;
+
+    record Login(UserSessionProfile profile, DirectMessageTcpClient client) {}
 
     public DirectMessageTcpClient(String host, int port) {
         this(host, port, null, AppLaunchContext.currentLaunchId());
@@ -371,23 +381,42 @@ public final class DirectMessageTcpClient {
     }
 
     public static DirectMessageTcpClient fromEnvironment() {
-        String host = System.getProperty("chatsystem.server.host");
+        return forEndpoint(null, -1);
+    }
+
+    public static DirectMessageTcpClient forEndpoint(String host, int port) {
+        if (host != null && !host.isBlank() && port > 0) return new DirectMessageTcpClient(host, port);
+        Properties configuration = new Properties();
+        Path file = Path.of(System.getProperty("chatsystem.config", "chatproject.properties"));
+        if (Files.exists(file)) {
+            try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                configuration.load(reader);
+            } catch (IOException ex) {
+                throw new IllegalStateException("Không thể đọc tệp cấu hình ChatSystem.", ex);
+            }
+        }
         if (host == null || host.isBlank()) {
-            host = System.getenv("CHAT_SERVER_HOST");
+            host = setting("chatsystem.server.host", "CHAT_SERVER_HOST", "CHAT_TCP_HOST", configuration, DEFAULT_HOST);
         }
-        String portRaw = System.getProperty("chatsystem.server.port");
-        if (portRaw == null || portRaw.isBlank()) {
-            portRaw = System.getenv("CHAT_SERVER_PORT");
-        }
-        int port = DEFAULT_PORT;
-        if (portRaw != null && !portRaw.isBlank()) {
+        if (port <= 0) {
+            String raw = setting("chatsystem.server.port", "CHAT_SERVER_PORT", "CHAT_TCP_PORT",
+                    configuration, Integer.toString(DEFAULT_PORT));
             try {
-                port = Integer.parseInt(portRaw.strip());
-            } catch (NumberFormatException ignored) {
-                port = DEFAULT_PORT;
+                port = Integer.parseInt(raw.strip());
+                if (port < 1 || port > 65535) throw new NumberFormatException();
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException("Cổng TCP trong tệp cấu hình không hợp lệ.", ex);
             }
         }
         return new DirectMessageTcpClient(host, port);
+    }
+
+    private static String setting(String property, String override, String shared, Properties config, String fallback) {
+        for (String value : new String[]{System.getProperty(property), System.getenv(override),
+                System.getenv(shared), config.getProperty(shared)}) {
+            if (value != null && !value.isBlank()) return value.strip();
+        }
+        return fallback;
     }
 
     public DirectMessageTcpClient withSessionToken(String token) {
@@ -1044,7 +1073,7 @@ public final class DirectMessageTcpClient {
 
     /**
      * Queries live server-side online presence for the given usernames (normalized lowercase keys).
-     * Pass {@code null} or an empty collection to retrieve all currently online usernames.
+     * Pass {@code null} or an empty collection to retrieve accepted friends' presence.
      * Intended for coordination with the Friends list UI.
      */
     public Map<String, Boolean> fetchPresence(Collection<String> usernames) throws IOException {
@@ -1197,10 +1226,23 @@ public final class DirectMessageTcpClient {
         req.put("newPassword", newPassword);
         req.put("confirmNewPassword", confirmNewPassword);
 
-        JsonNode resp = sendJsonRequest(req);
-        if (!resp.path("ok").asBoolean(false)) {
-            String err = resp.path("error").asText("Không thể đổi mật khẩu.");
-            throw new IOException(err);
+        GroupCrypto.PasswordChange change = () -> {
+            JsonNode resp = sendJsonRequest(req);
+            if (!resp.path("ok").asBoolean(false)) {
+                throw new IOException(resp.path("error").asText("Không thể đổi mật khẩu."));
+            }
+        };
+        if (groups == null) {
+            change.send();
+        } else {
+            char[] current = currentPassword.toCharArray();
+            char[] next = newPassword.toCharArray();
+            try {
+                groups.changePassword(current, next, change);
+            } finally {
+                Arrays.fill(current, '\0');
+                Arrays.fill(next, '\0');
+            }
         }
     }
 
@@ -1221,20 +1263,59 @@ public final class DirectMessageTcpClient {
         return resp.path("message").asText("Đã tạo mật khẩu mới và gửi đến địa chỉ email đã đăng ký.");
     }
 
-    public DirectMessagePayload sendDirectMessage(String senderUsername, String receiverUsername, String content)
-            throws IOException {
-        Map<String, Object> req = new LinkedHashMap<>();
-        req.put("type", "SEND_DIRECT_MESSAGE");
-        attachSessionToken(req);
-        req.put("senderUsername", senderUsername);
-        req.put("receiverUsername", receiverUsername);
-        req.put("content", content);
-
-        JsonNode resp = sendJsonRequest(req);
-        if (!resp.path("ok").asBoolean(false)) {
-            String err = resp.path("error").asText("Máy chủ từ chối lưu tin nhắn.");
-            throw new IOException(err);
+    DirectMessageTcpClient prepareWorkspace(AuthenticatedAccountPayload payload, char[] password) {
+        DirectMessageTcpClient client = withSessionToken(payload.sessionToken());
+        client.groups = new GroupChatClient(client, payload.id());
+        try {
+            client.groups.register(payload.username(), password);
+        } catch (IOException | GeneralSecurityException ex) {
+            // Plain chat remains available when the local encrypted key cannot be unlocked.
         }
+        return client;
+    }
+
+    Login login(String username, char[] password) throws IOException {
+        AuthenticatedAccountPayload payload = login(username, new String(password));
+        DirectMessageTcpClient client = prepareWorkspace(payload, password);
+        client.standalonePresence = client.openPresenceChannel();
+        return new Login(UserSessionProfile.fromAuthenticatedPayload(payload), client);
+    }
+
+    GroupChatClient groups() {
+        return groups;
+    }
+
+    @Override
+    public void close() {
+        if (standalonePresence != null) standalonePresence.close();
+        try {
+            logout();
+        } catch (IOException ignored) {
+            // The presence connection also releases its session on disconnect.
+        }
+    }
+
+    public JsonNode request(String type, Map<String, ?> fields) throws IOException {
+        if (!isAuthenticated()) throw new IOException("Vui lòng đăng nhập lại để kết nối máy chủ.");
+        Map<String, Object> payload = new LinkedHashMap<>(fields);
+        payload.put("type", type);
+        attachSessionToken(payload);
+        int timeout = switch (type) {
+            case "COMPOSE_SUGGESTION" -> 24_000;
+            case "WAIT_DIRECT_ACTIVITY" -> 15_000;
+            default -> READ_TIMEOUT_MS;
+        };
+        JsonNode response = sendJsonRequest(payload, timeout);
+        if (!response.path("ok").asBoolean()) {
+            throw new IOException(response.path("error").asText("Máy chủ từ chối yêu cầu."));
+        }
+        return response;
+    }
+
+    public DirectMessagePayload sendDirectMessage(String receiverUsername, String content, UUID requestId)
+            throws IOException {
+        JsonNode resp = request("SEND_DIRECT_MESSAGE", Map.of("receiverUsername", receiverUsername, "content", content,
+                "requestId", requestId.toString()));
         JsonNode msg = resp.path("message");
         if (msg.isMissingNode() || msg.isNull()) {
             throw new IOException("Phản hồi từ máy chủ thiếu thông tin tin nhắn đã lưu.");
@@ -1242,19 +1323,9 @@ public final class DirectMessageTcpClient {
         return parsePayload(msg);
     }
 
-    public List<DirectMessagePayload> fetchDirectMessages(String viewerUsername, String peerUsername)
+    public List<DirectMessagePayload> fetchDirectMessages(String peerUsername)
             throws IOException {
-        Map<String, Object> req = new LinkedHashMap<>();
-        req.put("type", "GET_DIRECT_MESSAGES");
-        attachSessionToken(req);
-        req.put("username", viewerUsername);
-        req.put("peerUsername", peerUsername);
-
-        JsonNode resp = sendJsonRequest(req);
-        if (!resp.path("ok").asBoolean(false)) {
-            String err = resp.path("error").asText("Không thể tải lịch sử trò chuyện từ máy chủ.");
-            throw new IOException(err);
-        }
+        JsonNode resp = request("GET_DIRECT_MESSAGES", Map.of("peerUsername", peerUsername));
         List<DirectMessagePayload> result = new ArrayList<>();
         JsonNode arr = resp.path("messages");
         if (arr.isArray()) {
@@ -1929,7 +2000,7 @@ public final class DirectMessageTcpClient {
         );
     }
 
-    private static DirectMessagePayload parsePayload(JsonNode node) {
+    static DirectMessagePayload parsePayload(JsonNode node) {
         return new DirectMessagePayload(
                 node.path("id").asLong(),
                 node.path("senderUsername").asText(""),
