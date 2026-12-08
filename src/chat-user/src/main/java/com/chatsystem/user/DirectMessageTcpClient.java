@@ -1379,6 +1379,127 @@ public final class DirectMessageTcpClient {
         );
     }
 
+    public record AdminSpamReportItemPayload(
+            long reportId,
+            String createdAtVn,
+            long reporterUserId,
+            String reporterUsername,
+            String reporterFullName,
+            long reportedUserId,
+            String reportedUsername,
+            String reportedFullName,
+            boolean reportedUserLocked,
+            boolean reportedUserSoftDeleted,
+            Long directMessageId,
+            String messageSentAtVn,
+            String reason,
+            String messageSnapshot,
+            String status,
+            String resolvedByUsername,
+            String resolvedAtVn
+    ) {
+    }
+
+    public record AdminSpamReportListPayload(
+            List<AdminSpamReportItemPayload> reports,
+            int totalMatched,
+            int systemTotalReports,
+            int systemPendingReports,
+            int systemResolvedReports,
+            int systemLockedReportedUsers
+    ) {
+    }
+
+    /**
+     * Admin-only query ({@code ADMIN_LIST_SPAM_REPORTS}) backed by Query 5 in
+     * {@code script/03_admin_queries.sql}.
+     */
+    public AdminSpamReportListPayload fetchAdminSpamReports(
+            String fromDate,
+            String toDate,
+            String reportedUsername,
+            String sortBy
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_LIST_SPAM_REPORTS");
+        attachSessionToken(req);
+        if (fromDate != null && !fromDate.isBlank()) {
+            req.put("fromDate", fromDate.strip());
+        }
+        if (toDate != null && !toDate.isBlank()) {
+            req.put("toDate", toDate.strip());
+        }
+        req.put("reportedUsername", reportedUsername == null ? "" : reportedUsername.strip());
+        req.put("sortBy", (sortBy == null || sortBy.isBlank()) ? "TIME_DESC" : sortBy.strip());
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối tải danh sách báo cáo spam.");
+            throw new IOException(err);
+        }
+        List<AdminSpamReportItemPayload> items = new ArrayList<>();
+        JsonNode array = resp.path("reports");
+        if (array.isArray()) {
+            for (JsonNode item : array) {
+                items.add(parseAdminSpamReportItem(item));
+            }
+        }
+        return new AdminSpamReportListPayload(
+                List.copyOf(items),
+                resp.path("totalMatched").asInt(items.size()),
+                resp.path("systemTotalReports").asInt(items.size()),
+                resp.path("systemPendingReports").asInt(0),
+                resp.path("systemResolvedReports").asInt(0),
+                resp.path("systemLockedReportedUsers").asInt(0)
+        );
+    }
+
+    /**
+     * Admin-only detail lookup ({@code ADMIN_GET_SPAM_REPORT_DETAIL}) for one persisted report.
+     */
+    public AdminSpamReportItemPayload fetchAdminSpamReportDetail(long reportId) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_GET_SPAM_REPORT_DETAIL");
+        attachSessionToken(req);
+        req.put("reportId", reportId);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối tải chi tiết báo cáo spam.");
+            throw new IOException(err);
+        }
+        JsonNode report = resp.path("report");
+        if (report.isMissingNode() || report.isNull()) {
+            throw new IOException("Phản hồi từ máy chủ thiếu thông tin chi tiết báo cáo spam.");
+        }
+        return parseAdminSpamReportItem(report);
+    }
+
+    private static AdminSpamReportItemPayload parseAdminSpamReportItem(JsonNode item) {
+        Long dmId = (item.has("directMessageId") && !item.get("directMessageId").isNull())
+                ? item.get("directMessageId").asLong()
+                : null;
+        return new AdminSpamReportItemPayload(
+                item.path("reportId").asLong(),
+                item.path("createdAtVn").asText(""),
+                item.path("reporterUserId").asLong(),
+                item.path("reporterUsername").asText(""),
+                item.path("reporterFullName").asText(""),
+                item.path("reportedUserId").asLong(),
+                item.path("reportedUsername").asText(""),
+                item.path("reportedFullName").asText(""),
+                item.path("reportedUserLocked").asBoolean(false),
+                item.path("reportedUserSoftDeleted").asBoolean(false),
+                dmId,
+                item.path("messageSentAtVn").isNull() ? null : item.path("messageSentAtVn").asText(null),
+                item.path("reason").asText(""),
+                item.path("messageSnapshot").isNull() ? null : item.path("messageSnapshot").asText(null),
+                item.path("status").asText("PENDING"),
+                item.path("resolvedByUsername").isNull() ? null : item.path("resolvedByUsername").asText(null),
+                item.path("resolvedAtVn").isNull() ? null : item.path("resolvedAtVn").asText(null)
+        );
+    }
+
     private static DirectConversationPayload parseDirectConversation(JsonNode item) {
         return new DirectConversationPayload(
                 item.path("peerUserId").asLong(),

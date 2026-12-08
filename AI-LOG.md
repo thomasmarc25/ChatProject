@@ -3552,3 +3552,53 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `user_spam_report_saved.png` and `preview_p22/12-dialog-spam.png` confirming clean alignment, readable Vietnamese diacritics, and zero text clipping.
    - **Pending Student Checks:** Manual interactive Windows test on Trọng's local PostgreSQL database (User A logs in -> opens 1-to-1 chat with User B -> opens `Báo cáo spam` -> submits -> verifies green confirmation with `#id` and checks `SELECT * FROM spam_reports` in `psql`).
+
+---
+
+## Entry 52 — Connect Admin Spam-Report List and Detail View to PostgreSQL (Prompt 23)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 23 received: `2026-12-08 21:06:02 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (start): `2026-12-08 21:06:15 +07:00`; completion: `2026-12-08 21:21:07 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 23 (2026-12-08 21:06:02 +07:00) — Verbatim:**
+     ```text
+     Connect the Admin spam-report list and detail view to persisted reports. Preserve the existing date and reported-username filters and sorting. Verify that the report submitted in Prompt 22 appears with the correct reporter, reported user and time.
+     ```
+4. **Purpose:**
+   - Connect the existing Admin Spam Reports screen (`SpamReportPanel` and `SpamReportDetailDialog`) to real PostgreSQL `spam_reports` records via Admin-only TCP operations (`ADMIN_LIST_SPAM_REPORTS` and `ADMIN_GET_SPAM_REPORT_DETAIL`) reusing Query 5 from `script/03_admin_queries.sql`, preserving date-range filtering, reported-username filtering, sorting (`TIME_DESC`, `TIME_ASC`, `USERNAME_ASC`, `USERNAME_DESC`), summary cards, and full detail inspection, and verifying end-to-end that a report submitted via Prompt 22 (`SUBMIT_SPAM_REPORT`) from User A about User B appears in Admin with the exact reporter, reported user, and timestamp.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/SpamReportRepository.java`: added `AdminSpamReportRow`, `AdminSpamReportSummaryRow`, `findAdminSpamReports(fromDate, toDate, reportedUsernameFilter, sortBy)` reusing Query 5 from `script/03_admin_queries.sql` (plus `LEFT JOIN direct_messages dm` for `dm.sent_at`), `findAdminSpamReportById(reportId)`, and `fetchAdminSpamReportSummary()` for system-wide summary cards.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/SpamReportService.java`: added `AdminSpamReportItemDto`, `AdminSpamReportListResultDto`, `listAdminSpamReports(rawFromDate, rawToDate, rawReportedUsername, rawSortBy)` with `YYYY-MM-DD` / date-order validation and sort normalization, and `getAdminSpamReportDetail(reportId)`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_LIST_SPAM_REPORTS` -> `ADMIN_LIST_SPAM_REPORTS_RESULT` and `ADMIN_GET_SPAM_REPORT_DETAIL` -> `ADMIN_GET_SPAM_REPORT_DETAIL_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/SpamReportServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpSpamReportTest.java`: added JUnit 5 tests for Admin spam-report listing, date/username filtering, validation, detail lookup (`NOT_FOUND`), and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminSpamReportItemPayload`, `AdminSpamReportListPayload`, `fetchAdminSpamReports(...)`, and `fetchAdminSpamReportDetail(reportId)`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/SpamReportDetailDialog.java`: added `liveMode` constructor overload, handled nullable `direct_message_id`/`message_sent_at`/`message_snapshot`, displayed authentic PostgreSQL footer/snapshot labels in live mode, and shortened the reported-account status line to prevent ellipsis clipping.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/SpamReportPanel.java`: added `SpamReportPanel(MockUserRepository, DirectMessageTcpClient)` loading real `spam_reports` off-EDT via `SwingWorker`, preserving debounced reported-username filtering, date-range filtering & validation banner, sorting (`Mới nhất` / `Cũ nhất` / `Username A–Z` / `Username Z–A`), 4 live summary cards, fresh detail fetch via `ADMIN_GET_SPAM_REPORT_DETAIL`, and honest informational message for the not-yet-wired lock/resolve action in live mode (deferred to Prompt 24).
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `SpamReportPanel` with `this.tcpClient`, exposed `getSpamReportPanel()`, and refreshed it when navigating to `Báo cáo spam`.
+   - **Updated `AI-LOG.md` (`Entry 52`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of submitting a spam report as User A about User B and viewing/filtering/sorting/inspecting it in Admin against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_spam_reports_list.png` and `admin_spam_report_detail.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `13.921 s`, 30 main Java files + 17 test files; 38/38 JUnit tests passed including `SpamReportServiceTest` 2/2 and `TcpSpamReportTest` 2/2)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `4.848 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.390 s`, rebuilt in `7.343 s` after detail status label polish; 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55464` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19112`, real `REGISTER` test accounts `spam_rep_a` & `spam_rep_b`, real Swing `AdminMainFrame` -> `SpamReportPanel` -> `SpamReportDetailDialog`):**
+     - **PASS [Case 0 — Admin Authorization]:** Ordinary `USER` (`spam_rep_a`) denied (`FORBIDDEN`) on both `ADMIN_LIST_SPAM_REPORTS` and `ADMIN_GET_SPAM_REPORT_DETAIL`.
+     - **PASS [Case 1 & Case 2 — Prompt 22 Submission Appears in Admin]:** User B sent persisted DM (`dmId=12`) to User A; User A submitted spam report via Prompt 22 (`SUBMIT_SPAM_REPORT` -> `reportId=6`, `timeVn=08/12/2026 21:20:47`). Admin opened `Báo cáo spam` and saw `6 / 6` persisted reports (5 seeded + 1 Prompt 22) with `reportId=6` at row 0 matching exact reporter (`spam_rep_a`), reported user (`spam_rep_b`), timestamp (`08/12/2026 21:20:47`), reason (`Lừa đảo`), and `PENDING` status.
+     - **PASS [Case 3A–3E — Filters, Date Validation & Sorting]:** Filtering `reportedUsername = "spam_rep_b"` returned strictly `1` row (`#6`); filtering today's Vietnam date isolated `#6`; filtering historical `2026-03-01..2026-04-30` returned `4` seeded rows excluding `#6`; reversed date range triggered the red validation banner; sorting verified across `Cũ nhất` (`TIME_ASC`, `#6` last), `Username A–Z` (`firstAsc=buithanhha`), and `Username Z–A` (`firstDesc=truongducthang`).
+     - **PASS [Case 4 — Live Detail View]:** `ADMIN_GET_SPAM_REPORT_DETAIL` returned fresh detail for `#6` (`dmId=12`, exact `message_snapshot`, exact timestamp `08/12/2026 21:20:47`) and rendered cleanly in `SpamReportDetailDialog` (`liveMode=true`).
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_spam_reports_list.png` and `admin_spam_report_detail.png`; noticed minor ellipsis on `"Trạng thái TK hiện tại: Hoạt động (is_locked = FAL..."` in detail card and shortened it to `"Trạng thái TK: ..."` before final `chat-admin` build.
+   - **Pending Student Checks:** Manual Windows test (submit a report as User A about User B -> log in as `admin` -> open `Báo cáo spam` -> verify the new report, test date/username filters, sorting, and `Chi tiết` dialog).

@@ -576,8 +576,57 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_LIST_USER_FRIENDS" -> handleAdminListUserFriends(root);
             case "ADMIN_LIST_CHAT_GROUPS" -> handleAdminListChatGroups(root);
             case "ADMIN_LIST_GROUP_MEMBERS" -> handleAdminListGroupMembers(root);
+            case "ADMIN_LIST_SPAM_REPORTS" -> handleAdminListSpamReports(root);
+            case "ADMIN_GET_SPAM_REPORT_DETAIL" -> handleAdminGetSpamReportDetail(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminListSpamReports(JsonNode root) {
+        if (spamReportService == null) {
+            return errorResponse("ADMIN_LIST_SPAM_REPORTS_RESULT", "Dịch vụ báo cáo spam chưa được cấu hình trên máy chủ.");
+        }
+        String fromDate = root.has("fromDate") && !root.get("fromDate").isNull()
+                ? root.get("fromDate").asText("")
+                : null;
+        String toDate = root.has("toDate") && !root.get("toDate").isNull()
+                ? root.get("toDate").asText("")
+                : null;
+        String reportedUsername = root.has("reportedUsername") && !root.get("reportedUsername").isNull()
+                ? root.get("reportedUsername").asText("")
+                : "";
+        String sortBy = root.path("sortBy").asText("TIME_DESC");
+
+        SpamReportService.AdminSpamReportListResultDto result = spamReportService.listAdminSpamReports(
+                fromDate,
+                toDate,
+                reportedUsername,
+                sortBy
+        );
+
+        Map<String, Object> resp = okResponse("ADMIN_LIST_SPAM_REPORTS_RESULT");
+        resp.put("reports", result.reports());
+        resp.put("totalMatched", result.totalMatched());
+        resp.put("systemTotalReports", result.systemTotalReports());
+        resp.put("systemPendingReports", result.systemPendingReports());
+        resp.put("systemResolvedReports", result.systemResolvedReports());
+        resp.put("systemLockedReportedUsers", result.systemLockedReportedUsers());
+        return resp;
+    }
+
+    private Map<String, Object> handleAdminGetSpamReportDetail(JsonNode root) {
+        if (spamReportService == null) {
+            return errorResponse("ADMIN_GET_SPAM_REPORT_DETAIL_RESULT", "Dịch vụ báo cáo spam chưa được cấu hình trên máy chủ.");
+        }
+        long reportId = root.path("reportId").asLong(-1L);
+        if (reportId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Thiếu mã báo cáo spam hợp lệ.");
+        }
+        SpamReportService.AdminSpamReportItemDto detail = spamReportService.getAdminSpamReportDetail(reportId);
+
+        Map<String, Object> resp = okResponse("ADMIN_GET_SPAM_REPORT_DETAIL_RESULT");
+        resp.put("report", detail);
+        return resp;
     }
 
     private Map<String, Object> handleAdminListChatGroups(JsonNode root) {

@@ -35,17 +35,32 @@ import java.awt.event.MouseEvent;
  */
 public class SpamReportDetailDialog extends JDialog {
 
+    private final boolean liveMode;
+    private final SpamReportRecord report;
+
     public SpamReportDetailDialog(
             Window owner,
             SpamReportRecord report,
             User reportedUser,
             Runnable onTriggerLockConfirmation
     ) {
+        this(owner, report, reportedUser, onTriggerLockConfirmation, false);
+    }
+
+    public SpamReportDetailDialog(
+            Window owner,
+            SpamReportRecord report,
+            User reportedUser,
+            Runnable onTriggerLockConfirmation,
+            boolean liveMode
+    ) {
         super(
                 owner,
                 "Chi tiết báo cáo spam #" + report.getId() + " — @" + report.getReportedUsername(),
                 ModalityType.APPLICATION_MODAL
         );
+        this.liveMode = liveMode;
+        this.report = report;
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(AppTheme.SURFACE_CARD);
@@ -55,11 +70,23 @@ public class SpamReportDetailDialog extends JDialog {
         root.add(createFooter(report, reportedUser, onTriggerLockConfirmation), BorderLayout.SOUTH);
 
         setContentPane(root);
-        setSize(new Dimension(680, 535));
+        getRootPane().putClientProperty("spamDetail.reportId", report.getId());
+        getRootPane().putClientProperty("spamDetail.reporterUsername", report.getReporterUsername());
+        getRootPane().putClientProperty("spamDetail.reportedUsername", report.getReportedUsername());
+        getRootPane().putClientProperty("spamDetail.createdAt", report.getFormattedCreatedAt());
+        getRootPane().putClientProperty("spamDetail.reason", report.getReason());
+        getRootPane().putClientProperty("spamDetail.snapshot", report.getMessageSnapshot());
+        getRootPane().putClientProperty("spamDetail.liveMode", liveMode);
+
+        setSize(new Dimension(680, 545));
         setMinimumSize(new Dimension(620, 480));
         setResizable(false);
         setLocationRelativeTo(owner);
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+    }
+
+    public SpamReportRecord getReport() {
+        return report;
     }
 
     private JPanel createHeader(SpamReportRecord report) {
@@ -84,9 +111,12 @@ public class SpamReportDetailDialog extends JDialog {
         titleLabel.setForeground(AppTheme.TEXT_PRIMARY);
         titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
+        String dmMeta = report.getDirectMessageId() > 0
+                ? "Mã tin nhắn gốc (direct_message_id): #" + report.getDirectMessageId()
+                : "Mã tin nhắn gốc: Không đính kèm";
         JLabel subLabel = new JLabel(
                 "Thời gian gửi báo cáo: " + report.getFormattedCreatedAt()
-                        + "  •  Mã tin nhắn gốc (direct_message_id): #" + report.getDirectMessageId()
+                        + "  •  " + dmMeta
         );
         subLabel.setFont(AppTheme.FONT_CAPTION);
         subLabel.setForeground(AppTheme.TEXT_SECONDARY);
@@ -140,8 +170,8 @@ public class SpamReportDetailDialog extends JDialog {
 
         boolean currentlyLocked = reportedUser != null ? reportedUser.isLocked() : report.isReportedUserLocked();
         String reportedStatusText = currentlyLocked
-                ? "Trạng thái TK hiện tại: Đã khóa (is_locked = TRUE)"
-                : "Trạng thái TK hiện tại: Hoạt động (is_locked = FALSE)";
+                ? "Trạng thái TK: Đã khóa (is_locked = TRUE)"
+                : "Trạng thái TK: Hoạt động (is_locked = FALSE)";
         JPanel reportedCard = createParticipantBox(
                 "TÀI KHOẢN BỊ BÁO CÁO (REPORTED USER)",
                 report.getReportedFullName() + " (@" + report.getReportedUsername() + ")",
@@ -190,13 +220,20 @@ public class SpamReportDetailDialog extends JDialog {
         JPanel snapshotHeader = new JPanel(new BorderLayout());
         snapshotHeader.setOpaque(false);
 
-        JLabel snapshotTitle = new JLabel("Bản chụp nội dung tin nhắn vi phạm (Synthetic Message Snapshot)");
+        JLabel snapshotTitle = new JLabel(liveMode
+                ? "Bản chụp nội dung tin nhắn vi phạm (spam_reports.message_snapshot)"
+                : "Bản chụp nội dung tin nhắn vi phạm (Synthetic Message Snapshot)");
         snapshotTitle.setFont(AppTheme.FONT_BODY_BOLD);
         snapshotTitle.setForeground(AppTheme.TEXT_PRIMARY);
 
+        String sentAtPart = (report.getMessageSentAt() != null)
+                ? "  •  Gửi lúc: " + report.getFormattedMessageSentAt()
+                : "";
+        String msgPrefix = report.getDirectMessageId() > 0
+                ? "Tin nhắn #" + report.getDirectMessageId()
+                : "Báo cáo không đính kèm mã tin nhắn gốc";
         JLabel snapshotMeta = new JLabel(
-                "Tin nhắn #" + report.getDirectMessageId()
-                        + "  •  Gửi lúc: " + report.getFormattedMessageSentAt()
+                msgPrefix + sentAtPart
                         + "  •  Từ @" + report.getReportedUsername() + " đến @" + report.getReporterUsername()
         );
         snapshotMeta.setFont(AppTheme.FONT_CAPTION);
@@ -205,8 +242,12 @@ public class SpamReportDetailDialog extends JDialog {
         snapshotHeader.add(snapshotTitle, BorderLayout.NORTH);
         snapshotHeader.add(snapshotMeta, BorderLayout.SOUTH);
 
+        String rawSnapshot = report.getMessageSnapshot();
+        String snapshotDisplay = (rawSnapshot == null || rawSnapshot.isBlank())
+                ? "(Không có bản chụp nội dung tin nhắn kèm theo)"
+                : "\"" + rawSnapshot + "\"";
         JTextArea snapshotArea = new JTextArea(
-                "\"" + report.getMessageSnapshot() + "\"\n\n"
+                snapshotDisplay + "\n\n"
                         + "[Bản chụp lưu cố định trong cột spam_reports.message_snapshot — "
                         + "bảo toàn bằng chứng ngay cả khi người dùng ẩn tin nhắn cá nhân trong direct_message_hidden]"
         );
@@ -290,7 +331,9 @@ public class SpamReportDetailDialog extends JDialog {
                 )
         ));
 
-        JLabel noteLabel = new JLabel("Mô phỏng trên bộ nhớ (mock-only).");
+        JLabel noteLabel = new JLabel(liveMode
+                ? "Dữ liệu thực từ PostgreSQL (bảng spam_reports)."
+                : "Mô phỏng trên bộ nhớ (mock-only).");
         noteLabel.setFont(AppTheme.FONT_CAPTION);
         noteLabel.setForeground(AppTheme.TEXT_SECONDARY);
 

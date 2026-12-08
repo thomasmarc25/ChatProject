@@ -5,6 +5,7 @@ import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.model.SpamReportRecord;
 import com.chatsystem.admin.model.User;
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -12,6 +13,7 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
@@ -19,6 +21,8 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
@@ -47,11 +51,16 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Spam Reports Management screen panel (Requirement 4 / Step F - C).
@@ -75,7 +84,15 @@ public class SpamReportPanel extends JPanel {
     private static final int COL_STATUS = 5;
     private static final int COL_ACTIONS = 6;
 
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private final MockUserRepository userRepository;
+    private final DirectMessageTcpClient tcpClient;
+    private final boolean liveMode;
+    private final AtomicLong loadSequence = new AtomicLong(0);
+    private volatile boolean loading = false;
+    private final Timer filterDebounceTimer;
+
     private final SpamReportTableModel tableModel;
     private final JTable reportTable;
     private final CardLayout viewportCardLayout;
@@ -95,14 +112,23 @@ public class SpamReportPanel extends JPanel {
     private JLabel selectionStatusLabel;
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
+    private boolean resettingControls = false;
 
     public SpamReportPanel(MockUserRepository userRepository) {
+        this(userRepository, null);
+    }
+
+    public SpamReportPanel(MockUserRepository userRepository, DirectMessageTcpClient tcpClient) {
         super(new BorderLayout(0, AppTheme.SPACING_MD));
         this.userRepository = userRepository;
-        this.tableModel = new SpamReportTableModel(userRepository.getSpamReports());
+        this.tcpClient = tcpClient;
+        this.liveMode = tcpClient != null && tcpClient.isAuthenticated();
+        this.tableModel = new SpamReportTableModel(liveMode ? List.of() : userRepository.getSpamReports());
         this.reportTable = new JTable(tableModel);
         this.viewportCardLayout = new CardLayout();
         this.viewportDeck = new JPanel(viewportCardLayout);
+        this.filterDebounceTimer = new Timer(220, e -> applyFiltersAndSort());
+        this.filterDebounceTimer.setRepeats(false);
 
         setBackground(AppTheme.PAGE_BG);
         setBorder(BorderFactory.createEmptyBorder(
@@ -120,8 +146,79 @@ public class SpamReportPanel extends JPanel {
         add(topSection, BorderLayout.NORTH);
         add(createMainTableCard(), BorderLayout.CENTER);
 
-        this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+        if (!liveMode) {
+            this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+            applyFiltersAndSort();
+        } else {
+            refreshFromServer();
+        }
+    }
+
+    public void refreshFromServer() {
         applyFiltersAndSort();
+    }
+
+    public boolean isLoading() {
+        return loading;
+    }
+
+    public List<SpamReportRecord> getDisplayedReports() {
+        return tableModel.getReportsSnapshot();
+    }
+
+    public SpamReportRecord getSelectedReport() {
+        int row = reportTable.getSelectedRow();
+        return tableModel.getReportAt(row);
+    }
+
+    public String getRecordCountText() {
+        return recordCountLabel != null ? recordCountLabel.getText() : "";
+    }
+
+    public String getValidationErrorText() {
+        if (validationBanner != null && validationBanner.isVisible() && validationMessageLabel != null) {
+            return validationMessageLabel.getText();
+        }
+        return "";
+    }
+
+    public void setFiltersForVerification(
+            String reportedUsername,
+            String fromDate,
+            String toDate,
+            String sortLabel
+    ) {
+        filterDebounceTimer.stop();
+        resettingControls = true;
+        try {
+            if (reportedUserFilterField != null) {
+                reportedUserFilterField.setText(reportedUsername == null ? "" : reportedUsername);
+            }
+            if (fromDateField != null) {
+                fromDateField.setText(fromDate == null ? "" : fromDate);
+            }
+            if (toDateField != null) {
+                toDateField.setText(toDate == null ? "" : toDate);
+            }
+            if (sortCombo != null && sortLabel != null) {
+                sortCombo.setSelectedItem(sortLabel);
+            }
+        } finally {
+            resettingControls = false;
+        }
+        applyFiltersAndSort();
+    }
+
+    public SpamReportDetailDialog createDetailDialogForRecord(SpamReportRecord record) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        User reportedUser = liveMode ? null : userRepository.findUserById(record.getReportedUserId()).orElse(null);
+        return new SpamReportDetailDialog(
+                owner,
+                record,
+                reportedUser,
+                () -> openLockConfirmForReport(record),
+                liveMode
+        );
     }
 
     private JPanel createPageIntroBar() {
@@ -166,7 +263,7 @@ public class SpamReportPanel extends JPanel {
     }
 
     private JPanel createSummaryCardsRow() {
-        List<SpamReportRecord> all = userRepository.getSpamReports();
+        List<SpamReportRecord> all = liveMode ? List.of() : userRepository.getSpamReports();
         int total = all.size();
         int pending = (int) all.stream().filter(SpamReportRecord::isPending).count();
         int resolved = total - pending;
@@ -256,18 +353,22 @@ public class SpamReportPanel extends JPanel {
         reportedUserFilterField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
+        });
+        reportedUserFilterField.addActionListener(e -> {
+            filterDebounceTimer.stop();
+            applyFiltersAndSort();
         });
 
         fromDateField = new JTextField();
@@ -507,19 +608,40 @@ public class SpamReportPanel extends JPanel {
         return footer;
     }
 
+    private void scheduleFilterReload() {
+        if (resettingControls) {
+            return;
+        }
+        if (liveMode) {
+            filterDebounceTimer.restart();
+        } else {
+            applyFiltersAndSort();
+        }
+    }
+
     private void resetFilters() {
-        reportedUserFilterField.setText("");
-        fromDateField.setText("");
-        toDateField.setText("");
-        sortCombo.setSelectedIndex(0);
-        validationBanner.setVisible(false);
+        filterDebounceTimer.stop();
+        resettingControls = true;
+        try {
+            reportedUserFilterField.setText("");
+            fromDateField.setText("");
+            toDateField.setText("");
+            sortCombo.setSelectedIndex(0);
+            validationBanner.setVisible(false);
+        } finally {
+            resettingControls = false;
+        }
         applyFiltersAndSort();
     }
 
     private void applyFiltersAndSort() {
-        String keyword = reportedUserFilterField != null
-                ? reportedUserFilterField.getText().trim().toLowerCase(Locale.ROOT)
+        if (resettingControls) {
+            return;
+        }
+        String rawKeyword = reportedUserFilterField != null
+                ? reportedUserFilterField.getText().trim()
                 : "";
+        String keyword = rawKeyword.toLowerCase(Locale.ROOT);
         String fromText = fromDateField != null ? fromDateField.getText().trim() : "";
         String toText = toDateField != null ? toDateField.getText().trim() : "";
 
@@ -554,6 +676,13 @@ public class SpamReportPanel extends JPanel {
             validationBanner.setVisible(false);
         }
 
+        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
+
+        if (liveMode) {
+            loadReportsFromServer(fromText, toText, rawKeyword, mapSortOptionToCode(sortOption));
+            return;
+        }
+
         List<SpamReportRecord> all = userRepository.getSpamReports();
         List<SpamReportRecord> filtered = new ArrayList<>();
         for (SpamReportRecord r : all) {
@@ -574,7 +703,6 @@ public class SpamReportPanel extends JPanel {
             filtered.add(r);
         }
 
-        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
         Comparator<SpamReportRecord> cmp = switch (sortOption != null ? sortOption : SORT_OPTIONS[0]) {
             case "Cũ nhất" -> Comparator.comparing(SpamReportRecord::getCreatedAt)
                     .thenComparingLong(SpamReportRecord::getId);
@@ -628,6 +756,138 @@ public class SpamReportPanel extends JPanel {
         updateSelectionStatus();
     }
 
+    private void loadReportsFromServer(String fromDate, String toDate, String reportedUsername, String sortCode) {
+        final long reqId = loadSequence.incrementAndGet();
+        SpamReportRecord previouslySelected = getSelectedReport();
+        final Long previousSelectedId = previouslySelected != null ? previouslySelected.getId() : null;
+        loading = true;
+        if (recordCountLabel != null) {
+            recordCountLabel.setText("Đang tải báo cáo spam từ PostgreSQL...");
+        }
+
+        new SwingWorker<DirectMessageTcpClient.AdminSpamReportListPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.AdminSpamReportListPayload doInBackground() throws Exception {
+                return tcpClient.fetchAdminSpamReports(fromDate, toDate, reportedUsername, sortCode);
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != loadSequence.get()) {
+                    return;
+                }
+                loading = false;
+                try {
+                    DirectMessageTcpClient.AdminSpamReportListPayload payload = get();
+                    List<SpamReportRecord> mapped = new ArrayList<>(payload.reports().size());
+                    for (DirectMessageTcpClient.AdminSpamReportItemPayload item : payload.reports()) {
+                        mapped.add(toRecord(item));
+                    }
+                    tableModel.setReports(mapped);
+
+                    if (mapped.isEmpty()) {
+                        viewportCardLayout.show(viewportDeck, CARD_EMPTY);
+                        if (emptyStateDetailLabel != null) {
+                            emptyStateDetailLabel.setText(
+                                    "Không tìm thấy báo cáo spam nào khớp với khoảng thời gian hoặc username bị báo cáo."
+                            );
+                        }
+                    } else {
+                        viewportCardLayout.show(viewportDeck, CARD_TABLE);
+                        int rowToSelect = 0;
+                        if (previousSelectedId != null) {
+                            for (int i = 0; i < mapped.size(); i++) {
+                                if (mapped.get(i).getId() == previousSelectedId) {
+                                    rowToSelect = i;
+                                    break;
+                                }
+                            }
+                        }
+                        reportTable.setRowSelectionInterval(rowToSelect, rowToSelect);
+                    }
+
+                    if (totalReportsCard != null) {
+                        totalReportsCard.setCount(payload.systemTotalReports());
+                        pendingReportsCard.setCount(payload.systemPendingReports());
+                        resolvedReportsCard.setCount(payload.systemResolvedReports());
+                        lockedOffendersCard.setCount(payload.systemLockedReportedUsers());
+                    }
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText(
+                                "Hiển thị " + payload.totalMatched() + " / " + payload.systemTotalReports()
+                                        + " báo cáo spam (PostgreSQL — TCP)"
+                        );
+                    }
+                    updateSelectionStatus();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showValidationError("Yêu cầu tải danh sách báo cáo spam bị gián đoạn.");
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText("Không thể tải báo cáo spam.");
+                    }
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải danh sách báo cáo spam từ máy chủ."
+                            : cause.getMessage();
+                    showValidationError(msg);
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText("Lỗi kết nối máy chủ TCP");
+                    }
+                }
+            }
+        }.execute();
+    }
+
+    private static String mapSortOptionToCode(String sortOption) {
+        if (sortOption == null) {
+            return "TIME_DESC";
+        }
+        return switch (sortOption) {
+            case "Cũ nhất" -> "TIME_ASC";
+            case "Username A–Z" -> "USERNAME_ASC";
+            case "Username Z–A" -> "USERNAME_DESC";
+            default -> "TIME_DESC";
+        };
+    }
+
+    private static SpamReportRecord toRecord(DirectMessageTcpClient.AdminSpamReportItemPayload item) {
+        return new SpamReportRecord(
+                item.reportId(),
+                item.reporterUserId(),
+                item.reporterUsername(),
+                item.reporterFullName(),
+                item.reportedUserId(),
+                item.reportedUsername(),
+                item.reportedFullName(),
+                item.reportedUserLocked(),
+                item.directMessageId() != null ? item.directMessageId() : 0L,
+                parseLocalDateTime(item.messageSentAtVn()),
+                item.reason(),
+                item.messageSnapshot(),
+                item.status(),
+                parseLocalDateTime(item.createdAtVn()),
+                item.resolvedByUsername(),
+                parseLocalDateTime(item.resolvedAtVn())
+        );
+    }
+
+    private static LocalDateTime parseLocalDateTime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.strip();
+        try {
+            return LocalDateTime.parse(trimmed);
+        } catch (DateTimeParseException ignored) {
+            try {
+                return OffsetDateTime.parse(trimmed).atZoneSameInstant(VN_ZONE).toLocalDateTime();
+            } catch (DateTimeParseException ignoredAgain) {
+                return null;
+            }
+        }
+    }
+
     private void showValidationError(String message) {
         if (validationBanner != null && validationMessageLabel != null) {
             validationMessageLabel.setText(message);
@@ -675,15 +935,55 @@ public class SpamReportPanel extends JPanel {
         if (report == null) {
             return;
         }
-        User reportedUser = userRepository.findUserById(report.getReportedUserId()).orElse(null);
         Window owner = SwingUtilities.getWindowAncestor(this);
-        SpamReportDetailDialog dialog = new SpamReportDetailDialog(
-                owner,
-                report,
-                reportedUser,
-                () -> openLockConfirmForReport(report)
-        );
-        dialog.setVisible(true);
+        if (!liveMode) {
+            User reportedUser = userRepository.findUserById(report.getReportedUserId()).orElse(null);
+            SpamReportDetailDialog dialog = new SpamReportDetailDialog(
+                    owner,
+                    report,
+                    reportedUser,
+                    () -> openLockConfirmForReport(report),
+                    false
+            );
+            dialog.setVisible(true);
+            return;
+        }
+
+        final long reportId = report.getId();
+        if (selectionStatusLabel != null) {
+            selectionStatusLabel.setText("Đang tải chi tiết báo cáo #" + reportId + " từ PostgreSQL...");
+            selectionStatusLabel.setForeground(AppTheme.PRIMARY);
+        }
+        new SwingWorker<DirectMessageTcpClient.AdminSpamReportItemPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.AdminSpamReportItemPayload doInBackground() throws Exception {
+                return tcpClient.fetchAdminSpamReportDetail(reportId);
+            }
+
+            @Override
+            protected void done() {
+                updateSelectionStatus();
+                try {
+                    SpamReportRecord fresh = toRecord(get());
+                    SpamReportDetailDialog dialog = new SpamReportDetailDialog(
+                            owner,
+                            fresh,
+                            null,
+                            () -> openLockConfirmForReport(fresh),
+                            true
+                    );
+                    dialog.setVisible(true);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showValidationError("Yêu cầu tải chi tiết báo cáo spam bị gián đoạn.");
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    showValidationError((cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải chi tiết báo cáo spam #" + reportId + "."
+                            : cause.getMessage());
+                }
+            }
+        }.execute();
     }
 
     private void openLockConfirmForSelectedRow() {
@@ -706,11 +1006,22 @@ public class SpamReportPanel extends JPanel {
     }
 
     private void openLockConfirmForReport(SpamReportRecord report) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        if (liveMode) {
+            JOptionPane.showMessageDialog(
+                    owner,
+                    "Chức năng khóa tài khoản và đánh dấu xử lý trực tiếp từ màn hình Báo cáo spam\n"
+                            + "sẽ được kết nối ở bước tiếp theo. Hiện tại bạn có thể khóa/mở khóa tài khoản @"
+                            + report.getReportedUsername() + " trong mục \"Quản lý người dùng\".",
+                    "Chưa kích hoạt xử lý báo cáo spam",
+                    JOptionPane.INFORMATION_MESSAGE
+            );
+            return;
+        }
         User reportedUser = userRepository.findUserById(report.getReportedUserId()).orElse(null);
         if (reportedUser == null) {
             return;
         }
-        Window owner = SwingUtilities.getWindowAncestor(this);
         if (ConfirmActionDialog.showSpamReportLockConfirm(owner, reportedUser, report)) {
             userRepository.toggleLockReportedUserFromSpamReport(report.getId());
         }
@@ -924,6 +1235,10 @@ public class SpamReportPanel extends JPanel {
                 return null;
             }
             return reports.get(rowIndex);
+        }
+
+        public List<SpamReportRecord> getReportsSnapshot() {
+            return List.copyOf(reports);
         }
 
         @Override

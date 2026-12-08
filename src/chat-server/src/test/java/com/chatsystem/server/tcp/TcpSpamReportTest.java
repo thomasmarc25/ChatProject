@@ -9,11 +9,14 @@ import com.chatsystem.server.service.DirectMessageService;
 import com.chatsystem.server.service.ForgotPasswordService;
 import com.chatsystem.server.service.PresenceService;
 import com.chatsystem.server.service.SpamReportService;
+import com.chatsystem.server.service.SpamReportService.AdminSpamReportItemDto;
+import com.chatsystem.server.service.SpamReportService.AdminSpamReportListResultDto;
 import com.chatsystem.server.service.SpamReportService.SpamReportDto;
 import com.chatsystem.server.service.UserProfileService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -76,5 +79,73 @@ class TcpSpamReportTest {
         assertTrue((Boolean) saved.get("ok"));
         assertEquals("SUBMIT_SPAM_REPORT_RESULT", saved.get("type"));
         verify(spamService).submitReport(1L, "userb", null, null, "Lừa đảo", "Nội dung quảng cáo");
+    }
+
+    @Test
+    void enforcesAdminAuthorizationForListingAndInspectingSpamReports() {
+        AuthService authService = mock(AuthService.class);
+        SpamReportService spamService = mock(SpamReportService.class);
+
+        when(authService.requireAdminUser("user-token"))
+                .thenThrow(new AuthException("FORBIDDEN", "Bạn không có quyền quản trị viên."));
+        when(authService.requireAdminUser("admin-token"))
+                .thenReturn(new RegisteredUserDto(
+                        25L, "admin", "Quản Trị Viên", "admin@test.vn",
+                        null, "1995-01-01", "MALE", "ADMIN", "2026-01-01T08:00:00+07:00"
+                ));
+
+        AdminSpamReportItemDto item = new AdminSpamReportItemDto(
+                6L, "2026-12-08T20:44:50",
+                27L, "spam_rep_a", "Người Báo Cáo A",
+                28L, "spam_rep_b", "Tài Khoản Bị Báo Cáo B",
+                false, false,
+                12L, "2026-12-08T20:44:45",
+                "Lừa đảo", "Nội dung spam",
+                "PENDING", null, null
+        );
+        when(spamService.listAdminSpamReports("2026-12-01", "2026-12-31", "spam_rep_b", "TIME_DESC"))
+                .thenReturn(new AdminSpamReportListResultDto(List.of(item), 1, 6, 4, 2, 1));
+        when(spamService.getAdminSpamReportDetail(6L)).thenReturn(item);
+
+        TcpSocketServer server = new TcpSocketServer(
+                mock(DirectMessageService.class),
+                mock(AccountRegistrationService.class),
+                authService,
+                mock(PresenceService.class),
+                mock(UserProfileService.class),
+                mock(ForgotPasswordService.class),
+                mock(AdminUserService.class),
+                spamService,
+                new ObjectMapper(),
+                "127.0.0.1",
+                0,
+                false,
+                25_000
+        );
+
+        Map<String, Object> forbiddenList = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_SPAM_REPORTS\",\"sessionToken\":\"user-token\"}");
+        assertFalse((Boolean) forbiddenList.get("ok"));
+        assertEquals("FORBIDDEN", forbiddenList.get("errorCode"));
+        assertEquals("ADMIN_LIST_SPAM_REPORTS_RESULT", forbiddenList.get("type"));
+
+        Map<String, Object> forbiddenDetail = server.processJsonLine(
+                "{\"type\":\"ADMIN_GET_SPAM_REPORT_DETAIL\",\"sessionToken\":\"user-token\",\"reportId\":6}");
+        assertFalse((Boolean) forbiddenDetail.get("ok"));
+        assertEquals("FORBIDDEN", forbiddenDetail.get("errorCode"));
+        assertEquals("ADMIN_GET_SPAM_REPORT_DETAIL_RESULT", forbiddenDetail.get("type"));
+
+        Map<String, Object> okList = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_SPAM_REPORTS\",\"sessionToken\":\"admin-token\",\"fromDate\":\"2026-12-01\",\"toDate\":\"2026-12-31\",\"reportedUsername\":\"spam_rep_b\",\"sortBy\":\"TIME_DESC\"}");
+        assertTrue((Boolean) okList.get("ok"));
+        assertEquals("ADMIN_LIST_SPAM_REPORTS_RESULT", okList.get("type"));
+        assertEquals(1, okList.get("totalMatched"));
+        assertEquals(6, okList.get("systemTotalReports"));
+
+        Map<String, Object> okDetail = server.processJsonLine(
+                "{\"type\":\"ADMIN_GET_SPAM_REPORT_DETAIL\",\"sessionToken\":\"admin-token\",\"reportId\":6}");
+        assertTrue((Boolean) okDetail.get("ok"));
+        assertEquals("ADMIN_GET_SPAM_REPORT_DETAIL_RESULT", okDetail.get("type"));
+        verify(spamService).getAdminSpamReportDetail(6L);
     }
 }
