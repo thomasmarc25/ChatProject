@@ -581,8 +581,52 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_RESOLVE_SPAM_REPORT" -> handleAdminResolveSpamReport(actingAdmin, root);
             case "ADMIN_LIST_NEW_REGISTRATIONS" -> handleAdminListNewRegistrations(root);
             case "ADMIN_GET_YEARLY_REGISTRATION_CHART" -> handleAdminGetYearlyRegistrationChart(root);
+            case "ADMIN_LIST_FRIEND_STATISTICS" -> handleAdminListFriendStatistics(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminListFriendStatistics(JsonNode root) {
+        String nameFilter = root.has("nameFilter") && !root.get("nameFilter").isNull()
+                ? root.get("nameFilter").asText("")
+                : "";
+        String comparisonOp = root.has("comparisonOp") && !root.get("comparisonOp").isNull()
+                ? root.get("comparisonOp").asText("ALL")
+                : "ALL";
+        Integer comparisonVal = null;
+        if (root.has("comparisonVal") && !root.get("comparisonVal").isNull()) {
+            JsonNode valNode = root.get("comparisonVal");
+            if (valNode.isInt() || valNode.isLong()) {
+                comparisonVal = valNode.asInt();
+            } else if (!valNode.asText("").isBlank()) {
+                try {
+                    comparisonVal = Integer.parseInt(valNode.asText("").strip());
+                } catch (NumberFormatException ex) {
+                    throw new ProfileException(
+                            "VALIDATION_ERROR",
+                            "Lỗi bộ lọc số lượng bạn trực tiếp: \"" + valNode.asText("")
+                                    + "\" không phải là số nguyên hợp lệ."
+                    );
+                }
+            }
+        }
+        String sortBy = root.path("sortBy").asText("CREATED_ASC");
+
+        AdminUserService.AdminFriendStatsResultDto result = adminUserService.listFriendStatistics(
+                nameFilter,
+                comparisonOp,
+                comparisonVal,
+                sortBy
+        );
+
+        Map<String, Object> resp = okResponse("ADMIN_LIST_FRIEND_STATISTICS_RESULT");
+        resp.put("records", result.records());
+        resp.put("totalMatched", result.totalMatched());
+        resp.put("systemTotalUsers", result.systemTotalUsers());
+        resp.put("systemUsersWithFriends", result.systemUsersWithFriends());
+        resp.put("systemMaxDirectFriends", result.systemMaxDirectFriends());
+        resp.put("systemMaxFofFriends", result.systemMaxFofFriends());
+        return resp;
     }
 
     private Map<String, Object> handleAdminGetYearlyRegistrationChart(JsonNode root) {

@@ -67,6 +67,26 @@ public class AdminUserRepository {
     ) {
     }
 
+    public record AdminFriendStatRow(
+            long userId,
+            String username,
+            String fullName,
+            String createdAtVn,
+            boolean locked,
+            int directFriendsCount,
+            int distinctFriendsWithFofCount,
+            String reachableUsernamesSummary
+    ) {
+    }
+
+    public record AdminFriendStatsSummaryRow(
+            int totalActiveUsers,
+            int usersWithDirectFriends,
+            int maxDirectFriends,
+            int maxFofFriends
+    ) {
+    }
+
     private final JdbcTemplate jdbcTemplate;
 
     public AdminUserRepository(JdbcTemplate jdbcTemplate) {
@@ -329,6 +349,211 @@ public class AdminUserRepository {
                         rs.getInt("new_registrations_count")
                 ),
                 year
+        );
+    }
+
+    /**
+     * Reuses Query 8 from {@code script/03_admin_queries.sql}:
+     * Computes accepted direct friends (1-hop) and distinct 1-or-2-hop friends (excluding self,
+     * duplicates, and soft-deleted accounts/paths) for all active {@code role = 'USER'} accounts,
+     * applying optional name/username filter, comparison filter ({@code ALL} | {@code EQ} | {@code LT} | {@code GT})
+     * on {@code direct_friends_count}, and sorting.
+     */
+    public List<AdminFriendStatRow> findFriendStatistics(
+            String nameFilter,
+            String comparisonOp,
+            Integer comparisonVal,
+            String sortBy
+    ) {
+        String safeName = nameFilter == null ? "" : nameFilter.strip();
+        String safeOp = (comparisonOp == null || comparisonOp.isBlank()) ? "ALL" : comparisonOp;
+        long safeVal = comparisonVal != null ? comparisonVal.longValue() : 0L;
+        String safeSort = (sortBy == null || sortBy.isBlank()) ? "CREATED_ASC" : sortBy;
+
+        String orderClause = switch (safeSort) {
+            case "NAME_ASC" -> "ORDER BY s.full_name ASC, s.id ASC";
+            case "NAME_DESC" -> "ORDER BY s.full_name DESC, s.id DESC";
+            case "CREATED_DESC" -> "ORDER BY s.created_at DESC, s.id DESC";
+            default -> "ORDER BY s.created_at ASC, s.id ASC";
+        };
+
+        String sql = """
+                WITH params AS (
+                    SELECT
+                        ?::TEXT   AS name_filter,
+                        ?::TEXT   AS comparison_op,
+                        ?::BIGINT AS comparison_val
+                ),
+                active_users AS (
+                    SELECT id, username, full_name, created_at, is_locked
+                    FROM users
+                    WHERE deleted_at IS NULL
+                      AND role = 'USER'
+                ),
+                directed_edges AS (
+                    SELECT f.user_low_id AS u_id, f.user_high_id AS v_id
+                    FROM friendships f
+                    JOIN active_users u1 ON u1.id = f.user_low_id
+                    JOIN active_users u2 ON u2.id = f.user_high_id
+                    UNION ALL
+                    SELECT f.user_high_id AS u_id, f.user_low_id AS v_id
+                    FROM friendships f
+                    JOIN active_users u1 ON u1.id = f.user_high_id
+                    JOIN active_users u2 ON u2.id = f.user_low_id
+                ),
+                direct_counts AS (
+                    SELECT
+                        de.u_id AS user_id,
+                        COUNT(DISTINCT de.v_id)::INT AS direct_friends_count
+                    FROM directed_edges de
+                    GROUP BY de.u_id
+                ),
+                one_or_two_hop_edges AS (
+                    SELECT de.u_id AS user_id, de.v_id AS reachable_user_id
+                    FROM directed_edges de
+                    UNION
+                    SELECT e1.u_id AS user_id, e2.v_id AS reachable_user_id
+                    FROM directed_edges e1
+                    JOIN directed_edges e2 ON e2.u_id = e1.v_id
+                    WHERE e2.v_id <> e1.u_id
+                ),
+                fof_counts AS (
+                    SELECT
+                        h.user_id,
+                        COUNT(DISTINCT h.reachable_user_id)::INT AS friends_with_fof_count,
+                        STRING_AGG(DISTINCT '@' || ru.username, ', ' ORDER BY '@' || ru.username) AS reachable_usernames_summary
+                    FROM one_or_two_hop_edges h
+                    JOIN active_users ru ON ru.id = h.reachable_user_id
+                    GROUP BY h.user_id
+                ),
+                user_friend_stats AS (
+                    SELECT
+                        au.id,
+                        au.username,
+                        au.full_name,
+                        au.created_at,
+                        au.is_locked,
+                        COALESCE(dc.direct_friends_count, 0) AS direct_friends_count,
+                        COALESCE(fc.friends_with_fof_count, 0) AS friends_with_fof_count,
+                        COALESCE(fc.reachable_usernames_summary, 'Chưa có kết nối bạn bè') AS reachable_usernames_summary
+                    FROM active_users au
+                    LEFT JOIN direct_counts dc ON dc.user_id = au.id
+                    LEFT JOIN fof_counts fc ON fc.user_id = au.id
+                )
+                SELECT
+                    s.id AS user_id,
+                    s.username,
+                    s.full_name,
+                    s.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS created_at_vn,
+                    s.is_locked,
+                    s.direct_friends_count,
+                    s.friends_with_fof_count,
+                    s.reachable_usernames_summary
+                FROM user_friend_stats s
+                CROSS JOIN params p
+                WHERE (
+                      p.name_filter = ''
+                      OR s.full_name ILIKE '%' || p.name_filter || '%'
+                      OR s.username ILIKE '%' || p.name_filter || '%'
+                  )
+                  AND (
+                      p.comparison_op = 'ALL'
+                      OR (p.comparison_op = 'EQ' AND s.direct_friends_count = p.comparison_val)
+                      OR (p.comparison_op = 'LT' AND s.direct_friends_count < p.comparison_val)
+                      OR (p.comparison_op = 'GT' AND s.direct_friends_count > p.comparison_val)
+                  )
+                """ + " " + orderClause;
+
+        return jdbcTemplate.query(
+                sql,
+                (rs, rowNum) -> {
+                    LocalDateTime createdVn = rs.getObject("created_at_vn", LocalDateTime.class);
+                    if (createdVn == null) {
+                        Timestamp ts = rs.getTimestamp("created_at_vn");
+                        createdVn = ts != null ? ts.toLocalDateTime() : null;
+                    }
+                    return new AdminFriendStatRow(
+                            rs.getLong("user_id"),
+                            rs.getString("username"),
+                            rs.getString("full_name"),
+                            createdVn != null ? createdVn.format(LOCAL_VN_ISO) : "",
+                            rs.getBoolean("is_locked"),
+                            rs.getInt("direct_friends_count"),
+                            rs.getInt("friends_with_fof_count"),
+                            rs.getString("reachable_usernames_summary")
+                    );
+                },
+                safeName,
+                safeOp,
+                safeVal
+        );
+    }
+
+    /**
+     * System-wide summary metrics across all active {@code role = 'USER'} accounts for the
+     * 4 summary stat cards on the Friend Statistics screen.
+     */
+    public AdminFriendStatsSummaryRow fetchFriendStatisticsSummary() {
+        return jdbcTemplate.queryForObject(
+                """
+                WITH active_users AS (
+                    SELECT id
+                    FROM users
+                    WHERE deleted_at IS NULL
+                      AND role = 'USER'
+                ),
+                directed_edges AS (
+                    SELECT f.user_low_id AS u_id, f.user_high_id AS v_id
+                    FROM friendships f
+                    JOIN active_users u1 ON u1.id = f.user_low_id
+                    JOIN active_users u2 ON u2.id = f.user_high_id
+                    UNION ALL
+                    SELECT f.user_high_id AS u_id, f.user_low_id AS v_id
+                    FROM friendships f
+                    JOIN active_users u1 ON u1.id = f.user_high_id
+                    JOIN active_users u2 ON u2.id = f.user_low_id
+                ),
+                direct_counts AS (
+                    SELECT de.u_id AS user_id, COUNT(DISTINCT de.v_id)::INT AS direct_cnt
+                    FROM directed_edges de
+                    GROUP BY de.u_id
+                ),
+                one_or_two_hop AS (
+                    SELECT de.u_id AS user_id, de.v_id AS target_id
+                    FROM directed_edges de
+                    UNION
+                    SELECT e1.u_id AS user_id, e2.v_id AS target_id
+                    FROM directed_edges e1
+                    JOIN directed_edges e2 ON e2.u_id = e1.v_id
+                    WHERE e2.v_id <> e1.u_id
+                ),
+                fof_counts AS (
+                    SELECT h.user_id, COUNT(DISTINCT h.target_id)::INT AS fof_cnt
+                    FROM one_or_two_hop h
+                    GROUP BY h.user_id
+                ),
+                stats AS (
+                    SELECT
+                        au.id,
+                        COALESCE(dc.direct_cnt, 0) AS direct_cnt,
+                        COALESCE(fc.fof_cnt, 0) AS fof_cnt
+                    FROM active_users au
+                    LEFT JOIN direct_counts dc ON dc.user_id = au.id
+                    LEFT JOIN fof_counts fc ON fc.user_id = au.id
+                )
+                SELECT
+                    COUNT(*)::INT AS total_active_users,
+                    COUNT(*) FILTER (WHERE direct_cnt > 0)::INT AS users_with_direct_friends,
+                    COALESCE(MAX(direct_cnt), 0)::INT AS max_direct_friends,
+                    COALESCE(MAX(fof_cnt), 0)::INT AS max_fof_friends
+                FROM stats
+                """,
+                (rs, rowNum) -> new AdminFriendStatsSummaryRow(
+                        rs.getInt("total_active_users"),
+                        rs.getInt("users_with_direct_friends"),
+                        rs.getInt("max_direct_friends"),
+                        rs.getInt("max_fof_friends")
+                )
         );
     }
 }

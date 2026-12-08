@@ -3799,3 +3799,52 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_reg_chart_2026.png` and `admin_reg_chart_2024_empty.png` confirming crisp bars, axes, 12-month numeric strip, and empty-year state.
    - **Pending Student Checks:** Manual Windows test of `Biểu đồ đăng ký mới` (2026 vs 2024 empty year + cross-checking nonzero months against `Người dùng đăng ký mới` / `psql`).
+
+---
+
+## Entry 56 — Connect Admin Friendship Statistics Screen to PostgreSQL via Query 8 (Prompt 27)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 27 received: `2026-12-08 22:39:41 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (start): `2026-12-08 22:39:59 +07:00`; completion: `2026-12-08 22:47:51 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 27 (2026-12-08 22:39:41 +07:00) — Verbatim:**
+     ```text
+     Connect the Admin friendship statistics screen to real accepted relationships. Follow the documented definition for direct friends and friends within two steps. Exclude the user themself, avoid double-counting, and preserve the comparison filters. Verify with a small known network and repeat after one unfriend action.
+     ```
+4. **Purpose:**
+   - Connect the existing Admin Friendship Statistics screen (`FriendStatisticsPanel`) to real PostgreSQL `friendships` records via a new Admin-only TCP operation (`ADMIN_LIST_FRIEND_STATISTICS` -> `ADMIN_LIST_FRIEND_STATISTICS_RESULT`) directly reusing Query 8 from `script/03_admin_queries.sql` (active non-deleted `USER` accounts only, accepted `friendships` only, direct 1-hop count, DISTINCT 1-or-2-hop count excluding self and duplicates, reachable usernames summary, name filter, `=`/`<`/`>` comparison filter on direct friends count, and sorting), and verify end-to-end with a small known 5-user network (triangle + 2-hop tail + pending/rejected requests) before and after one unfriend action via Phúc's `FriendshipService`.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/AdminUserRepository.java`: added `AdminFriendStatRow`, `AdminFriendStatsSummaryRow`, `findFriendStatistics(nameFilter, comparisonOp, comparisonVal, sortBy)` reusing Query 8 from `script/03_admin_queries.sql` (plus `STRING_AGG(DISTINCT '@' || ru.username, ', ' ORDER BY '@' || ru.username)` for the 1–2 hop reachable summary), and `fetchFriendStatisticsSummary()` for the 4 summary cards.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: added `AdminFriendStatItemDto`, `AdminFriendStatsResultDto`, and `@Transactional(readOnly = true) listFriendStatistics(...)` validating comparison operator (`ALL`/`EQ`/`LT`/`GT`) and non-negative comparison value, applying Vietnamese `Collator` ordering for `NAME_ASC`/`NAME_DESC`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_LIST_FRIEND_STATISTICS` -> `ADMIN_LIST_FRIEND_STATISTICS_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added JUnit 5 tests for comparison filters, Vietnamese name sort, validation errors, and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminFriendStatItemPayload`, `AdminFriendStatsPayload`, and `fetchAdminFriendStatistics(...)`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/FriendStatisticsPanel.java`: added `FriendStatisticsPanel(MockUserRepository, DirectMessageTcpClient)` loading PostgreSQL friend statistics off-EDT via `SwingWorker`, preserving debounced name/username filtering, `=`/`<`/`>` direct-friend comparison filtering with validation banner, 4 sorting options, 4 live summary cards, tooltips, and empty-result card.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `FriendStatisticsPanel` with `this.tcpClient`, exposed `getFriendStatisticsPanel()`, and triggered `refreshFromServer()` on navigating to `Thống kê bạn bè`.
+   - **Updated `AI-LOG.md` (`Entry 56`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `Thống kê bạn bè` (verify direct & 1–2 hop counts, test `=`/`<`/`>` filters and sorting, perform one unfriend in the User app and click Refresh in Admin to verify updated counts) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_friend_stats_before_unfriend.png` and `admin_friend_stats_after_unfriend.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `12.004 s`, 30 main Java files + 17 test files; 42/42 JUnit tests passed including `AdminUserServiceTest` 10/10 and `TcpAdminAuthorizationTest` `ADMIN_LIST_FRIEND_STATISTICS` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `3.931 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `4.151 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55468` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19116`, real `REGISTER` 5-user known network `net_a..net_e`, real Swing `AdminMainFrame` -> `FriendStatisticsPanel`, real unfriend via Phúc's `FriendshipService`):**
+     - **PASS [Case 0 — Admin Authorization]:** Ordinary `USER` (`net_a`) denied (`FORBIDDEN`) on `ADMIN_LIST_FRIEND_STATISTICS`.
+     - **PASS [Case 1 — Known 5-User Network Before Unfriend (Triangle A-B-C + Tail C-D + Pending A->E + Rejected D->E)]:** Verified exact self-excluded, deduplicated counts: `net_a=(2, 3: @net_b, @net_c, @net_d)`, `net_b=(2, 3: @net_a, @net_c, @net_d)`, `net_c=(3, 3: @net_a, @net_b, @net_d)`, `net_d=(1, 3: @net_a, @net_b, @net_c)`, `net_e=(0, 0: Chưa có kết nối bạn bè)`. Confirmed pending/rejected requests were ignored and self never appeared.
+     - **PASS [Case 2 — Comparison Filters & Validation]:** Within `net_`: `= 2` -> `[net_a, net_b]`; `> 2` -> `[net_c]`; `< 2` -> `[net_d, net_e]`; `-1` triggered the red validation banner cleanly.
+     - **PASS [Case 3 — After One Real Unfriend (`net_c` unfriends `net_d` via Phúc's `FriendshipService`)]:** After refreshing `FriendStatisticsPanel`, counts updated cleanly to `net_a=(2, 2)`, `net_b=(2, 2)`, `net_c=(2, 2)`, `net_d=(0, 0)`, `net_e=(0, 0)`, summary card `Có bạn bè trực tiếp` dropped `15 -> 14`, and `= 2` returned `[net_a, net_b, net_c]`.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_friend_stats_before_unfriend.png` and `admin_friend_stats_after_unfriend.png` confirming crisp pills, summary cards, reachable summaries, and clean footer spacing.
+   - **Pending Student Checks:** Manual Windows test of `Thống kê bạn bè` (test `=`/`<`/`>` filters, perform an unfriend in User app, click Refresh in Admin, and confirm updated 1-hop & 1–2 hop counts).

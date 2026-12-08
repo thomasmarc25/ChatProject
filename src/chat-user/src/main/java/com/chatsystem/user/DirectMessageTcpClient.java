@@ -1635,6 +1635,79 @@ public final class DirectMessageTcpClient {
         );
     }
 
+    public record AdminFriendStatItemPayload(
+            long userId,
+            String username,
+            String fullName,
+            String createdAtVn,
+            boolean locked,
+            int directFriendsCount,
+            int distinctFriendsWithFofCount,
+            String reachableUsernamesSummary
+    ) {
+    }
+
+    public record AdminFriendStatsPayload(
+            List<AdminFriendStatItemPayload> records,
+            int totalMatched,
+            int systemTotalUsers,
+            int systemUsersWithFriends,
+            int systemMaxDirectFriends,
+            int systemMaxFofFriends
+    ) {
+    }
+
+    /**
+     * Admin-only query ({@code ADMIN_LIST_FRIEND_STATISTICS}) backed by Query 8
+     * in {@code script/03_admin_queries.sql}.
+     */
+    public AdminFriendStatsPayload fetchAdminFriendStatistics(
+            String nameFilter,
+            String comparisonOp,
+            Integer comparisonVal,
+            String sortBy
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_LIST_FRIEND_STATISTICS");
+        attachSessionToken(req);
+        req.put("nameFilter", nameFilter == null ? "" : nameFilter.strip());
+        req.put("comparisonOp", (comparisonOp == null || comparisonOp.isBlank()) ? "ALL" : comparisonOp.strip());
+        if (comparisonVal != null) {
+            req.put("comparisonVal", comparisonVal);
+        }
+        req.put("sortBy", (sortBy == null || sortBy.isBlank()) ? "CREATED_ASC" : sortBy.strip());
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối tải thống kê bạn bè.");
+            throw new IOException(err);
+        }
+        List<AdminFriendStatItemPayload> items = new ArrayList<>();
+        JsonNode array = resp.path("records");
+        if (array.isArray()) {
+            for (JsonNode item : array) {
+                items.add(new AdminFriendStatItemPayload(
+                        item.path("userId").asLong(),
+                        item.path("username").asText(""),
+                        item.path("fullName").asText(""),
+                        item.path("createdAtVn").asText(""),
+                        item.path("locked").asBoolean(false),
+                        item.path("directFriendsCount").asInt(0),
+                        item.path("distinctFriendsWithFofCount").asInt(0),
+                        item.path("reachableUsernamesSummary").asText("")
+                ));
+            }
+        }
+        return new AdminFriendStatsPayload(
+                List.copyOf(items),
+                resp.path("totalMatched").asInt(items.size()),
+                resp.path("systemTotalUsers").asInt(items.size()),
+                resp.path("systemUsersWithFriends").asInt(0),
+                resp.path("systemMaxDirectFriends").asInt(0),
+                resp.path("systemMaxFofFriends").asInt(0)
+        );
+    }
+
     private static AdminSpamReportItemPayload parseAdminSpamReportItem(JsonNode item) {
         Long dmId = (item.has("directMessageId") && !item.get("directMessageId").isNull())
                 ? item.get("directMessageId").asLong()

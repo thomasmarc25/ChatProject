@@ -4,6 +4,7 @@ import com.chatsystem.admin.components.StatCard;
 import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.model.FriendStatRecord;
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -17,6 +18,8 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
@@ -40,10 +43,16 @@ import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.awt.event.MouseEvent;
 import java.text.Collator;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * User Friend Statistics screen panel (Requirement 7 / Step G - C).
@@ -74,7 +83,15 @@ public class FriendStatisticsPanel extends JPanel {
     private static final int COL_DIRECT_FRIENDS = 4;
     private static final int COL_FOF_FRIENDS = 5;
 
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private final MockUserRepository userRepository;
+    private final DirectMessageTcpClient tcpClient;
+    private final boolean liveMode;
+    private final AtomicLong loadSequence = new AtomicLong(0);
+    private volatile boolean loading = false;
+    private final Timer filterDebounceTimer;
+
     private final FriendStatsTableModel tableModel;
     private final JTable statsTable;
     private final CardLayout viewportCardLayout;
@@ -94,11 +111,20 @@ public class FriendStatisticsPanel extends JPanel {
     private JLabel selectionStatusLabel;
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
+    private boolean resettingControls = false;
 
     public FriendStatisticsPanel(MockUserRepository userRepository) {
+        this(userRepository, null);
+    }
+
+    public FriendStatisticsPanel(MockUserRepository userRepository, DirectMessageTcpClient tcpClient) {
         super(new BorderLayout(0, AppTheme.SPACING_MD - 2));
         this.userRepository = userRepository;
-        this.tableModel = new FriendStatsTableModel(userRepository.getFriendStatistics());
+        this.tcpClient = tcpClient;
+        this.liveMode = tcpClient != null && tcpClient.isAuthenticated();
+        this.tableModel = new FriendStatsTableModel(liveMode ? List.of() : userRepository.getFriendStatistics());
+        this.filterDebounceTimer = new Timer(220, e -> applyFiltersAndSort());
+        this.filterDebounceTimer.setRepeats(false);
         this.statsTable = new JTable(tableModel) {
             @Override
             protected JTableHeader createDefaultTableHeader() {
@@ -136,7 +162,61 @@ public class FriendStatisticsPanel extends JPanel {
         add(topSection, BorderLayout.NORTH);
         add(createMainTableCard(), BorderLayout.CENTER);
 
-        this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+        if (!liveMode) {
+            this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+            applyFiltersAndSort();
+        } else {
+            refreshFromServer();
+        }
+    }
+
+    public void refreshFromServer() {
+        applyFiltersAndSort();
+    }
+
+    public boolean isLoading() {
+        return loading;
+    }
+
+    public List<FriendStatRecord> getDisplayedRecords() {
+        return tableModel.getRecordsSnapshot();
+    }
+
+    public String getRecordCountText() {
+        return recordCountLabel != null ? recordCountLabel.getText() : "";
+    }
+
+    public String getValidationErrorText() {
+        if (validationBanner != null && validationBanner.isVisible() && validationMessageLabel != null) {
+            return validationMessageLabel.getText();
+        }
+        return "";
+    }
+
+    public void setFiltersForVerification(
+            String nameFilter,
+            String operator,
+            String directCountText,
+            String sortLabel
+    ) {
+        filterDebounceTimer.stop();
+        resettingControls = true;
+        try {
+            if (nameFilterField != null) {
+                nameFilterField.setText(nameFilter == null ? "" : nameFilter);
+            }
+            if (operatorCombo != null && operator != null) {
+                operatorCombo.setSelectedItem(operator);
+            }
+            if (directCountInputField != null) {
+                directCountInputField.setText(directCountText == null ? "" : directCountText);
+            }
+            if (sortCombo != null && sortLabel != null) {
+                sortCombo.setSelectedItem(sortLabel);
+            }
+        } finally {
+            resettingControls = false;
+        }
         applyFiltersAndSort();
     }
 
@@ -208,7 +288,7 @@ public class FriendStatisticsPanel extends JPanel {
     }
 
     private JPanel createSummaryCardsRow() {
-        List<FriendStatRecord> all = userRepository.getFriendStatistics();
+        List<FriendStatRecord> all = liveMode ? List.of() : userRepository.getFriendStatistics();
         int total = all.size();
         int withFriends = (int) all.stream().filter(r -> r.getDirectFriendsCount() > 0).count();
         int maxDirect = all.stream().mapToInt(FriendStatRecord::getDirectFriendsCount).max().orElse(0);
@@ -291,18 +371,22 @@ public class FriendStatisticsPanel extends JPanel {
         nameFilterField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
+        });
+        nameFilterField.addActionListener(e -> {
+            filterDebounceTimer.stop();
+            applyFiltersAndSort();
         });
 
         operatorCombo = new JComboBox<>(OPERATOR_OPTIONS);
@@ -321,18 +405,22 @@ public class FriendStatisticsPanel extends JPanel {
         directCountInputField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleFilterReload();
             }
+        });
+        directCountInputField.addActionListener(e -> {
+            filterDebounceTimer.stop();
+            applyFiltersAndSort();
         });
 
         sortCombo = new JComboBox<>(SORT_OPTIONS);
@@ -514,17 +602,38 @@ public class FriendStatisticsPanel extends JPanel {
         return footer;
     }
 
+    private void scheduleFilterReload() {
+        if (resettingControls) {
+            return;
+        }
+        if (liveMode) {
+            filterDebounceTimer.restart();
+        } else {
+            applyFiltersAndSort();
+        }
+    }
+
     private void resetFilters() {
-        nameFilterField.setText("");
-        operatorCombo.setSelectedIndex(0);
-        directCountInputField.setText("");
-        sortCombo.setSelectedIndex(0);
-        validationBanner.setVisible(false);
+        filterDebounceTimer.stop();
+        resettingControls = true;
+        try {
+            nameFilterField.setText("");
+            operatorCombo.setSelectedIndex(0);
+            directCountInputField.setText("");
+            sortCombo.setSelectedIndex(0);
+            validationBanner.setVisible(false);
+        } finally {
+            resettingControls = false;
+        }
         applyFiltersAndSort();
     }
 
     private void applyFiltersAndSort() {
-        String keyword = nameFilterField != null ? nameFilterField.getText().trim().toLowerCase(Locale.ROOT) : "";
+        if (resettingControls) {
+            return;
+        }
+        String rawKeyword = nameFilterField != null ? nameFilterField.getText().trim() : "";
+        String keyword = rawKeyword.toLowerCase(Locale.ROOT);
         String op = operatorCombo != null ? (String) operatorCombo.getSelectedItem() : "=";
         String numText = directCountInputField != null ? directCountInputField.getText().trim() : "";
 
@@ -545,6 +654,13 @@ public class FriendStatisticsPanel extends JPanel {
 
         if (validationBanner != null) {
             validationBanner.setVisible(false);
+        }
+
+        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
+        if (liveMode) {
+            String opCode = targetCount == null ? "ALL" : mapOperatorToCode(op);
+            loadFriendStatsFromServer(rawKeyword, opCode, targetCount, mapSortOptionToCode(sortOption));
+            return;
         }
 
         List<FriendStatRecord> all = userRepository.getFriendStatistics();
@@ -571,7 +687,6 @@ public class FriendStatisticsPanel extends JPanel {
             filtered.add(r);
         }
 
-        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
         Collator viCollator = Collator.getInstance(Locale.of("vi", "VN"));
         Comparator<FriendStatRecord> cmp = switch (sortOption != null ? sortOption : SORT_OPTIONS[0]) {
             case "Họ tên: A–Z" -> (a, b) -> {
@@ -609,6 +724,144 @@ public class FriendStatisticsPanel extends JPanel {
             );
         }
         updateSelectionStatus();
+    }
+
+    private void loadFriendStatsFromServer(
+            String nameFilter,
+            String comparisonOp,
+            Integer comparisonVal,
+            String sortCode
+    ) {
+        final long reqId = loadSequence.incrementAndGet();
+        int selRow = statsTable.getSelectedRow();
+        FriendStatRecord prev = tableModel.getRecordAt(selRow);
+        final Long prevUserId = prev != null ? prev.getUserId() : null;
+
+        loading = true;
+        if (recordCountLabel != null) {
+            recordCountLabel.setText("Đang tải thống kê bạn bè từ PostgreSQL...");
+        }
+
+        new SwingWorker<DirectMessageTcpClient.AdminFriendStatsPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.AdminFriendStatsPayload doInBackground() throws Exception {
+                return tcpClient.fetchAdminFriendStatistics(nameFilter, comparisonOp, comparisonVal, sortCode);
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != loadSequence.get()) {
+                    return;
+                }
+                loading = false;
+                try {
+                    DirectMessageTcpClient.AdminFriendStatsPayload payload = get();
+                    List<FriendStatRecord> mapped = new ArrayList<>(payload.records().size());
+                    for (DirectMessageTcpClient.AdminFriendStatItemPayload item : payload.records()) {
+                        mapped.add(new FriendStatRecord(
+                                item.userId(),
+                                item.username(),
+                                item.fullName(),
+                                parseLocalDateTime(item.createdAtVn()),
+                                item.locked(),
+                                item.directFriendsCount(),
+                                item.distinctFriendsWithFofCount(),
+                                item.reachableUsernamesSummary()
+                        ));
+                    }
+                    tableModel.setRecords(mapped);
+
+                    if (mapped.isEmpty()) {
+                        viewportCardLayout.show(viewportDeck, CARD_EMPTY);
+                        if (emptyStateDetailLabel != null) {
+                            emptyStateDetailLabel.setText(
+                                    "Không có người dùng nào thỏa mãn điều kiện lọc bạn bè trực tiếp hiện tại."
+                            );
+                        }
+                    } else {
+                        viewportCardLayout.show(viewportDeck, CARD_TABLE);
+                        int rowToSelect = 0;
+                        if (prevUserId != null) {
+                            for (int i = 0; i < mapped.size(); i++) {
+                                if (mapped.get(i).getUserId() == prevUserId) {
+                                    rowToSelect = i;
+                                    break;
+                                }
+                            }
+                        }
+                        statsTable.setRowSelectionInterval(rowToSelect, rowToSelect);
+                    }
+
+                    if (totalUsersCard != null) {
+                        totalUsersCard.setCount(payload.systemTotalUsers());
+                        usersWithFriendsCard.setCount(payload.systemUsersWithFriends());
+                        maxDirectFriendsCard.setCount(payload.systemMaxDirectFriends());
+                        maxFofFriendsCard.setCount(payload.systemMaxFofFriends());
+                    }
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText(
+                                "Hiển thị " + payload.totalMatched() + " / " + payload.systemTotalUsers()
+                                        + " người dùng (PostgreSQL — TCP)"
+                        );
+                    }
+                    updateSelectionStatus();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showValidationError("Yêu cầu tải thống kê bạn bè bị gián đoạn.");
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText("Không thể tải thống kê bạn bè.");
+                    }
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải thống kê bạn bè từ máy chủ."
+                            : cause.getMessage();
+                    showValidationError(msg);
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText("Lỗi kết nối máy chủ TCP");
+                    }
+                }
+            }
+        }.execute();
+    }
+
+    private static String mapOperatorToCode(String op) {
+        if (op == null) {
+            return "EQ";
+        }
+        return switch (op) {
+            case "<" -> "LT";
+            case ">" -> "GT";
+            default -> "EQ";
+        };
+    }
+
+    private static String mapSortOptionToCode(String sortOption) {
+        if (sortOption == null) {
+            return "CREATED_ASC";
+        }
+        return switch (sortOption) {
+            case "Ngày tạo: Mới nhất" -> "CREATED_DESC";
+            case "Họ tên: A–Z" -> "NAME_ASC";
+            case "Họ tên: Z–A" -> "NAME_DESC";
+            default -> "CREATED_ASC";
+        };
+    }
+
+    private static LocalDateTime parseLocalDateTime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.strip();
+        try {
+            return LocalDateTime.parse(trimmed);
+        } catch (DateTimeParseException ignored) {
+            try {
+                return OffsetDateTime.parse(trimmed).atZoneSameInstant(VN_ZONE).toLocalDateTime();
+            } catch (DateTimeParseException ignoredAgain) {
+                return null;
+            }
+        }
     }
 
     private void showValidationError(String message) {
@@ -769,6 +1022,10 @@ public class FriendStatisticsPanel extends JPanel {
                 return null;
             }
             return records.get(rowIndex);
+        }
+
+        public List<FriendStatRecord> getRecordsSnapshot() {
+            return List.copyOf(records);
         }
 
         @Override

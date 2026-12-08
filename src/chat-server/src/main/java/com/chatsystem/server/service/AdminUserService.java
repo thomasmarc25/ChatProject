@@ -7,6 +7,8 @@ import com.chatsystem.server.repository.AdminChatGroupRepository;
 import com.chatsystem.server.repository.AdminChatGroupRepository.AdminChatGroupRow;
 import com.chatsystem.server.repository.AdminChatGroupRepository.AdminGroupMemberRow;
 import com.chatsystem.server.repository.AdminUserRepository;
+import com.chatsystem.server.repository.AdminUserRepository.AdminFriendStatRow;
+import com.chatsystem.server.repository.AdminUserRepository.AdminFriendStatsSummaryRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminNewRegistrationRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserFriendRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
@@ -172,6 +174,28 @@ public class AdminUserService {
             int peakMonthCount,
             int activeMonthsCount,
             int zeroMonthsCount
+    ) {
+    }
+
+    public record AdminFriendStatItemDto(
+            long userId,
+            String username,
+            String fullName,
+            String createdAtVn,
+            boolean locked,
+            int directFriendsCount,
+            int distinctFriendsWithFofCount,
+            String reachableUsernamesSummary
+    ) {
+    }
+
+    public record AdminFriendStatsResultDto(
+            List<AdminFriendStatItemDto> records,
+            int totalMatched,
+            int systemTotalUsers,
+            int systemUsersWithFriends,
+            int systemMaxDirectFriends,
+            int systemMaxFofFriends
     ) {
     }
 
@@ -772,6 +796,95 @@ public class AdminUserService {
                 activeMonths,
                 zeroMonths
         );
+    }
+
+    /**
+     * Admin Friendship Statistics query (Query 8 in {@code script/03_admin_queries.sql}).
+     * Counts accepted direct friends (1-hop) and distinct 1-or-2-hop friends excluding self,
+     * duplicates, and soft-deleted accounts/paths, preserving name filter, comparison filter
+     * ({@code ALL} | {@code EQ} | {@code LT} | {@code GT}), and Vietnamese name / creation-date sorting.
+     */
+    @Transactional(readOnly = true)
+    public AdminFriendStatsResultDto listFriendStatistics(
+            String rawNameFilter,
+            String rawComparisonOp,
+            Integer comparisonVal,
+            String rawSortBy
+    ) {
+        String op = normalizeComparisonOp(rawComparisonOp, comparisonVal);
+        if (!"ALL".equals(op)) {
+            if (comparisonVal == null || comparisonVal < 0) {
+                throw new ProfileException(
+                        "VALIDATION_ERROR",
+                        "Lỗi bộ lọc số lượng bạn trực tiếp: Giá trị phải là số nguyên không âm (>= 0)."
+                );
+            }
+        }
+
+        String nameFilter = rawNameFilter == null ? "" : rawNameFilter.strip();
+        String sortBy = normalizeSortBy(rawSortBy);
+
+        List<AdminFriendStatRow> rows = adminUserRepository.findFriendStatistics(
+                nameFilter,
+                op,
+                comparisonVal,
+                sortBy
+        );
+        AdminFriendStatsSummaryRow summary = adminUserRepository.fetchFriendStatisticsSummary();
+
+        List<AdminFriendStatItemDto> items = new ArrayList<>(rows.size());
+        for (AdminFriendStatRow row : rows) {
+            items.add(new AdminFriendStatItemDto(
+                    row.userId(),
+                    row.username(),
+                    row.fullName(),
+                    row.createdAtVn(),
+                    row.locked(),
+                    row.directFriendsCount(),
+                    row.distinctFriendsWithFofCount(),
+                    row.reachableUsernamesSummary()
+            ));
+        }
+
+        if ("NAME_ASC".equals(sortBy) || "NAME_DESC".equals(sortBy)) {
+            Collator viCollator = Collator.getInstance(Locale.of("vi", "VN"));
+            boolean ascending = "NAME_ASC".equals(sortBy);
+            items.sort((a, b) -> {
+                int cmp = ascending
+                        ? viCollator.compare(a.fullName(), b.fullName())
+                        : viCollator.compare(b.fullName(), a.fullName());
+                return cmp != 0 ? cmp : Long.compare(a.userId(), b.userId());
+            });
+        }
+
+        return new AdminFriendStatsResultDto(
+                List.copyOf(items),
+                items.size(),
+                summary != null ? summary.totalActiveUsers() : items.size(),
+                summary != null ? summary.usersWithDirectFriends() : 0,
+                summary != null ? summary.maxDirectFriends() : 0,
+                summary != null ? summary.maxFofFriends() : 0
+        );
+    }
+
+    private static String normalizeComparisonOp(String rawOp, Integer comparisonVal) {
+        if (comparisonVal == null) {
+            return "ALL";
+        }
+        if (rawOp == null || rawOp.isBlank()) {
+            return "ALL";
+        }
+        String trimmed = rawOp.strip().toUpperCase(Locale.ROOT);
+        return switch (trimmed) {
+            case "ALL" -> "ALL";
+            case "EQ", "=" -> "EQ";
+            case "LT", "<" -> "LT";
+            case "GT", ">" -> "GT";
+            default -> throw new ProfileException(
+                    "VALIDATION_ERROR",
+                    "Toán tử so sánh số bạn trực tiếp không hợp lệ: " + rawOp + " (chỉ hỗ trợ =, <, >)."
+            );
+        };
     }
 
     private static LocalDate parseOptionalDate(String raw, String fieldLabel) {

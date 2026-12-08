@@ -55,6 +55,7 @@ public class AdminMainFrame extends JFrame {
     private SpamReportPanel spamReportPanel;
     private NewUserRegistrationPanel newUserRegistrationPanel;
     private RegistrationChartPanel registrationChartPanel;
+    private FriendStatisticsPanel friendStatisticsPanel;
     private ActivityChartPanel activityChartPanel;
 
     public AdminMainFrame() {
@@ -149,7 +150,7 @@ public class AdminMainFrame extends JFrame {
         this.spamReportPanel = new SpamReportPanel(userRepository, this.tcpClient);
         this.newUserRegistrationPanel = new NewUserRegistrationPanel(userRepository, this.tcpClient);
         this.registrationChartPanel = new RegistrationChartPanel(userRepository, this.tcpClient);
-        FriendStatisticsPanel friendStatisticsPanel = new FriendStatisticsPanel(userRepository);
+        this.friendStatisticsPanel = new FriendStatisticsPanel(userRepository, this.tcpClient);
         UserActivityPanel userActivityPanel = new UserActivityPanel(userRepository);
         this.activityChartPanel = new ActivityChartPanel(userRepository);
 
@@ -228,7 +229,12 @@ public class AdminMainFrame extends JFrame {
                     this.registrationChartPanel.refreshFromServer();
                 }
             }
-            case SidebarPanel.NAV_FRIEND_STATS -> contentCardLayout.show(contentDeckPanel, CARD_FRIEND_STATS);
+            case SidebarPanel.NAV_FRIEND_STATS -> {
+                contentCardLayout.show(contentDeckPanel, CARD_FRIEND_STATS);
+                if (this.tcpClient.isAuthenticated() && this.friendStatisticsPanel != null) {
+                    this.friendStatisticsPanel.refreshFromServer();
+                }
+            }
             case SidebarPanel.NAV_USER_ACTIVITY -> contentCardLayout.show(contentDeckPanel, CARD_USER_ACTIVITY);
             case SidebarPanel.NAV_ACTIVITY_CHART -> contentCardLayout.show(contentDeckPanel, CARD_ACTIVITY_CHART);
             default -> contentCardLayout.show(contentDeckPanel, CARD_USER_MANAGEMENT);
@@ -311,6 +317,10 @@ public class AdminMainFrame extends JFrame {
 
     public RegistrationChartPanel getRegistrationChartPanel() {
         return registrationChartPanel;
+    }
+
+    public FriendStatisticsPanel getFriendStatisticsPanel() {
+        return friendStatisticsPanel;
     }
 
     public ActivityChartPanel getActivityChartPanel() {

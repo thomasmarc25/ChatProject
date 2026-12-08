@@ -98,6 +98,8 @@ class TcpAdminAuthorizationTest {
                                 .toList(),
                         5, 5, 1, 11
                 ));
+        when(adminUserService.listFriendStatistics("", "GT", 2, "NAME_ASC"))
+                .thenReturn(new AdminUserService.AdminFriendStatsResultDto(java.util.List.of(), 0, 24, 18, 5, 10));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -313,5 +315,17 @@ class TcpAdminAuthorizationTest {
         assertEquals("ADMIN_GET_YEARLY_REGISTRATION_CHART_RESULT", adminRegChartOk.get("type"));
         assertEquals(2026, adminRegChartOk.get("year"));
         assertEquals(5, adminRegChartOk.get("totalInYear"));
+
+        Map<String, Object> userFriendStatsDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_FRIEND_STATISTICS\",\"sessionToken\":\"user-token\"}");
+        assertFalse((Boolean) userFriendStatsDenied.get("ok"));
+        assertEquals("FORBIDDEN", userFriendStatsDenied.get("errorCode"));
+        assertEquals("ADMIN_LIST_FRIEND_STATISTICS_RESULT", userFriendStatsDenied.get("type"));
+
+        Map<String, Object> adminFriendStatsOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_FRIEND_STATISTICS\",\"sessionToken\":\"admin-token\",\"comparisonOp\":\"GT\",\"comparisonVal\":2,\"sortBy\":\"NAME_ASC\"}");
+        assertTrue((Boolean) adminFriendStatsOk.get("ok"));
+        assertEquals("ADMIN_LIST_FRIEND_STATISTICS_RESULT", adminFriendStatsOk.get("type"));
+        assertEquals(24, adminFriendStatsOk.get("systemTotalUsers"));
     }
 }

@@ -514,4 +514,48 @@ class AdminUserServiceTest {
         ProfileException badYear = assertThrows(ProfileException.class, () -> service.getYearlyRegistrationChart(1800));
         assertEquals("VALIDATION_ERROR", badYear.errorCode());
     }
+
+    @Test
+    void listsFriendStatisticsWithComparisonFiltersVietnameseSortAndValidation() {
+        AdminUserRepository repo = mock(AdminUserRepository.class);
+        when(repo.findFriendStatistics("", "EQ", 2, "NAME_ASC")).thenReturn(List.of(
+                new AdminUserRepository.AdminFriendStatRow(
+                        31L, "net_b", "Đỗ Mạng B", "2026-12-08T10:00:00", false, 2, 3, "@net_a, @net_c, @net_d"
+                ),
+                new AdminUserRepository.AdminFriendStatRow(
+                        30L, "net_a", "Bùi Mạng A", "2026-12-08T09:00:00", false, 2, 3, "@net_b, @net_c, @net_d"
+                )
+        ));
+        when(repo.fetchFriendStatisticsSummary()).thenReturn(
+                new AdminUserRepository.AdminFriendStatsSummaryRow(5, 4, 3, 3)
+        );
+
+        AdminUserService service = new AdminUserService(
+                repo, mock(PresenceService.class), mock(UserAccountRepository.class),
+                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(AccountLockService.class), mock(PasswordHasher.class),
+                mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
+        );
+
+        AdminUserService.AdminFriendStatsResultDto res = service.listFriendStatistics("", "=", 2, "NAME_ASC");
+        assertEquals(2, res.totalMatched());
+        assertEquals(5, res.systemTotalUsers());
+        assertEquals(4, res.systemUsersWithFriends());
+        assertEquals(3, res.systemMaxDirectFriends());
+        assertEquals(3, res.systemMaxFofFriends());
+        assertEquals("net_a", res.records().get(0).username());
+        assertEquals("net_b", res.records().get(1).username());
+
+        ProfileException negativeVal = assertThrows(
+                ProfileException.class,
+                () -> service.listFriendStatistics("", "GT", -1, "CREATED_ASC")
+        );
+        assertEquals("VALIDATION_ERROR", negativeVal.errorCode());
+
+        ProfileException badOp = assertThrows(
+                ProfileException.class,
+                () -> service.listFriendStatistics("", "NEQ", 2, "CREATED_ASC")
+        );
+        assertEquals("VALIDATION_ERROR", badOp.errorCode());
+    }
 }
