@@ -87,6 +87,19 @@ public class AdminUserRepository {
     ) {
     }
 
+    public record AdminUserActivityRow(
+            long userId,
+            String username,
+            String fullName,
+            String createdAtVn,
+            boolean locked,
+            boolean softDeleted,
+            int appOpenCount,
+            int distinctDirectRecipientsCount,
+            int distinctGroupsMessagedCount
+    ) {
+    }
+
     private final JdbcTemplate jdbcTemplate;
 
     public AdminUserRepository(JdbcTemplate jdbcTemplate) {
@@ -555,5 +568,197 @@ public class AdminUserRepository {
                         rs.getInt("max_fof_friends")
                 )
         );
+    }
+
+    /**
+     * Reuses Query 9A from {@code script/03_admin_queries.sql}:
+     * Computes 3 independent pre-aggregated CTEs ({@code open_counts}, {@code dm_counts},
+     * {@code gm_counts}) before joining to {@code users} so joins never multiply counts:
+     * <ul>
+     *   <li>{@code app_opens}: total {@code app_open_events} in {@code [fromDate, toDate]}</li>
+     *   <li>{@code distinct_direct_recipients}: {@code COUNT(DISTINCT dm.receiver_id)} from
+     *       {@code direct_messages} (ignoring {@code direct_message_hidden}; repeated DMs to
+     *       the same recipient count strictly once)</li>
+     *   <li>{@code distinct_groups_messaged}: {@code COUNT(DISTINCT gm.group_id)} from
+     *       {@code group_messages} (repeated group messages in the same group count strictly once)</li>
+     * </ul>
+     * Only users with at least one metric &gt; 0 in the selected period are included.
+     */
+    public List<AdminUserActivityRow> findUserActivityMetrics(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String nameFilter,
+            String filterMetric,
+            String comparisonOp,
+            Integer comparisonVal,
+            String sortBy
+    ) {
+        List<Object> params = new ArrayList<>();
+        StringBuilder sql = buildActiveUserMetricsCte(fromDate, toDate, params);
+
+        String metricColumn = switch (filterMetric == null ? "APP_OPENS" : filterMetric) {
+            case "DIRECT_RECIPIENTS" -> "m.distinct_direct_recipients";
+            case "GROUPS_MESSAGED" -> "m.distinct_groups_messaged";
+            default -> "m.app_opens";
+        };
+        String safeOp = (comparisonOp == null || comparisonOp.isBlank()) ? "ALL" : comparisonOp;
+        String safeSort = (sortBy == null || sortBy.isBlank()) ? "CREATED_ASC" : sortBy;
+
+        sql.append("""
+                SELECT
+                    m.user_id,
+                    m.username,
+                    m.full_name,
+                    m.created_at_vn,
+                    m.is_locked,
+                    m.is_soft_deleted,
+                    m.app_opens,
+                    m.distinct_direct_recipients,
+                    m.distinct_groups_messaged
+                FROM active_user_metrics m
+                WHERE 1 = 1
+                """);
+
+        if (nameFilter != null && !nameFilter.isBlank()) {
+            String trimmed = nameFilter.strip();
+            sql.append(" AND (m.full_name ILIKE '%' || ? || '%' OR m.username ILIKE '%' || ? || '%')");
+            params.add(trimmed);
+            params.add(trimmed);
+        }
+
+        if (!"ALL".equals(safeOp) && comparisonVal != null) {
+            String sqlOp = switch (safeOp) {
+                case "LT" -> "<";
+                case "GT" -> ">";
+                default -> "=";
+            };
+            sql.append(" AND ").append(metricColumn).append(" ").append(sqlOp).append(" ?");
+            params.add(comparisonVal);
+        }
+
+        sql.append(switch (safeSort) {
+            case "NAME_ASC" -> " ORDER BY m.full_name ASC, m.user_id ASC";
+            case "NAME_DESC" -> " ORDER BY m.full_name DESC, m.user_id DESC";
+            case "CREATED_DESC" -> " ORDER BY m.created_at DESC, m.user_id DESC";
+            default -> " ORDER BY m.created_at ASC, m.user_id ASC";
+        });
+
+        return jdbcTemplate.query(
+                sql.toString(),
+                (rs, rowNum) -> {
+                    LocalDateTime createdVn = rs.getObject("created_at_vn", LocalDateTime.class);
+                    if (createdVn == null) {
+                        Timestamp ts = rs.getTimestamp("created_at_vn");
+                        createdVn = ts != null ? ts.toLocalDateTime() : null;
+                    }
+                    return new AdminUserActivityRow(
+                            rs.getLong("user_id"),
+                            rs.getString("username"),
+                            rs.getString("full_name"),
+                            createdVn != null ? createdVn.format(LOCAL_VN_ISO) : "",
+                            rs.getBoolean("is_locked"),
+                            rs.getBoolean("is_soft_deleted"),
+                            rs.getInt("app_opens"),
+                            rs.getInt("distinct_direct_recipients"),
+                            rs.getInt("distinct_groups_messaged")
+                    );
+                },
+                params.toArray()
+        );
+    }
+
+    /**
+     * Counts all {@code role = 'USER'} accounts that had at least one activity event
+     * (app open, direct message sent, or group message sent) inside {@code [fromDate, toDate]},
+     * prior to name and metric comparison filters.
+     */
+    public int countActiveUsersInPeriod(LocalDate fromDate, LocalDate toDate) {
+        List<Object> params = new ArrayList<>();
+        StringBuilder sql = buildActiveUserMetricsCte(fromDate, toDate, params);
+        sql.append("SELECT COUNT(*)::INT FROM active_user_metrics");
+        Integer count = jdbcTemplate.queryForObject(sql.toString(), Integer.class, params.toArray());
+        return count != null ? count : 0;
+    }
+
+    private static StringBuilder buildActiveUserMetricsCte(
+            LocalDate fromDate,
+            LocalDate toDate,
+            List<Object> params
+    ) {
+        var startTs = fromDate != null ? fromDate.atStartOfDay(VN_ZONE).toOffsetDateTime() : null;
+        var endTs = toDate != null ? toDate.plusDays(1).atStartOfDay(VN_ZONE).toOffsetDateTime() : null;
+
+        StringBuilder sql = new StringBuilder();
+        sql.append("WITH open_counts AS (\n");
+        sql.append("    SELECT aoe.user_id, COUNT(*)::INT AS app_opens\n");
+        sql.append("    FROM app_open_events aoe\n");
+        sql.append("    WHERE 1 = 1\n");
+        if (startTs != null) {
+            sql.append("      AND aoe.opened_at >= ?\n");
+            params.add(startTs);
+        }
+        if (endTs != null) {
+            sql.append("      AND aoe.opened_at < ?\n");
+            params.add(endTs);
+        }
+        sql.append("    GROUP BY aoe.user_id\n");
+        sql.append("),\n");
+
+        sql.append("dm_counts AS (\n");
+        sql.append("    SELECT dm.sender_id AS user_id, COUNT(DISTINCT dm.receiver_id)::INT AS distinct_direct_recipients\n");
+        sql.append("    FROM direct_messages dm\n");
+        sql.append("    WHERE 1 = 1\n");
+        if (startTs != null) {
+            sql.append("      AND dm.sent_at >= ?\n");
+            params.add(startTs);
+        }
+        if (endTs != null) {
+            sql.append("      AND dm.sent_at < ?\n");
+            params.add(endTs);
+        }
+        sql.append("    GROUP BY dm.sender_id\n");
+        sql.append("),\n");
+
+        sql.append("gm_counts AS (\n");
+        sql.append("    SELECT gm.sender_id AS user_id, COUNT(DISTINCT gm.group_id)::INT AS distinct_groups_messaged\n");
+        sql.append("    FROM group_messages gm\n");
+        sql.append("    WHERE 1 = 1\n");
+        if (startTs != null) {
+            sql.append("      AND gm.sent_at >= ?\n");
+            params.add(startTs);
+        }
+        if (endTs != null) {
+            sql.append("      AND gm.sent_at < ?\n");
+            params.add(endTs);
+        }
+        sql.append("    GROUP BY gm.sender_id\n");
+        sql.append("),\n");
+
+        sql.append("""
+                active_user_metrics AS (
+                    SELECT
+                        u.id AS user_id,
+                        u.username,
+                        u.full_name,
+                        u.created_at,
+                        u.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS created_at_vn,
+                        u.is_locked,
+                        (u.deleted_at IS NOT NULL) AS is_soft_deleted,
+                        COALESCE(oc.app_opens, 0) AS app_opens,
+                        COALESCE(dc.distinct_direct_recipients, 0) AS distinct_direct_recipients,
+                        COALESCE(gc.distinct_groups_messaged, 0) AS distinct_groups_messaged
+                    FROM users u
+                    LEFT JOIN open_counts oc ON oc.user_id = u.id
+                    LEFT JOIN dm_counts dc   ON dc.user_id = u.id
+                    LEFT JOIN gm_counts gc   ON gc.user_id = u.id
+                    WHERE u.role = 'USER'
+                      AND (
+                          COALESCE(oc.app_opens, 0) > 0
+                          OR COALESCE(dc.distinct_direct_recipients, 0) > 0
+                          OR COALESCE(gc.distinct_groups_messaged, 0) > 0
+                      )
+                )
+                """);
+        return sql;
     }
 }

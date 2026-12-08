@@ -100,6 +100,8 @@ class TcpAdminAuthorizationTest {
                 ));
         when(adminUserService.listFriendStatistics("", "GT", 2, "NAME_ASC"))
                 .thenReturn(new AdminUserService.AdminFriendStatsResultDto(java.util.List.of(), 0, 24, 18, 5, 10));
+        when(adminUserService.listUserActivity("2026-03-01", "2026-03-31", "", "DIRECT_RECIPIENTS", "EQ", 2, "CREATED_ASC"))
+                .thenReturn(new AdminUserService.AdminUserActivityResultDto(java.util.List.of(), 0, 7, 0, 0, 0));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -327,5 +329,17 @@ class TcpAdminAuthorizationTest {
         assertTrue((Boolean) adminFriendStatsOk.get("ok"));
         assertEquals("ADMIN_LIST_FRIEND_STATISTICS_RESULT", adminFriendStatsOk.get("type"));
         assertEquals(24, adminFriendStatsOk.get("systemTotalUsers"));
+
+        Map<String, Object> userActivityDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_USER_ACTIVITY\",\"sessionToken\":\"user-token\",\"fromDate\":\"2026-03-01\",\"toDate\":\"2026-03-31\"}");
+        assertFalse((Boolean) userActivityDenied.get("ok"));
+        assertEquals("FORBIDDEN", userActivityDenied.get("errorCode"));
+        assertEquals("ADMIN_LIST_USER_ACTIVITY_RESULT", userActivityDenied.get("type"));
+
+        Map<String, Object> adminActivityOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_USER_ACTIVITY\",\"sessionToken\":\"admin-token\",\"fromDate\":\"2026-03-01\",\"toDate\":\"2026-03-31\",\"filterMetric\":\"DIRECT_RECIPIENTS\",\"comparisonOp\":\"EQ\",\"comparisonVal\":2,\"sortBy\":\"CREATED_ASC\"}");
+        assertTrue((Boolean) adminActivityOk.get("ok"));
+        assertEquals("ADMIN_LIST_USER_ACTIVITY_RESULT", adminActivityOk.get("type"));
+        assertEquals(7, adminActivityOk.get("totalActiveInPeriod"));
     }
 }

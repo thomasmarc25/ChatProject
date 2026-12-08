@@ -56,6 +56,7 @@ public class AdminMainFrame extends JFrame {
     private NewUserRegistrationPanel newUserRegistrationPanel;
     private RegistrationChartPanel registrationChartPanel;
     private FriendStatisticsPanel friendStatisticsPanel;
+    private UserActivityPanel userActivityPanel;
     private ActivityChartPanel activityChartPanel;
 
     public AdminMainFrame() {
@@ -151,7 +152,7 @@ public class AdminMainFrame extends JFrame {
         this.newUserRegistrationPanel = new NewUserRegistrationPanel(userRepository, this.tcpClient);
         this.registrationChartPanel = new RegistrationChartPanel(userRepository, this.tcpClient);
         this.friendStatisticsPanel = new FriendStatisticsPanel(userRepository, this.tcpClient);
-        UserActivityPanel userActivityPanel = new UserActivityPanel(userRepository);
+        this.userActivityPanel = new UserActivityPanel(userRepository, this.tcpClient);
         this.activityChartPanel = new ActivityChartPanel(userRepository);
 
         contentDeckPanel.setBackground(AppTheme.PAGE_BG);
@@ -235,7 +236,12 @@ public class AdminMainFrame extends JFrame {
                     this.friendStatisticsPanel.refreshFromServer();
                 }
             }
-            case SidebarPanel.NAV_USER_ACTIVITY -> contentCardLayout.show(contentDeckPanel, CARD_USER_ACTIVITY);
+            case SidebarPanel.NAV_USER_ACTIVITY -> {
+                contentCardLayout.show(contentDeckPanel, CARD_USER_ACTIVITY);
+                if (this.tcpClient.isAuthenticated() && this.userActivityPanel != null) {
+                    this.userActivityPanel.refreshFromServer();
+                }
+            }
             case SidebarPanel.NAV_ACTIVITY_CHART -> contentCardLayout.show(contentDeckPanel, CARD_ACTIVITY_CHART);
             default -> contentCardLayout.show(contentDeckPanel, CARD_USER_MANAGEMENT);
         }
@@ -321,6 +327,10 @@ public class AdminMainFrame extends JFrame {
 
     public FriendStatisticsPanel getFriendStatisticsPanel() {
         return friendStatisticsPanel;
+    }
+
+    public UserActivityPanel getUserActivityPanel() {
+        return userActivityPanel;
     }
 
     public ActivityChartPanel getActivityChartPanel() {

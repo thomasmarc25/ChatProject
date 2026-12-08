@@ -3848,3 +3848,54 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_friend_stats_before_unfriend.png` and `admin_friend_stats_after_unfriend.png` confirming crisp pills, summary cards, reachable summaries, and clean footer spacing.
    - **Pending Student Checks:** Manual Windows test of `Thống kê bạn bè` (test `=`/`<`/`>` filters, perform an unfriend in User app, click Refresh in Admin, and confirm updated 1-hop & 1–2 hop counts).
+
+
+---
+
+## Entry 57 — Connect Admin Active-Users Screen to PostgreSQL via Query 9A (Prompt 28)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 28 received: `2026-12-08 22:49:53 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (start): `2026-12-08 22:50:10 +07:00`; completion: `2026-12-08 23:03:35 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 28 (2026-12-08 22:49:53 +07:00) — Verbatim:**
+     ```text
+     Connect the Admin active-users screen to real app-open events, direct messages and group messages. Follow the documented counting rules for app openings, distinct people chatted with, and distinct groups chatted in. Preserve date and comparison filters. Verify that repeated messages to the same person do not inflate the distinct-person count.
+     ```
+4. **Purpose:**
+   - Connect the existing Admin Active-Users screen (`UserActivityPanel`) to real PostgreSQL `app_open_events`, `direct_messages`, and `group_messages` records via a new Admin-only TCP operation (`ADMIN_LIST_USER_ACTIVITY` -> `ADMIN_LIST_USER_ACTIVITY_RESULT`) directly reusing Query 9A from `script/03_admin_queries.sql` (3 independent pre-aggregated CTEs so joins never multiply counts: total app-open events, `COUNT(DISTINCT dm.receiver_id)` ignoring `direct_message_hidden`, and `COUNT(DISTINCT gm.group_id)`; `Asia/Ho_Chi_Minh` inclusive date-range filtering; active-user inclusion when at least one metric > 0; name/username filtering; exact `=`/`<`/`>` comparison filters on each of the 3 concrete metrics without an aggregate total; and sorting by creation date or Vietnamese full name), and verify end-to-end that repeated messages to the same person do not inflate the distinct-person count (and repeated group messages in one group do not inflate the distinct-group count).
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/AdminUserRepository.java`: added `AdminUserActivityRow`, `findUserActivityMetrics(fromDate, toDate, nameFilter, filterMetric, comparisonOp, comparisonVal, sortBy)`, and `countActiveUsersInPeriod(fromDate, toDate)` directly reusing Query 9A from `script/03_admin_queries.sql` (3 independent pre-aggregated CTEs `open_counts`, `dm_counts`, `gm_counts` joined to `users` with `role = 'USER'` so joins never multiply counts; `COUNT(DISTINCT dm.receiver_id)` ignoring `direct_message_hidden`; `COUNT(DISTINCT gm.group_id)`; inclusive `Asia/Ho_Chi_Minh` date window `[fromDate, toDate + 1 day)`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: added `AdminUserActivityItemDto`, `AdminUserActivityResultDto`, and `@Transactional(readOnly = true) listUserActivity(...)` validating `YYYY-MM-DD` dates, date ordering, strictly 3 allowed concrete metrics (`APP_OPENS`, `DIRECT_RECIPIENTS`, `GROUPS_MESSAGED`), comparison operators (`ALL`/`EQ`/`LT`/`GT`), non-negative integer thresholds, and Vietnamese `Collator` ordering for `NAME_ASC`/`NAME_DESC`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_LIST_USER_ACTIVITY` -> `ADMIN_LIST_USER_ACTIVITY_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added JUnit 5 tests for date/metric comparison validation, rejection of undefined aggregate metrics, Vietnamese name sorting, and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminUserActivityItemPayload`, `AdminUserActivityPayload`, and `fetchAdminUserActivity(...)`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserActivityPanel.java`: added `UserActivityPanel(MockUserRepository, DirectMessageTcpClient)` loading PostgreSQL activity metrics off-EDT via `SwingWorker`, preserving debounced name/metric filtering, date-range controls + presets (`Mẫu Tháng 03/2026 (QUERY 9)` / `Cả năm 2026`), strictly 3 concrete metric filters (`=`/`<`/`>`), validation banner, 4 live summary cards, sorting, concise live footer, and shortened Row-2 hint text (`"3 chỉ số độc lập (=, <, >) • Không tổng gộp"`) to eliminate ellipsis at 1280px.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `UserActivityPanel` with `this.tcpClient`, exposed `getUserActivityPanel()`, and triggered `refreshFromServer()` on navigating to `Người dùng hoạt động`.
+   - **Updated `AI-LOG.md` (`Entry 57`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `Người dùng hoạt động` against his local PostgreSQL database (send multiple DMs to the same peer, refresh Admin active-users screen, verify distinct-person count stays 1, and verify date + metric comparison filters), review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_user_activity_today.png` and `admin_user_activity_march.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `11.451 s`, 30 main Java files + 17 test files; 43/43 JUnit tests passed including `AdminUserServiceTest` 11/11 and `TcpAdminAuthorizationTest` `ADMIN_LIST_USER_ACTIVITY` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `3.583 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `3.852 s`, rebuilt in `4.792 s` after Row-2 hint label polish; 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55469` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19117`, real `REGISTER` test accounts `act_a`/`act_b`/`act_c`, real `RECORD_APP_OPEN` across 2 distinct `launchId`s + duplicate call on Launch #1, 7 real `SEND_DIRECT_MESSAGE`s [5 to `act_b` + 2 to `act_c`] + 1 row in `direct_message_hidden`, 3 repeated `group_messages` in 1 group, real Swing `AdminMainFrame` -> `UserActivityPanel`):**
+     - **PASS [Case 0 — Admin Authorization]:** Ordinary `USER` (`act_a`) denied (`FORBIDDEN`) on `ADMIN_LIST_USER_ACTIVITY`.
+     - **PASS [Case 1 — Repeated Messages Do NOT Inflate Distinct Counts]:** Filtering today (`2026-12-08..2026-12-08`) isolated strictly `act_a` (`Bùi Hoạt Động A`) with exact metrics `appOpenCount=2` (2 distinct launches, duplicate launch call ignored), `distinctDirectRecipientsCount=2` (from 5 repeated DMs to `act_b` + 2 repeated DMs to `act_c` + 1 hidden DM — NOT 7), and `distinctGroupsMessagedCount=1` (from 3 repeated messages in 1 group — NOT 3). Inactive `act_b`/`act_c` were excluded.
+     - **PASS [Case 2 — Date Range Preset & Direct `psql` Cross-Check]:** March 2026 preset (`2026-03-01..2026-03-31`) excluded `act_a` and returned all 7 seeded active users matching direct `psql` Query 9A 100%: `[nguyenvanan|3|2|2, tranthibich|2|1|1, lehoangnam|1|0|1, phamminhchau|0|1|0, hoangquocviet|1|0|0, ngothuyduong|1|0|1, truongducthang|0|1|0]`.
+     - **PASS [Case 3A & 3B — Concrete Metric Comparison Filters (`=`, `<`, `>`) & Vietnamese Sorting]:** Verified all 3 concrete metrics on today's range (`DM = 2` -> 1 row, `DM > 2` -> 0 rows proving no inflation; `GM = 1` -> 1 row, `GM > 1` -> 0 rows; `Opens = 2` -> 1 row, `Opens < 2` -> 0 rows) and on March 2026 (`Opens > 1` -> 2 rows), plus Vietnamese `NAME_ASC` (`firstAsc=Hoàng Quốc Việt`) vs `NAME_DESC` (`firstDesc=Trương Đức Thắng`).
+     - **PASS [Case 4 — Validation Banners]:** Reversed date range (`2026-03-31..2026-03-01`) and negative metric filter (`-1`) triggered the red validation banner cleanly.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_user_activity_today.png` and `admin_user_activity_march.png` confirming crisp metric pills, summary cards, and footer spacing; shortened Row-2 hint label to `"3 chỉ số độc lập (=, <, >) • Không tổng gộp"` to eliminate trailing ellipsis at 1280px before final `chat-admin` rebuild.
+   - **Pending Student Checks:** Manual Windows test of `Người dùng hoạt động` (send multiple DMs to the same peer -> refresh Admin screen -> confirm distinct-person count stays 1, test March 2026 preset and `=`/`<`/`>` metric filters).

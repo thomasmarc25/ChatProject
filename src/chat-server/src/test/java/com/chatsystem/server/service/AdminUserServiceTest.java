@@ -558,4 +558,65 @@ class AdminUserServiceTest {
         );
         assertEquals("VALIDATION_ERROR", badOp.errorCode());
     }
+
+    @Test
+    void listsUserActivityMetricsWithDateComparisonValidationAndVietnameseSort() {
+        AdminUserRepository repo = mock(AdminUserRepository.class);
+        when(repo.findUserActivityMetrics(
+                java.time.LocalDate.of(2026, 3, 1),
+                java.time.LocalDate.of(2026, 3, 31),
+                "",
+                "DIRECT_RECIPIENTS",
+                "EQ",
+                2,
+                "NAME_ASC"
+        )).thenReturn(List.of(
+                new AdminUserRepository.AdminUserActivityRow(
+                        2L, "tranthibich", "Trần Thị Bích", "2026-01-12T08:00:00", false, false, 3, 2, 1
+                ),
+                new AdminUserRepository.AdminUserActivityRow(
+                        1L, "buian", "Bùi Văn An", "2026-01-10T08:00:00", false, false, 2, 2, 0
+                )
+        ));
+        when(repo.countActiveUsersInPeriod(
+                java.time.LocalDate.of(2026, 3, 1),
+                java.time.LocalDate.of(2026, 3, 31)
+        )).thenReturn(7);
+
+        AdminUserService service = new AdminUserService(
+                repo, mock(PresenceService.class), mock(UserAccountRepository.class),
+                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(AccountLockService.class), mock(PasswordHasher.class),
+                mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
+        );
+
+        AdminUserService.AdminUserActivityResultDto res = service.listUserActivity(
+                "2026-03-01", "2026-03-31", "", "Số người đã chat", "=", 2, "NAME_ASC"
+        );
+        assertEquals(2, res.totalMatched());
+        assertEquals(7, res.totalActiveInPeriod());
+        assertEquals(5, res.sumAppOpens());
+        assertEquals(4, res.sumDirectRecipients());
+        assertEquals(1, res.sumGroupsMessaged());
+        assertEquals("buian", res.records().get(0).username());
+        assertEquals("tranthibich", res.records().get(1).username());
+
+        ProfileException reversed = assertThrows(
+                ProfileException.class,
+                () -> service.listUserActivity("2026-03-31", "2026-03-01", "", "APP_OPENS", "ALL", null, "CREATED_ASC")
+        );
+        assertEquals("VALIDATION_ERROR", reversed.errorCode());
+
+        ProfileException negativeVal = assertThrows(
+                ProfileException.class,
+                () -> service.listUserActivity("2026-03-01", "2026-03-31", "", "APP_OPENS", "GT", -1, "CREATED_ASC")
+        );
+        assertEquals("VALIDATION_ERROR", negativeVal.errorCode());
+
+        ProfileException invalidMetric = assertThrows(
+                ProfileException.class,
+                () -> service.listUserActivity("2026-03-01", "2026-03-31", "", "TOTAL_ACTIVITY", "GT", 1, "CREATED_ASC")
+        );
+        assertEquals("VALIDATION_ERROR", invalidMetric.errorCode());
+    }
 }

@@ -582,8 +582,64 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_LIST_NEW_REGISTRATIONS" -> handleAdminListNewRegistrations(root);
             case "ADMIN_GET_YEARLY_REGISTRATION_CHART" -> handleAdminGetYearlyRegistrationChart(root);
             case "ADMIN_LIST_FRIEND_STATISTICS" -> handleAdminListFriendStatistics(root);
+            case "ADMIN_LIST_USER_ACTIVITY" -> handleAdminListUserActivity(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminListUserActivity(JsonNode root) {
+        String fromDate = root.has("fromDate") && !root.get("fromDate").isNull()
+                ? root.get("fromDate").asText("")
+                : null;
+        String toDate = root.has("toDate") && !root.get("toDate").isNull()
+                ? root.get("toDate").asText("")
+                : null;
+        String nameFilter = root.has("nameFilter") && !root.get("nameFilter").isNull()
+                ? root.get("nameFilter").asText("")
+                : "";
+        String filterMetric = root.has("filterMetric") && !root.get("filterMetric").isNull()
+                ? root.get("filterMetric").asText("APP_OPENS")
+                : "APP_OPENS";
+        String comparisonOp = root.has("comparisonOp") && !root.get("comparisonOp").isNull()
+                ? root.get("comparisonOp").asText("ALL")
+                : "ALL";
+        Integer comparisonVal = null;
+        if (root.has("comparisonVal") && !root.get("comparisonVal").isNull()) {
+            JsonNode valNode = root.get("comparisonVal");
+            if (valNode.isInt() || valNode.isLong()) {
+                comparisonVal = valNode.asInt();
+            } else if (!valNode.asText("").isBlank()) {
+                try {
+                    comparisonVal = Integer.parseInt(valNode.asText("").strip());
+                } catch (NumberFormatException ex) {
+                    throw new ProfileException(
+                            "VALIDATION_ERROR",
+                            "Lỗi bộ lọc chỉ số hoạt động: \"" + valNode.asText("")
+                                    + "\" không phải là số nguyên hợp lệ (ví dụ: 0, 1, 2)."
+                    );
+                }
+            }
+        }
+        String sortBy = root.path("sortBy").asText("CREATED_ASC");
+
+        AdminUserService.AdminUserActivityResultDto result = adminUserService.listUserActivity(
+                fromDate,
+                toDate,
+                nameFilter,
+                filterMetric,
+                comparisonOp,
+                comparisonVal,
+                sortBy
+        );
+
+        Map<String, Object> resp = okResponse("ADMIN_LIST_USER_ACTIVITY_RESULT");
+        resp.put("records", result.records());
+        resp.put("totalMatched", result.totalMatched());
+        resp.put("totalActiveInPeriod", result.totalActiveInPeriod());
+        resp.put("sumAppOpens", result.sumAppOpens());
+        resp.put("sumDirectRecipients", result.sumDirectRecipients());
+        resp.put("sumGroupsMessaged", result.sumGroupsMessaged());
+        return resp;
     }
 
     private Map<String, Object> handleAdminListFriendStatistics(JsonNode root) {

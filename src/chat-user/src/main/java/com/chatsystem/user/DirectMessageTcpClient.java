@@ -1708,6 +1708,91 @@ public final class DirectMessageTcpClient {
         );
     }
 
+    public record AdminUserActivityItemPayload(
+            long userId,
+            String username,
+            String fullName,
+            String createdAtVn,
+            boolean locked,
+            boolean softDeleted,
+            int appOpenCount,
+            int distinctDirectRecipientsCount,
+            int distinctGroupsMessagedCount
+    ) {
+    }
+
+    public record AdminUserActivityPayload(
+            List<AdminUserActivityItemPayload> records,
+            int totalMatched,
+            int totalActiveInPeriod,
+            int sumAppOpens,
+            int sumDirectRecipients,
+            int sumGroupsMessaged
+    ) {
+    }
+
+    /**
+     * Fetches real Admin Active Users &amp; 3 Independent Activity Metrics from PostgreSQL via
+     * {@code ADMIN_LIST_USER_ACTIVITY} (reusing Query 9A from {@code script/03_admin_queries.sql}).
+     */
+    public AdminUserActivityPayload fetchAdminUserActivity(
+            String fromDate,
+            String toDate,
+            String nameFilter,
+            String filterMetric,
+            String comparisonOp,
+            Integer comparisonVal,
+            String sortBy
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_LIST_USER_ACTIVITY");
+        attachSessionToken(req);
+        if (fromDate != null && !fromDate.isBlank()) {
+            req.put("fromDate", fromDate.strip());
+        }
+        if (toDate != null && !toDate.isBlank()) {
+            req.put("toDate", toDate.strip());
+        }
+        req.put("nameFilter", nameFilter == null ? "" : nameFilter.strip());
+        req.put("filterMetric", (filterMetric == null || filterMetric.isBlank()) ? "APP_OPENS" : filterMetric.strip());
+        req.put("comparisonOp", (comparisonOp == null || comparisonOp.isBlank()) ? "ALL" : comparisonOp.strip());
+        if (comparisonVal != null) {
+            req.put("comparisonVal", comparisonVal);
+        }
+        req.put("sortBy", (sortBy == null || sortBy.isBlank()) ? "CREATED_ASC" : sortBy);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối tải danh sách người dùng hoạt động.");
+            throw new IOException(err);
+        }
+        List<AdminUserActivityItemPayload> items = new ArrayList<>();
+        JsonNode array = resp.path("records");
+        if (array.isArray()) {
+            for (JsonNode item : array) {
+                items.add(new AdminUserActivityItemPayload(
+                        item.path("userId").asLong(),
+                        item.path("username").asText(""),
+                        item.path("fullName").asText(""),
+                        item.path("createdAtVn").asText(""),
+                        item.path("locked").asBoolean(false),
+                        item.path("softDeleted").asBoolean(false),
+                        item.path("appOpenCount").asInt(0),
+                        item.path("distinctDirectRecipientsCount").asInt(0),
+                        item.path("distinctGroupsMessagedCount").asInt(0)
+                ));
+            }
+        }
+        return new AdminUserActivityPayload(
+                List.copyOf(items),
+                resp.path("totalMatched").asInt(items.size()),
+                resp.path("totalActiveInPeriod").asInt(items.size()),
+                resp.path("sumAppOpens").asInt(0),
+                resp.path("sumDirectRecipients").asInt(0),
+                resp.path("sumGroupsMessaged").asInt(0)
+        );
+    }
+
     private static AdminSpamReportItemPayload parseAdminSpamReportItem(JsonNode item) {
         Long dmId = (item.has("directMessageId") && !item.get("directMessageId").isNull())
                 ? item.get("directMessageId").asLong()

@@ -10,6 +10,7 @@ import com.chatsystem.server.repository.AdminUserRepository;
 import com.chatsystem.server.repository.AdminUserRepository.AdminFriendStatRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminFriendStatsSummaryRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminNewRegistrationRow;
+import com.chatsystem.server.repository.AdminUserRepository.AdminUserActivityRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserFriendRow;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
 import com.chatsystem.server.repository.AdminUserRepository.MonthlyCountRow;
@@ -196,6 +197,29 @@ public class AdminUserService {
             int systemUsersWithFriends,
             int systemMaxDirectFriends,
             int systemMaxFofFriends
+    ) {
+    }
+
+    public record AdminUserActivityItemDto(
+            long userId,
+            String username,
+            String fullName,
+            String createdAtVn,
+            boolean locked,
+            boolean softDeleted,
+            int appOpenCount,
+            int distinctDirectRecipientsCount,
+            int distinctGroupsMessagedCount
+    ) {
+    }
+
+    public record AdminUserActivityResultDto(
+            List<AdminUserActivityItemDto> records,
+            int totalMatched,
+            int totalActiveInPeriod,
+            int sumAppOpens,
+            int sumDirectRecipients,
+            int sumGroupsMessaged
     ) {
     }
 
@@ -865,6 +889,119 @@ public class AdminUserService {
                 summary != null ? summary.maxDirectFriends() : 0,
                 summary != null ? summary.maxFofFriends() : 0
         );
+    }
+
+    /**
+     * Admin Active Users &amp; 3 Independent Activity Metrics query (Query 9A in
+     * {@code script/03_admin_queries.sql}).
+     * Evaluates app openings, distinct direct-message recipients, and distinct groups messaged
+     * inside {@code [rawFromDate, rawToDate]} in {@code Asia/Ho_Chi_Minh}, preserving name filter,
+     * concrete metric comparison filter ({@code APP_OPENS} | {@code DIRECT_RECIPIENTS} |
+     * {@code GROUPS_MESSAGED} with {@code ALL} | {@code EQ} | {@code LT} | {@code GT}),
+     * and creation-date or Vietnamese full-name sorting.
+     */
+    @Transactional(readOnly = true)
+    public AdminUserActivityResultDto listUserActivity(
+            String rawFromDate,
+            String rawToDate,
+            String rawNameFilter,
+            String rawFilterMetric,
+            String rawComparisonOp,
+            Integer comparisonVal,
+            String rawSortBy
+    ) {
+        LocalDate fromDate = parseOptionalDate(rawFromDate, "Từ ngày");
+        LocalDate toDate = parseOptionalDate(rawToDate, "Đến ngày");
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new ProfileException(
+                    "VALIDATION_ERROR",
+                    "Lỗi khoảng thời gian: 'Từ ngày' (" + fromDate + ") không được lớn hơn 'Đến ngày' (" + toDate + ")."
+            );
+        }
+
+        String filterMetric = normalizeActivityMetric(rawFilterMetric);
+        String op = normalizeComparisonOp(rawComparisonOp, comparisonVal);
+        if (!"ALL".equals(op)) {
+            if (comparisonVal == null || comparisonVal < 0) {
+                throw new ProfileException(
+                        "VALIDATION_ERROR",
+                        "Lỗi bộ lọc chỉ số hoạt động: Giá trị so sánh không được là số âm (" + comparisonVal + ")."
+                );
+            }
+        }
+
+        String nameFilter = rawNameFilter == null ? "" : rawNameFilter.strip();
+        String sortBy = normalizeSortBy(rawSortBy);
+
+        List<AdminUserActivityRow> rows = adminUserRepository.findUserActivityMetrics(
+                fromDate,
+                toDate,
+                nameFilter,
+                filterMetric,
+                op,
+                comparisonVal,
+                sortBy
+        );
+        int totalActiveInPeriod = adminUserRepository.countActiveUsersInPeriod(fromDate, toDate);
+
+        List<AdminUserActivityItemDto> items = new ArrayList<>(rows.size());
+        int sumAppOpens = 0;
+        int sumDirectRecipients = 0;
+        int sumGroupsMessaged = 0;
+        for (AdminUserActivityRow row : rows) {
+            sumAppOpens += row.appOpenCount();
+            sumDirectRecipients += row.distinctDirectRecipientsCount();
+            sumGroupsMessaged += row.distinctGroupsMessagedCount();
+            items.add(new AdminUserActivityItemDto(
+                    row.userId(),
+                    row.username(),
+                    row.fullName(),
+                    row.createdAtVn(),
+                    row.locked(),
+                    row.softDeleted(),
+                    row.appOpenCount(),
+                    row.distinctDirectRecipientsCount(),
+                    row.distinctGroupsMessagedCount()
+            ));
+        }
+
+        if ("NAME_ASC".equals(sortBy) || "NAME_DESC".equals(sortBy)) {
+            Collator viCollator = Collator.getInstance(Locale.of("vi", "VN"));
+            boolean ascending = "NAME_ASC".equals(sortBy);
+            items.sort((a, b) -> {
+                int cmp = ascending
+                        ? viCollator.compare(a.fullName(), b.fullName())
+                        : viCollator.compare(b.fullName(), a.fullName());
+                return cmp != 0 ? cmp : Long.compare(a.userId(), b.userId());
+            });
+        }
+
+        return new AdminUserActivityResultDto(
+                List.copyOf(items),
+                items.size(),
+                Math.max(totalActiveInPeriod, items.size()),
+                sumAppOpens,
+                sumDirectRecipients,
+                sumGroupsMessaged
+        );
+    }
+
+    private static String normalizeActivityMetric(String rawMetric) {
+        if (rawMetric == null || rawMetric.isBlank()) {
+            return "APP_OPENS";
+        }
+        String trimmed = rawMetric.strip();
+        String upper = trimmed.toUpperCase(Locale.ROOT);
+        return switch (upper) {
+            case "APP_OPENS", "SỐ LẦN MỞ ỨNG DỤNG" -> "APP_OPENS";
+            case "DIRECT_RECIPIENTS", "PEOPLE_CHATTED", "SỐ NGƯỜI ĐÃ CHAT" -> "DIRECT_RECIPIENTS";
+            case "GROUPS_MESSAGED", "GROUPS_CHATTED", "SỐ NHÓM ĐÃ CHAT" -> "GROUPS_MESSAGED";
+            default -> throw new ProfileException(
+                    "VALIDATION_ERROR",
+                    "Chỉ số hoạt động không hợp lệ: \"" + trimmed
+                            + "\". Chỉ hỗ trợ 3 chỉ số: Số lần mở ứng dụng, Số người đã chat, Số nhóm đã chat."
+            );
+        };
     }
 
     private static String normalizeComparisonOp(String rawOp, Integer comparisonVal) {

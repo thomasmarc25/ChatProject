@@ -4,6 +4,9 @@ import com.chatsystem.admin.components.StatCard;
 import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.model.UserActivityRecord;
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
+import com.chatsystem.user.DirectMessageTcpClient.AdminUserActivityItemPayload;
+import com.chatsystem.user.DirectMessageTcpClient.AdminUserActivityPayload;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -17,6 +20,8 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
@@ -40,11 +45,14 @@ import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.text.Collator;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Active Users & Activity Metrics screen panel (Requirement 8 / Step G - D).
@@ -79,11 +87,21 @@ public class UserActivityPanel extends JPanel {
             "Họ tên: Z–A"
     };
 
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private final MockUserRepository userRepository;
+    private final DirectMessageTcpClient tcpClient;
+    private final boolean liveMode;
+    private final String defaultFromDate;
+    private final String defaultToDate;
     private final UserActivityTableModel tableModel;
     private final JTable activityTable;
     private final CardLayout viewportCardLayout;
     private final JPanel viewportDeck;
+    private final AtomicInteger loadSequence = new AtomicInteger(0);
+    private final Timer filterDebounceTimer;
+    private boolean resettingControls = false;
+    private volatile boolean loading = false;
 
     private StatCard activeUsersCountCard;
     private StatCard totalAppOpensCard;
@@ -104,12 +122,23 @@ public class UserActivityPanel extends JPanel {
     private JLabel emptyStateDetailLabel;
 
     public UserActivityPanel(MockUserRepository userRepository) {
+        this(userRepository, null);
+    }
+
+    public UserActivityPanel(MockUserRepository userRepository, DirectMessageTcpClient tcpClient) {
         super(new BorderLayout(0, AppTheme.SPACING_MD - 2));
         this.userRepository = userRepository;
+        this.tcpClient = tcpClient;
+        this.liveMode = tcpClient != null && tcpClient.isAuthenticated();
+        int currentYear = LocalDate.now(VN_ZONE).getYear();
+        this.defaultFromDate = this.liveMode ? (currentYear + "-01-01") : "2026-03-01";
+        this.defaultToDate = this.liveMode ? (currentYear + "-12-31") : "2026-03-31";
         this.tableModel = new UserActivityTableModel(new ArrayList<>());
         this.activityTable = new JTable(tableModel);
         this.viewportCardLayout = new CardLayout();
         this.viewportDeck = new JPanel(viewportCardLayout);
+        this.filterDebounceTimer = new Timer(250, e -> applyFiltersAndSort());
+        this.filterDebounceTimer.setRepeats(false);
 
         setBackground(AppTheme.PAGE_BG);
         setBorder(BorderFactory.createEmptyBorder(
@@ -127,8 +156,79 @@ public class UserActivityPanel extends JPanel {
         add(topSection, BorderLayout.NORTH);
         add(createMainTableCard(), BorderLayout.CENTER);
 
-        this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+        if (!this.liveMode && this.userRepository != null) {
+            this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+        }
         applyFiltersAndSort();
+    }
+
+    public void refreshFromServer() {
+        applyFiltersAndSort();
+    }
+
+    public boolean isLoading() {
+        return loading;
+    }
+
+    public List<UserActivityRecord> getDisplayedRecords() {
+        return tableModel.getRecordsSnapshot();
+    }
+
+    public String getValidationErrorText() {
+        if (validationBanner != null && validationBanner.isVisible() && validationMessageLabel != null) {
+            return validationMessageLabel.getText();
+        }
+        return "";
+    }
+
+    public void setFiltersForVerification(
+            String fromDate,
+            String toDate,
+            String nameFilter,
+            String metricOption,
+            String operatorOption,
+            String metricValue,
+            String sortOption
+    ) {
+        filterDebounceTimer.stop();
+        resettingControls = true;
+        try {
+            if (fromDateField != null && fromDate != null) {
+                fromDateField.setText(fromDate);
+            }
+            if (toDateField != null && toDate != null) {
+                toDateField.setText(toDate);
+            }
+            if (nameFilterField != null && nameFilter != null) {
+                nameFilterField.setText(nameFilter);
+            }
+            if (metricCombo != null && metricOption != null) {
+                metricCombo.setSelectedItem(metricOption);
+            }
+            if (operatorCombo != null && operatorOption != null) {
+                operatorCombo.setSelectedItem(operatorOption);
+            }
+            if (metricValueField != null && metricValue != null) {
+                metricValueField.setText(metricValue);
+            }
+            if (sortCombo != null && sortOption != null) {
+                sortCombo.setSelectedItem(sortOption);
+            }
+        } finally {
+            resettingControls = false;
+        }
+        applyFiltersAndSort();
+    }
+
+    private void scheduleDebouncedFilter() {
+        if (resettingControls) {
+            return;
+        }
+        if (liveMode) {
+            filterDebounceTimer.restart();
+        } else {
+            applyFiltersAndSort();
+        }
     }
 
     private JPanel createPageIntroBar() {
@@ -145,7 +245,9 @@ public class UserActivityPanel extends JPanel {
         titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel subtitleLabel = new JLabel(
-                "Thống kê 3 chỉ số độc lập theo khoảng thời gian: Số lần mở ứng dụng, Số người đã chat, Số nhóm đã chat (QUERY 9A & 9B)"
+                liveMode
+                        ? "Dữ liệu thực từ PostgreSQL (app_open_events, direct_messages, group_messages — QUERY 9A)"
+                        : "Thống kê 3 chỉ số độc lập theo khoảng thời gian: Số lần mở ứng dụng, Số người đã chat, Số nhóm đã chat (QUERY 9A & 9B)"
         );
         subtitleLabel.setFont(AppTheme.FONT_BODY);
         subtitleLabel.setForeground(AppTheme.TEXT_SECONDARY);
@@ -161,17 +263,29 @@ public class UserActivityPanel extends JPanel {
         JButton marchPresetBtn = createPrimaryOutlineButton("Mẫu Tháng 03/2026 (QUERY 9)", 202);
         marchPresetBtn.setToolTipText("Áp dụng khoảng thời gian 2026-03-01 đến 2026-03-31 khớp với Test Case 9 trong SQL");
         marchPresetBtn.addActionListener(e -> {
-            fromDateField.setText("2026-03-01");
-            toDateField.setText("2026-03-31");
-            metricValueField.setText("");
+            filterDebounceTimer.stop();
+            resettingControls = true;
+            try {
+                fromDateField.setText("2026-03-01");
+                toDateField.setText("2026-03-31");
+                metricValueField.setText("");
+            } finally {
+                resettingControls = false;
+            }
             applyFiltersAndSort();
         });
 
         JButton allYearBtn = createSecondaryButton("Cả năm 2026", 112);
         allYearBtn.addActionListener(e -> {
-            fromDateField.setText("2026-01-01");
-            toDateField.setText("2026-12-31");
-            metricValueField.setText("");
+            filterDebounceTimer.stop();
+            resettingControls = true;
+            try {
+                fromDateField.setText("2026-01-01");
+                toDateField.setText("2026-12-31");
+                metricValueField.setText("");
+            } finally {
+                resettingControls = false;
+            }
             applyFiltersAndSort();
         });
 
@@ -265,27 +379,27 @@ public class UserActivityPanel extends JPanel {
         nameFilterField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleDebouncedFilter();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleDebouncedFilter();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleDebouncedFilter();
             }
         });
 
-        fromDateField = new JTextField("2026-03-01");
+        fromDateField = new JTextField(defaultFromDate);
         fromDateField.setFont(AppTheme.FONT_BODY);
         fromDateField.setPreferredSize(new Dimension(112, AppTheme.CONTROL_HEIGHT));
         fromDateField.setMinimumSize(new Dimension(112, AppTheme.CONTROL_HEIGHT));
         fromDateField.addActionListener(e -> applyFiltersAndSort());
 
-        toDateField = new JTextField("2026-03-31");
+        toDateField = new JTextField(defaultToDate);
         toDateField.setFont(AppTheme.FONT_BODY);
         toDateField.setPreferredSize(new Dimension(112, AppTheme.CONTROL_HEIGHT));
         toDateField.setMinimumSize(new Dimension(112, AppTheme.CONTROL_HEIGHT));
@@ -298,7 +412,11 @@ public class UserActivityPanel extends JPanel {
         sortCombo.setFont(AppTheme.FONT_BODY);
         sortCombo.setPreferredSize(new Dimension(176, AppTheme.CONTROL_HEIGHT));
         sortCombo.setMinimumSize(new Dimension(176, AppTheme.CONTROL_HEIGHT));
-        sortCombo.addActionListener(e -> applyFiltersAndSort());
+        sortCombo.addActionListener(e -> {
+            if (!resettingControls) {
+                applyFiltersAndSort();
+            }
+        });
 
         GridBagConstraints gbc1 = new GridBagConstraints();
         gbc1.gridy = 0;
@@ -348,13 +466,21 @@ public class UserActivityPanel extends JPanel {
         metricCombo.setPreferredSize(new Dimension(188, AppTheme.CONTROL_HEIGHT));
         metricCombo.setMinimumSize(new Dimension(188, AppTheme.CONTROL_HEIGHT));
         metricCombo.setToolTipText("Chọn 1 trong 3 chỉ số hoạt động cụ thể (Không dùng chỉ số tổng gộp không xác định)");
-        metricCombo.addActionListener(e -> applyFiltersAndSort());
+        metricCombo.addActionListener(e -> {
+            if (!resettingControls) {
+                applyFiltersAndSort();
+            }
+        });
 
         operatorCombo = new JComboBox<>(OPERATOR_OPTIONS);
         operatorCombo.setFont(AppTheme.FONT_BODY_BOLD);
         operatorCombo.setPreferredSize(new Dimension(64, AppTheme.CONTROL_HEIGHT));
         operatorCombo.setMinimumSize(new Dimension(64, AppTheme.CONTROL_HEIGHT));
-        operatorCombo.addActionListener(e -> applyFiltersAndSort());
+        operatorCombo.addActionListener(e -> {
+            if (!resettingControls) {
+                applyFiltersAndSort();
+            }
+        });
 
         metricValueField = new JTextField();
         metricValueField.setFont(AppTheme.FONT_BODY);
@@ -365,22 +491,22 @@ public class UserActivityPanel extends JPanel {
         metricValueField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleDebouncedFilter();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleDebouncedFilter();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                scheduleDebouncedFilter();
             }
         });
 
         JLabel ruleHintLabel = new JLabel(
-                "Chọn 1 trong 3 chỉ số cụ thể (=, <, >) • Không dùng chỉ số tổng"
+                "3 chỉ số độc lập (=, <, >) • Không tổng gộp"
         );
         ruleHintLabel.setFont(AppTheme.FONT_CAPTION);
         ruleHintLabel.setForeground(AppTheme.TEXT_SECONDARY);
@@ -551,24 +677,32 @@ public class UserActivityPanel extends JPanel {
     }
 
     private void resetFilters() {
-        nameFilterField.setText("");
-        fromDateField.setText("2026-03-01");
-        toDateField.setText("2026-03-31");
-        metricCombo.setSelectedIndex(0);
-        operatorCombo.setSelectedIndex(0);
-        metricValueField.setText("");
-        sortCombo.setSelectedIndex(0);
-        validationBanner.setVisible(false);
+        filterDebounceTimer.stop();
+        resettingControls = true;
+        try {
+            nameFilterField.setText("");
+            fromDateField.setText(defaultFromDate);
+            toDateField.setText(defaultToDate);
+            metricCombo.setSelectedIndex(0);
+            operatorCombo.setSelectedIndex(0);
+            metricValueField.setText("");
+            sortCombo.setSelectedIndex(0);
+            validationBanner.setVisible(false);
+        } finally {
+            resettingControls = false;
+        }
         applyFiltersAndSort();
     }
 
     private void applyFiltersAndSort() {
-        String keyword = nameFilterField != null ? nameFilterField.getText().trim().toLowerCase(Locale.ROOT) : "";
+        String rawKeyword = nameFilterField != null ? nameFilterField.getText().trim() : "";
+        String keyword = rawKeyword.toLowerCase(Locale.ROOT);
         String fromText = fromDateField != null ? fromDateField.getText().trim() : "";
         String toText = toDateField != null ? toDateField.getText().trim() : "";
         String selectedMetric = metricCombo != null ? (String) metricCombo.getSelectedItem() : METRIC_APP_OPENS;
         String op = operatorCombo != null ? (String) operatorCombo.getSelectedItem() : "=";
         String numText = metricValueField != null ? metricValueField.getText().trim() : "";
+        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
 
         LocalDate fromDate = null;
         LocalDate toDate = null;
@@ -616,6 +750,14 @@ public class UserActivityPanel extends JPanel {
             validationBanner.setVisible(false);
         }
 
+        if (liveMode) {
+            String metricCode = mapMetricCode(selectedMetric);
+            String opCode = targetMetricVal == null ? "ALL" : mapOperatorCode(op);
+            String sortCode = mapSortCode(sortOption);
+            loadFromServer(fromText, toText, rawKeyword, metricCode, opCode, targetMetricVal, sortCode);
+            return;
+        }
+
         List<UserActivityRecord> activeInPeriod = userRepository.getUserActivityRecords(fromDate, toDate);
         List<UserActivityRecord> filtered = new ArrayList<>();
         for (UserActivityRecord r : activeInPeriod) {
@@ -644,7 +786,6 @@ public class UserActivityPanel extends JPanel {
             filtered.add(r);
         }
 
-        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
         Collator viCollator = Collator.getInstance(Locale.of("vi", "VN"));
         Comparator<UserActivityRecord> cmp = switch (sortOption != null ? sortOption : SORT_OPTIONS[0]) {
             case "Họ tên: A–Z" -> (a, b) -> {
@@ -692,6 +833,143 @@ public class UserActivityPanel extends JPanel {
             );
         }
         updateSelectionStatus();
+    }
+
+    private void loadFromServer(
+            String fromDate,
+            String toDate,
+            String nameFilter,
+            String filterMetric,
+            String comparisonOp,
+            Integer comparisonVal,
+            String sortBy
+    ) {
+        int seq = loadSequence.incrementAndGet();
+        loading = true;
+        if (recordCountLabel != null) {
+            recordCountLabel.setText("Đang tải chỉ số hoạt động từ PostgreSQL...");
+        }
+
+        new SwingWorker<AdminUserActivityPayload, Void>() {
+            @Override
+            protected AdminUserActivityPayload doInBackground() throws Exception {
+                return tcpClient.fetchAdminUserActivity(
+                        fromDate,
+                        toDate,
+                        nameFilter,
+                        filterMetric,
+                        comparisonOp,
+                        comparisonVal,
+                        sortBy
+                );
+            }
+
+            @Override
+            protected void done() {
+                if (seq != loadSequence.get()) {
+                    return;
+                }
+                loading = false;
+                try {
+                    AdminUserActivityPayload payload = get();
+                    List<UserActivityRecord> mapped = new ArrayList<>(payload.records().size());
+                    for (AdminUserActivityItemPayload item : payload.records()) {
+                        mapped.add(new UserActivityRecord(
+                                item.userId(),
+                                item.username(),
+                                item.fullName(),
+                                parseLocalDateTime(item.createdAtVn()),
+                                item.locked(),
+                                item.softDeleted(),
+                                item.appOpenCount(),
+                                item.distinctDirectRecipientsCount(),
+                                item.distinctGroupsMessagedCount()
+                        ));
+                    }
+                    tableModel.setRecords(mapped);
+
+                    if (mapped.isEmpty()) {
+                        viewportCardLayout.show(viewportDeck, CARD_EMPTY);
+                        if (emptyStateDetailLabel != null) {
+                            emptyStateDetailLabel.setText(
+                                    "Không có người dùng hoạt động nào thỏa mãn khoảng ngày hoặc điều kiện chỉ số hiện tại."
+                            );
+                        }
+                    } else {
+                        viewportCardLayout.show(viewportDeck, CARD_TABLE);
+                        activityTable.setRowSelectionInterval(0, 0);
+                    }
+
+                    if (activeUsersCountCard != null) {
+                        activeUsersCountCard.setCount(payload.totalMatched());
+                        totalAppOpensCard.setCount(payload.sumAppOpens());
+                        totalDmPartnersCard.setCount(payload.sumDirectRecipients());
+                        totalGroupsMessagedCard.setCount(payload.sumGroupsMessaged());
+                    }
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText(
+                                "Hiển thị " + payload.totalMatched() + " / " + payload.totalActiveInPeriod()
+                                        + " trong kỳ (PostgreSQL — TCP)"
+                        );
+                    }
+                    updateSelectionStatus();
+                } catch (Exception ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = cause.getMessage() != null && !cause.getMessage().isBlank()
+                            ? cause.getMessage()
+                            : "Không thể tải danh sách người dùng hoạt động từ máy chủ.";
+                    showValidationError("Lỗi tải dữ liệu từ máy chủ: " + msg);
+                    if (recordCountLabel != null) {
+                        recordCountLabel.setText("Lỗi kết nối máy chủ TCP");
+                    }
+                }
+            }
+        }.execute();
+    }
+
+    private static String mapMetricCode(String metricOption) {
+        if (metricOption == null) {
+            return "APP_OPENS";
+        }
+        return switch (metricOption) {
+            case METRIC_PEOPLE_CHATTED -> "DIRECT_RECIPIENTS";
+            case METRIC_GROUPS_CHATTED -> "GROUPS_MESSAGED";
+            default -> "APP_OPENS";
+        };
+    }
+
+    private static String mapOperatorCode(String op) {
+        if (op == null) {
+            return "EQ";
+        }
+        return switch (op) {
+            case "<" -> "LT";
+            case ">" -> "GT";
+            default -> "EQ";
+        };
+    }
+
+    private static String mapSortCode(String sortOption) {
+        if (sortOption == null) {
+            return "CREATED_ASC";
+        }
+        return switch (sortOption) {
+            case "Ngày tạo: Mới nhất" -> "CREATED_DESC";
+            case "Họ tên: A–Z" -> "NAME_ASC";
+            case "Họ tên: Z–A" -> "NAME_DESC";
+            default -> "CREATED_ASC";
+        };
+    }
+
+    private static LocalDateTime parseLocalDateTime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return LocalDateTime.now(VN_ZONE);
+        }
+        try {
+            return LocalDateTime.parse(raw.strip());
+        } catch (DateTimeParseException ex) {
+            return LocalDateTime.now(VN_ZONE);
+        }
     }
 
     private void showValidationError(String message) {
@@ -850,6 +1128,10 @@ public class UserActivityPanel extends JPanel {
                 return null;
             }
             return records.get(rowIndex);
+        }
+
+        public List<UserActivityRecord> getRecordsSnapshot() {
+            return List.copyOf(records);
         }
 
         @Override
