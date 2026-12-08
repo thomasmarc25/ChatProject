@@ -1288,14 +1288,29 @@ public class UserManagementPanel extends JPanel {
         createPasswordUpdateDialog(user).setVisible(true);
     }
 
-    private void openUserLoginHistoryDialog(User user) {
+    public UserLoginHistoryDialog createUserLoginHistoryDialog(User user) {
         Window owner = SwingUtilities.getWindowAncestor(this);
-        UserLoginHistoryDialog dialog = new UserLoginHistoryDialog(
+        if (liveServerMode) {
+            return new UserLoginHistoryDialog(
+                    owner,
+                    user,
+                    (userId, sortOrder) -> LoginHistoryPanel.mapPayloadsToLoginRecords(
+                            tcpClient.fetchAdminLoginHistory(userId, "", null, null, sortOrder).records()
+                    )
+            );
+        }
+        return new UserLoginHistoryDialog(
                 owner,
                 user,
                 userRepository.getLoginHistoryForUser(user.getId())
         );
-        dialog.setVisible(true);
+    }
+
+    private void openUserLoginHistoryDialog(User user) {
+        if (user == null) {
+            return;
+        }
+        createUserLoginHistoryDialog(user).setVisible(true);
     }
 
     private void openUserFriendsDialog(User user) {

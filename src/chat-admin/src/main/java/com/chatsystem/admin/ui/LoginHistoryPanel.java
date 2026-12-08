@@ -4,6 +4,7 @@ import com.chatsystem.admin.components.StatCard;
 import com.chatsystem.admin.data.MockUserRepository;
 import com.chatsystem.admin.model.LoginRecord;
 import com.chatsystem.admin.theme.AppTheme;
+import com.chatsystem.user.DirectMessageTcpClient;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -15,19 +16,18 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
-import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.JTableHeader;
 import javax.swing.table.TableColumnModel;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.FontMetrics;
@@ -39,17 +39,20 @@ import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * System-wide Login History screen panel (Requirement 2 / Step F - A).
  * Displays chronological authentication records ({@code login_history}: login time, username, full name,
- * logout time, IP, and session notes) and explicitly distinguishes authentication events from
- * client application-open statistics ({@code app_open_events}).
+ * logout time, IP, and session notes) loaded from PostgreSQL via {@code ADMIN_LIST_LOGIN_HISTORY}
+ * when authenticated (or from {@link MockUserRepository} in offline preview mode).
  */
 public class LoginHistoryPanel extends JPanel {
 
@@ -62,10 +65,14 @@ public class LoginHistoryPanel extends JPanel {
     };
 
     private final MockUserRepository userRepository;
+    private final DirectMessageTcpClient tcpClient;
+    private final boolean liveServerMode;
     private final SystemLoginTableModel tableModel;
     private final JTable loginTable;
     private final CardLayout viewportCardLayout;
     private final JPanel viewportDeck;
+    private final AtomicLong loadSequence = new AtomicLong(0);
+    private final Timer searchDebounceTimer;
 
     private StatCard totalLoginsCard;
     private StatCard uniqueUsersCard;
@@ -76,19 +83,35 @@ public class LoginHistoryPanel extends JPanel {
     private JTextField fromDateField;
     private JTextField toDateField;
     private JComboBox<String> sortCombo;
+    private JButton resetButton;
     private JPanel validationBanner;
     private JLabel validationMessageLabel;
     private JLabel selectionStatusLabel;
     private JLabel recordCountLabel;
     private JLabel emptyStateDetailLabel;
 
+    private int lastTotalLogins = 0;
+    private int lastDisplayedCount = 0;
+    private volatile boolean liveLoadFinished = false;
+    private boolean suppressFilterEvents = false;
+
     public LoginHistoryPanel(MockUserRepository userRepository) {
+        this(userRepository, null);
+    }
+
+    public LoginHistoryPanel(MockUserRepository userRepository, DirectMessageTcpClient tcpClient) {
         super(new BorderLayout(0, AppTheme.SPACING_MD - 2));
         this.userRepository = userRepository;
-        this.tableModel = new SystemLoginTableModel(userRepository.getAllLoginHistory());
+        this.tcpClient = tcpClient;
+        this.liveServerMode = tcpClient != null && tcpClient.isAuthenticated();
+        this.tableModel = new SystemLoginTableModel(
+                this.liveServerMode ? List.of() : userRepository.getAllLoginHistory()
+        );
         this.loginTable = new JTable(tableModel);
         this.viewportCardLayout = new CardLayout();
         this.viewportDeck = new JPanel(viewportCardLayout);
+        this.searchDebounceTimer = new Timer(220, e -> applyFiltersAndSort());
+        this.searchDebounceTimer.setRepeats(false);
 
         setBackground(AppTheme.PAGE_BG);
         setBorder(BorderFactory.createEmptyBorder(
@@ -106,7 +129,9 @@ public class LoginHistoryPanel extends JPanel {
         add(topSection, BorderLayout.NORTH);
         add(createMainTableCard(), BorderLayout.CENTER);
 
-        this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+        if (!this.liveServerMode) {
+            this.userRepository.addDataChangeListener(this::applyFiltersAndSort);
+        }
         applyFiltersAndSort();
     }
 
@@ -126,9 +151,10 @@ public class LoginHistoryPanel extends JPanel {
         titleLabel.setForeground(AppTheme.TEXT_PRIMARY);
         titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel subtitleLabel = new JLabel(
-                "Theo dõi các phiên đăng nhập xác thực (bảng login_history) theo thứ tự thời gian thực tế"
-        );
+        String subtitleText = liveServerMode
+                ? "Theo dõi các phiên đăng nhập xác thực (bảng login_history) · Dữ liệu PostgreSQL (TCP " + tcpClient.endpoint() + ")"
+                : "Theo dõi các phiên đăng nhập xác thực (bảng login_history) theo thứ tự thời gian thực tế";
+        JLabel subtitleLabel = new JLabel(subtitleText);
         subtitleLabel.setFont(AppTheme.FONT_BODY);
         subtitleLabel.setForeground(AppTheme.TEXT_SECONDARY);
         subtitleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -187,10 +213,10 @@ public class LoginHistoryPanel extends JPanel {
     }
 
     private JPanel createSummaryCardsRow() {
-        List<LoginRecord> all = userRepository.getAllLoginHistory();
-        int totalLogins = all.size();
-        int uniqueUsers = (int) all.stream().map(LoginRecord::getUserId).distinct().count();
-        int openSessions = (int) all.stream().filter(r -> r.getLogoutAt() == null).count();
+        List<LoginRecord> initial = liveServerMode ? List.of() : userRepository.getAllLoginHistory();
+        int totalLogins = initial.size();
+        int uniqueUsers = (int) initial.stream().map(LoginRecord::getUserId).distinct().count();
+        int openSessions = (int) initial.stream().filter(r -> r.getLogoutAt() == null).count();
 
         JPanel cardsGrid = new JPanel(new GridLayout(1, 4, AppTheme.SPACING_MD, 0));
         cardsGrid.setOpaque(false);
@@ -269,18 +295,22 @@ public class LoginHistoryPanel extends JPanel {
         searchField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                onSearchChanged();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                onSearchChanged();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applyFiltersAndSort();
+                onSearchChanged();
             }
+        });
+        searchField.addActionListener(e -> {
+            searchDebounceTimer.stop();
+            applyFiltersAndSort();
         });
 
         fromDateField = new JTextField();
@@ -306,14 +336,19 @@ public class LoginHistoryPanel extends JPanel {
         sortCombo.setFont(AppTheme.FONT_BODY);
         sortCombo.setPreferredSize(new Dimension(150, AppTheme.CONTROL_HEIGHT));
         sortCombo.setMinimumSize(new Dimension(150, AppTheme.CONTROL_HEIGHT));
-        sortCombo.addActionListener(e -> applyFiltersAndSort());
+        sortCombo.addActionListener(e -> {
+            if (!suppressFilterEvents) {
+                searchDebounceTimer.stop();
+                applyFiltersAndSort();
+            }
+        });
 
         JButton clearSelectionBtn = createSecondaryButton("Bỏ chọn", 84);
         clearSelectionBtn.setToolTipText("Bỏ chọn dòng hiện tại để kiểm tra trạng thái chưa chọn (no-selection)");
         clearSelectionBtn.addActionListener(e -> loginTable.clearSelection());
 
-        JButton resetBtn = createSecondaryButton("Làm mới", 88);
-        resetBtn.addActionListener(e -> resetFilters());
+        resetButton = createSecondaryButton("Làm mới", 88);
+        resetButton.addActionListener(e -> resetFilters());
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridy = 0;
@@ -360,7 +395,7 @@ public class LoginHistoryPanel extends JPanel {
 
         gbc.gridx = 9;
         gbc.insets = new Insets(0, 0, 0, 0);
-        toolbar.add(resetBtn, gbc);
+        toolbar.add(resetButton, gbc);
 
         return toolbar;
     }
@@ -496,17 +531,80 @@ public class LoginHistoryPanel extends JPanel {
         return footer;
     }
 
+    private void onSearchChanged() {
+        if (suppressFilterEvents) {
+            return;
+        }
+        if (liveServerMode) {
+            searchDebounceTimer.restart();
+        } else {
+            applyFiltersAndSort();
+        }
+    }
+
+    public void refreshFromServer() {
+        searchDebounceTimer.stop();
+        applyFiltersAndSort();
+    }
+
+    public boolean isLiveLoadFinished() {
+        return liveLoadFinished;
+    }
+
+    public int getTotalLoginsCount() {
+        return lastTotalLogins;
+    }
+
+    public int getDisplayedCount() {
+        return lastDisplayedCount;
+    }
+
+    public JTable getLoginTable() {
+        return loginTable;
+    }
+
+    public JTextField getSearchField() {
+        return searchField;
+    }
+
+    public JTextField getFromDateField() {
+        return fromDateField;
+    }
+
+    public JTextField getToDateField() {
+        return toDateField;
+    }
+
+    public JComboBox<String> getSortCombo() {
+        return sortCombo;
+    }
+
+    public LoginRecord getRecordAtViewRow(int viewRow) {
+        if (viewRow < 0 || viewRow >= loginTable.getRowCount()) {
+            return null;
+        }
+        int modelRow = loginTable.convertRowIndexToModel(viewRow);
+        return tableModel.getRecordAt(modelRow);
+    }
+
     private void resetFilters() {
-        searchField.setText("");
-        fromDateField.setText("");
-        toDateField.setText("");
-        sortCombo.setSelectedIndex(0);
+        searchDebounceTimer.stop();
+        suppressFilterEvents = true;
+        try {
+            searchField.setText("");
+            fromDateField.setText("");
+            toDateField.setText("");
+            sortCombo.setSelectedIndex(0);
+        } finally {
+            suppressFilterEvents = false;
+        }
         validationBanner.setVisible(false);
         applyFiltersAndSort();
     }
 
     private void applyFiltersAndSort() {
-        String keyword = searchField != null ? searchField.getText().trim().toLowerCase(Locale.ROOT) : "";
+        String keywordRaw = searchField != null ? searchField.getText().trim() : "";
+        String keyword = keywordRaw.toLowerCase(Locale.ROOT);
         String fromText = fromDateField != null ? fromDateField.getText().trim() : "";
         String toText = toDateField != null ? toDateField.getText().trim() : "";
 
@@ -541,6 +639,17 @@ public class LoginHistoryPanel extends JPanel {
             validationBanner.setVisible(false);
         }
 
+        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
+        if (liveServerMode) {
+            fetchFromServerAsync(
+                    keywordRaw,
+                    fromDate != null ? fromDate.toString() : null,
+                    toDate != null ? toDate.toString() : null,
+                    "Cũ nhất trước".equals(sortOption) ? "ASC" : "DESC"
+            );
+            return;
+        }
+
         List<LoginRecord> all = userRepository.getAllLoginHistory();
         List<LoginRecord> filtered = new ArrayList<>();
         for (LoginRecord r : all) {
@@ -561,7 +670,6 @@ public class LoginHistoryPanel extends JPanel {
             filtered.add(r);
         }
 
-        String sortOption = sortCombo != null ? (String) sortCombo.getSelectedItem() : SORT_OPTIONS[0];
         Comparator<LoginRecord> cmp = Comparator.comparing(LoginRecord::getLoginAt)
                 .thenComparingLong(LoginRecord::getId);
         if ("Mới nhất trước".equals(sortOption)) {
@@ -569,6 +677,70 @@ public class LoginHistoryPanel extends JPanel {
         }
         filtered.sort(cmp);
 
+        int uniqueUsers = (int) all.stream().map(LoginRecord::getUserId).distinct().count();
+        int openSessions = (int) all.stream().filter(r -> r.getLogoutAt() == null).count();
+        applyDisplayedRecords(filtered, all.size(), uniqueUsers, openSessions);
+        liveLoadFinished = true;
+    }
+
+    private void fetchFromServerAsync(String keyword, String fromDate, String toDate, String sortOrder) {
+        final long reqId = loadSequence.incrementAndGet();
+        liveLoadFinished = false;
+        if (resetButton != null) {
+            resetButton.setEnabled(false);
+        }
+        if (recordCountLabel != null) {
+            recordCountLabel.setForeground(AppTheme.TEXT_SECONDARY);
+            recordCountLabel.setText("Đang tải lịch sử đăng nhập từ PostgreSQL...");
+        }
+
+        new SwingWorker<DirectMessageTcpClient.AdminLoginHistoryListPayload, Void>() {
+            @Override
+            protected DirectMessageTcpClient.AdminLoginHistoryListPayload doInBackground() throws Exception {
+                return tcpClient.fetchAdminLoginHistory(null, keyword, fromDate, toDate, sortOrder);
+            }
+
+            @Override
+            protected void done() {
+                if (reqId != loadSequence.get()) {
+                    return;
+                }
+                if (resetButton != null) {
+                    resetButton.setEnabled(true);
+                }
+                try {
+                    DirectMessageTcpClient.AdminLoginHistoryListPayload payload = get();
+                    List<LoginRecord> mapped = mapPayloadsToLoginRecords(payload.records());
+                    applyDisplayedRecords(
+                            mapped,
+                            payload.systemTotalLogins(),
+                            payload.systemUniqueUsers(),
+                            payload.systemOpenSessions()
+                    );
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    showValidationError("Yêu cầu tải lịch sử đăng nhập bị gián đoạn.");
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = (cause.getMessage() == null || cause.getMessage().isBlank())
+                            ? "Không thể tải lịch sử đăng nhập từ máy chủ TCP."
+                            : cause.getMessage();
+                    showValidationError("Lỗi tải lịch sử đăng nhập: " + msg);
+                } finally {
+                    liveLoadFinished = true;
+                }
+            }
+        }.execute();
+    }
+
+    private void applyDisplayedRecords(
+            List<LoginRecord> filtered,
+            int systemTotalLogins,
+            int systemUniqueUsers,
+            int systemOpenSessions
+    ) {
+        lastTotalLogins = systemTotalLogins;
+        lastDisplayedCount = filtered.size();
         tableModel.setRecords(filtered);
 
         if (filtered.isEmpty()) {
@@ -584,17 +756,51 @@ public class LoginHistoryPanel extends JPanel {
         }
 
         if (totalLoginsCard != null) {
-            totalLoginsCard.setCount(all.size());
-            uniqueUsersCard.setCount((int) all.stream().map(LoginRecord::getUserId).distinct().count());
-            activeSessionsCard.setCount((int) all.stream().filter(r -> r.getLogoutAt() == null).count());
+            totalLoginsCard.setCount(systemTotalLogins);
+            uniqueUsersCard.setCount(systemUniqueUsers);
+            activeSessionsCard.setCount(systemOpenSessions);
             displayedCountCard.setCount(filtered.size());
         }
         if (recordCountLabel != null) {
+            recordCountLabel.setForeground(AppTheme.TEXT_SECONDARY);
             recordCountLabel.setText(
-                    "Hiển thị " + filtered.size() + " / " + all.size() + " phiên (Asia/Ho_Chi_Minh)"
+                    "Hiển thị " + filtered.size() + " / " + systemTotalLogins + " phiên (Asia/Ho_Chi_Minh)"
             );
         }
         updateSelectionStatus();
+    }
+
+    public static List<LoginRecord> mapPayloadsToLoginRecords(
+            List<DirectMessageTcpClient.AdminLoginHistoryItemPayload> payloads
+    ) {
+        List<LoginRecord> result = new ArrayList<>(payloads != null ? payloads.size() : 0);
+        if (payloads == null) {
+            return result;
+        }
+        for (DirectMessageTcpClient.AdminLoginHistoryItemPayload item : payloads) {
+            result.add(new LoginRecord(
+                    item.loginId(),
+                    item.userId(),
+                    item.username(),
+                    item.fullName(),
+                    parseLocalDateTime(item.loginAt()),
+                    parseLocalDateTime(item.logoutAt()),
+                    item.ipAddress(),
+                    item.sessionNote()
+            ));
+        }
+        return result;
+    }
+
+    private static LocalDateTime parseLocalDateTime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(raw.strip());
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private void showValidationError(String message) {

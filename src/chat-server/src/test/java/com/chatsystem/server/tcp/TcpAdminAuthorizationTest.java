@@ -74,6 +74,10 @@ class TcpAdminAuthorizationTest {
                 ));
         when(adminUserService.updateUserPassword(25L, 11L, "NewPass#2026", "Mismatch#999"))
                 .thenThrow(new ProfileException("VALIDATION_ERROR", "Mật khẩu xác nhận không khớp với mật khẩu mới."));
+        when(adminUserService.listLoginHistory(null, "", null, null, "DESC"))
+                .thenReturn(new AdminUserService.AdminLoginHistoryResultDto(java.util.List.of(), 0, 5, 3, 1));
+        when(adminUserService.listLoginHistory(7L, "", null, null, "ASC"))
+                .thenReturn(new AdminUserService.AdminLoginHistoryResultDto(java.util.List.of(), 0, 5, 3, 1));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -211,5 +215,22 @@ class TcpAdminAuthorizationTest {
         assertFalse((Boolean) adminUpdatePwMismatch.get("ok"));
         assertEquals("VALIDATION_ERROR", adminUpdatePwMismatch.get("errorCode"));
         assertEquals("ADMIN_UPDATE_PASSWORD_RESULT", adminUpdatePwMismatch.get("type"));
+
+        Map<String, Object> userLoginHistoryDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_LOGIN_HISTORY\",\"sessionToken\":\"user-token\"}");
+        assertFalse((Boolean) userLoginHistoryDenied.get("ok"));
+        assertEquals("FORBIDDEN", userLoginHistoryDenied.get("errorCode"));
+        assertEquals("ADMIN_LIST_LOGIN_HISTORY_RESULT", userLoginHistoryDenied.get("type"));
+
+        Map<String, Object> adminSystemHistoryOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_LOGIN_HISTORY\",\"sessionToken\":\"admin-token\",\"sortOrder\":\"DESC\"}");
+        assertTrue((Boolean) adminSystemHistoryOk.get("ok"));
+        assertEquals("ADMIN_LIST_LOGIN_HISTORY_RESULT", adminSystemHistoryOk.get("type"));
+        assertEquals(5, adminSystemHistoryOk.get("systemTotalLogins"));
+
+        Map<String, Object> adminUserHistoryOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_LIST_LOGIN_HISTORY\",\"sessionToken\":\"admin-token\",\"userId\":7,\"sortOrder\":\"ASC\"}");
+        assertTrue((Boolean) adminUserHistoryOk.get("ok"));
+        assertEquals("ADMIN_LIST_LOGIN_HISTORY_RESULT", adminUserHistoryOk.get("type"));
     }
 }

@@ -3346,3 +3346,56 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_pw_mismatch.png` and `admin_pw_updated_banner.png`.
    - **Pending Student Checks:** Manual Windows test of Admin password update on Trọng's local PostgreSQL database (mismatch validation -> valid update -> selected user logs in with new password -> another account logs in with its original password unaffected).
+
+
+---
+
+## Entry 48 — Connect System-Wide and Per-User Login History Views to PostgreSQL (Prompt 19)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 19 received: `2026-12-08 12:54:00 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-08 12:54:16 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 19 (2026-12-08 12:54:00 +07:00) — Verbatim:**
+     ```text
+     Connect both existing login-history views to the real records from Prompt 04: system-wide history and history for one selected account. Preserve chronological sorting and the selected-user filter. Verify using two accounts with different login times.
+     ```
+4. **Purpose:**
+   - Connect both existing Admin login-history views (`LoginHistoryPanel` for system-wide login history and `UserLoginHistoryDialog` for a single selected user account) to real PostgreSQL `login_history` records recorded by Prompt 04 via an Admin-only TCP operation (`ADMIN_LIST_LOGIN_HISTORY` -> `ADMIN_LIST_LOGIN_HISTORY_RESULT`) reusing Query 2A & Query 3 semantics from `script/03_admin_queries.sql`, preserving chronological sorting (`DESC` / `ASC`), search/date filtering, and selected-user filtering (`userId`), and verifying end-to-end with two accounts having distinct login timestamps.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/LoginHistoryRepository.java`: added `AdminLoginHistoryRow`, `AdminLoginHistorySummary`, `findAdminLoginHistory(Long targetUserId, String searchKeyword, OffsetDateTime startInclusive, OffsetDateTime endExclusive, boolean ascending)` (reusing Query 2A and Query 3 semantics from `script/03_admin_queries.sql`, retaining soft-deleted historical rows and using half-open `[start, end)` in `Asia/Ho_Chi_Minh`), and `fetchSystemSummary()`.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: injected `LoginHistoryRepository`, added `AdminLoginHistoryItemDto`, `AdminLoginHistoryResultDto`, and `listLoginHistory(Long targetUserId, String rawSearch, String rawFromDate, String rawToDate, String rawSortOrder)` validating `YYYY-MM-DD` date ranges and ordering deterministically (`DESC` / `ASC`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_LIST_LOGIN_HISTORY` -> `ADMIN_LIST_LOGIN_HISTORY_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added unit tests covering system-wide and single-user history queries, chronological `DESC`/`ASC`, date-range validation, and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminLoginHistoryItemPayload`, `AdminLoginHistoryListPayload`, and `fetchAdminLoginHistory(Long userId, String search, String fromDate, String toDate, String sortOrder)` sending `ADMIN_LIST_LOGIN_HISTORY`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/LoginHistoryPanel.java`: added `LoginHistoryPanel(MockUserRepository, DirectMessageTcpClient)` loading real PostgreSQL `login_history` off-EDT via `SwingWorker` with stale-response guard, preserving debounced username/name search, `YYYY-MM-DD` date-range filtering + validation banner, chronological `Mới nhất trước` (`DESC`) / `Cũ nhất trước` (`ASC`) sorting, 4 summary cards, empty-result card, and selection bar.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserLoginHistoryDialog.java`: kept existing preview constructor and added live PostgreSQL mode (`AsyncHistoryLoader`) bound strictly to `user.getId()` with chronological sort toggle (`Mới nhất trước` / `Cũ nhất trước`), refresh button, and `SwingWorker` loading.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createUserLoginHistoryDialog(User)` wired to `tcpClient.fetchAdminLoginHistory(user.getId(), ...)` in authenticated mode.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: wired `LoginHistoryPanel` with `this.tcpClient`, exposed `getLoginHistoryPanel()`, and triggered `refreshFromServer()` upon navigating to `Lịch sử đăng nhập`.
+   - **Updated `AI-LOG.md` (`Entry 48`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of both system-wide and per-user login history views using two accounts with distinct login times against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_login_history_system.png` and `admin_login_history_user_a.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `10.616 s`, 27 main Java files + 15 test files; 32/32 JUnit tests passed including `AdminUserServiceTest` 5/5 and `TcpAdminAuthorizationTest` `ADMIN_LIST_LOGIN_HISTORY` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `3.634 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `3.712 s`, 34 Java files; fixed initial `endpointLabel()` -> `endpoint()` compile error)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55460` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19108`, real Swing `AdminMainFrame`, `LoginHistoryPanel`, and `UserLoginHistoryDialog`):**
+     - **SETUP:** Created two test accounts `@hist_user_a` (`ID #27`) and `@hist_user_b` (`ID #28`), recorded real Prompt 04 logins at distinct timestamps (`@hist_user_a` at `13:00:03` + logout `13:00:04`, `@hist_user_b` at `13:00:05`, `@hist_user_a` again at `13:00:06`).
+     - **PASS [Case 0 — Authorization]:** Ordinary `USER` calling `ADMIN_LIST_LOGIN_HISTORY` rejected (`FORBIDDEN`).
+     - **PASS [Case 1 — System-Wide Login History & Chronological Sort + Search]:** `LoginHistoryPanel` displayed all `18` real `login_history` rows in strict newest-first order (`@hist_user_a` `13:00:06` before `@hist_user_b` `13:00:05` before `@hist_user_a` `13:00:03`), flipped cleanly to oldest-first (`ASC`), and search `"hist_user_b"` returned strictly `1` matching row.
+     - **PASS [Case 2 — Single Selected-Account Dialogs]:** `UserLoginHistoryDialog` for `@hist_user_a` displayed strictly its `2` rows (`13:00:06` open, `13:00:03 -> 13:00:04` closed) with zero rows from `@hist_user_b` and reversed cleanly on `Cũ nhất trước`; dialog for `@hist_user_b` displayed strictly its `1` row (`13:00:05`).
+     - **PASS [Direct DB Check]:** `psql` confirmed `login_history` row counts `hist_user_a = 2`, `hist_user_b = 1`.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_login_history_system.png` and `admin_login_history_user_a.png`.
+   - **Pending Student Checks:** Manual Windows test of both login-history views using two accounts with different login times on Trọng's local PostgreSQL database.

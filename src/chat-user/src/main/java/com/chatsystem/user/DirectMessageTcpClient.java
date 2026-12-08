@@ -798,6 +798,86 @@ public final class DirectMessageTcpClient {
         return resp.path("message").asText("Đã cập nhật mật khẩu mới cho tài khoản người dùng.");
     }
 
+    public record AdminLoginHistoryItemPayload(
+            long loginId,
+            long userId,
+            String username,
+            String fullName,
+            String loginAt,
+            String logoutAt,
+            String ipAddress,
+            boolean userSoftDeleted,
+            String sessionNote
+    ) {
+    }
+
+    public record AdminLoginHistoryListPayload(
+            List<AdminLoginHistoryItemPayload> records,
+            int totalMatched,
+            int systemTotalLogins,
+            int systemUniqueUsers,
+            int systemOpenSessions
+    ) {
+    }
+
+    /**
+     * Fetches real {@code login_history} records from PostgreSQL via {@code ADMIN_LIST_LOGIN_HISTORY}.
+     * Pass {@code userId == null} for the system-wide login history view, or a positive {@code userId}
+     * to filter strictly to one selected account.
+     */
+    public AdminLoginHistoryListPayload fetchAdminLoginHistory(
+            Long userId,
+            String search,
+            String fromDate,
+            String toDate,
+            String sortOrder
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_LIST_LOGIN_HISTORY");
+        attachSessionToken(req);
+        if (userId != null) {
+            req.put("userId", userId);
+        }
+        req.put("search", search == null ? "" : search);
+        if (fromDate != null && !fromDate.isBlank()) {
+            req.put("fromDate", fromDate.strip());
+        }
+        if (toDate != null && !toDate.isBlank()) {
+            req.put("toDate", toDate.strip());
+        }
+        req.put("sortOrder", sortOrder == null || sortOrder.isBlank() ? "DESC" : sortOrder.strip());
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Không thể tải lịch sử đăng nhập từ máy chủ.");
+            throw new IOException(err);
+        }
+        List<AdminLoginHistoryItemPayload> items = new ArrayList<>();
+        JsonNode arr = resp.path("records");
+        if (arr.isArray()) {
+            for (JsonNode item : arr) {
+                items.add(new AdminLoginHistoryItemPayload(
+                        item.path("loginId").asLong(),
+                        item.path("userId").asLong(),
+                        item.path("username").asText(""),
+                        item.path("fullName").asText(""),
+                        item.path("loginAt").isNull() ? null : item.path("loginAt").asText(null),
+                        item.path("logoutAt").isNull() ? null : item.path("logoutAt").asText(null),
+                        item.path("ipAddress").isNull() ? null : item.path("ipAddress").asText(null),
+                        item.path("userSoftDeleted").asBoolean(false),
+                        item.path("sessionNote").asText("")
+                ));
+            }
+        }
+        return new AdminLoginHistoryListPayload(
+                items,
+                resp.path("totalMatched").asInt(items.size()),
+                resp.path("systemTotalLogins").asInt(items.size()),
+                resp.path("systemUniqueUsers").asInt(0),
+                resp.path("systemOpenSessions").asInt(0)
+        );
+    }
+
     /**
      * Queries live server-side online presence for the given usernames (normalized lowercase keys).
      * Pass {@code null} or an empty collection to retrieve all currently online usernames.

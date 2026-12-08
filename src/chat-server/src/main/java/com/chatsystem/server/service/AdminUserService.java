@@ -5,6 +5,9 @@ import com.chatsystem.server.dto.AdminUserListResultDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.repository.AdminUserRepository;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
+import com.chatsystem.server.repository.LoginHistoryRepository;
+import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistoryRow;
+import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistorySummary;
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord;
@@ -16,25 +19,26 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Administrative user-directory query, update, lock/unlock, password-update, and soft-deletion
- * service backing {@code ADMIN_LIST_USERS}, {@code ADMIN_UPDATE_USER}, {@code ADMIN_SET_USER_LOCK},
- * {@code ADMIN_UPDATE_PASSWORD}, and {@code ADMIN_DELETE_USER}. Reuses Query 1 from
- * {@code script/03_admin_queries.sql} via {@link AdminUserRepository}, live presence from
- * {@link PresenceService}, profile validation from {@link UserProfileService}, shared lock/unlock
- * persistence from {@link AccountLockService}, PBKDF2 hashing from {@link PasswordHasher}, and
- * Rule 8 soft-deletion semantics ({@code users.deleted_at}) preserving {@code ON DELETE RESTRICT}
- * foreign keys.
+ * Administrative user-directory query, update, lock/unlock, password-update, login-history,
+ * and soft-deletion service backing {@code ADMIN_LIST_USERS}, {@code ADMIN_UPDATE_USER},
+ * {@code ADMIN_SET_USER_LOCK}, {@code ADMIN_UPDATE_PASSWORD}, {@code ADMIN_LIST_LOGIN_HISTORY},
+ * and {@code ADMIN_DELETE_USER}. Reuses Queries 1, 2A, and 3 from {@code script/03_admin_queries.sql}.
  */
 @Service
 public class AdminUserService {
 
     public static final int DEFAULT_PAGE_SIZE = 10;
     public static final int MAX_PAGE_SIZE = 200;
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     public record DeletedUserResultDto(
             long userId,
@@ -55,6 +59,28 @@ public class AdminUserService {
     ) {
     }
 
+    public record AdminLoginHistoryItemDto(
+            long loginId,
+            long userId,
+            String username,
+            String fullName,
+            String loginAt,
+            String logoutAt,
+            String ipAddress,
+            boolean userSoftDeleted,
+            String sessionNote
+    ) {
+    }
+
+    public record AdminLoginHistoryResultDto(
+            List<AdminLoginHistoryItemDto> records,
+            int totalMatched,
+            int systemTotalLogins,
+            int systemUniqueUsers,
+            int systemOpenSessions
+    ) {
+    }
+
     private final AdminUserRepository adminUserRepository;
     private final PresenceService presenceService;
     private final UserAccountRepository userAccountRepository;
@@ -62,6 +88,7 @@ public class AdminUserService {
     private final AuthSessionManager authSessionManager;
     private final AccountLockService accountLockService;
     private final PasswordHasher passwordHasher;
+    private final LoginHistoryRepository loginHistoryRepository;
 
     public AdminUserService(
             AdminUserRepository adminUserRepository,
@@ -70,7 +97,8 @@ public class AdminUserService {
             UserProfileService userProfileService,
             AuthSessionManager authSessionManager,
             AccountLockService accountLockService,
-            PasswordHasher passwordHasher
+            PasswordHasher passwordHasher,
+            LoginHistoryRepository loginHistoryRepository
     ) {
         this.adminUserRepository = adminUserRepository;
         this.presenceService = presenceService;
@@ -79,6 +107,7 @@ public class AdminUserService {
         this.authSessionManager = authSessionManager;
         this.accountLockService = accountLockService;
         this.passwordHasher = passwordHasher;
+        this.loginHistoryRepository = loginHistoryRepository;
     }
 
     @Transactional(readOnly = true)
@@ -331,6 +360,103 @@ public class AdminUserService {
         String message = "Đã cập nhật mật khẩu mới cho tài khoản @" + target.username()
                 + " (ID #" + target.id() + ").";
         return new PasswordUpdateResultDto(target.id(), target.username(), target.fullName(), message);
+    }
+
+    /**
+     * Queries real {@code login_history} records from PostgreSQL for either the system-wide
+     * view ({@code targetUserId == null}, Query 3) or a single selected account
+     * ({@code targetUserId != null}, Query 2A), preserving chronological sorting
+     * ({@code DESC} newest-first or {@code ASC} oldest-first) and optional search/date filters.
+     */
+    @Transactional(readOnly = true)
+    public AdminLoginHistoryResultDto listLoginHistory(
+            Long targetUserId,
+            String rawSearch,
+            String rawFromDate,
+            String rawToDate,
+            String rawSortOrder
+    ) {
+        if (targetUserId != null && targetUserId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Mã tài khoản cần xem lịch sử đăng nhập không hợp lệ.");
+        }
+
+        LocalDate fromDate = parseOptionalDate(rawFromDate, "Từ ngày");
+        LocalDate toDate = parseOptionalDate(rawToDate, "Đến ngày");
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new ProfileException(
+                    "VALIDATION_ERROR",
+                    "Lỗi khoảng thời gian: 'Từ ngày' (" + fromDate
+                            + ") không được lớn hơn 'Đến ngày' (" + toDate + ")."
+            );
+        }
+
+        OffsetDateTime startInclusive = fromDate != null
+                ? fromDate.atStartOfDay(VN_ZONE).toOffsetDateTime()
+                : null;
+        OffsetDateTime endExclusive = toDate != null
+                ? toDate.plusDays(1).atStartOfDay(VN_ZONE).toOffsetDateTime()
+                : null;
+
+        boolean ascending = "ASC".equalsIgnoreCase(rawSortOrder == null ? "" : rawSortOrder.strip());
+        String keyword = rawSearch == null ? "" : rawSearch.strip();
+
+        List<AdminLoginHistoryRow> rows = loginHistoryRepository.findAdminLoginHistory(
+                targetUserId,
+                keyword,
+                startInclusive,
+                endExclusive,
+                ascending
+        );
+        AdminLoginHistorySummary summary = loginHistoryRepository.fetchSystemSummary();
+
+        List<AdminLoginHistoryItemDto> items = new ArrayList<>(rows.size());
+        for (AdminLoginHistoryRow row : rows) {
+            items.add(new AdminLoginHistoryItemDto(
+                    row.loginId(),
+                    row.userId(),
+                    row.username(),
+                    row.fullName(),
+                    row.loginAtVn(),
+                    row.logoutAtVn(),
+                    row.ipAddress(),
+                    row.userSoftDeleted(),
+                    buildLoginHistoryNote(row)
+            ));
+        }
+
+        return new AdminLoginHistoryResultDto(
+                List.copyOf(items),
+                items.size(),
+                summary.totalLogins(),
+                summary.uniqueUsers(),
+                summary.openSessions()
+        );
+    }
+
+    private static LocalDate parseOptionalDate(String raw, String fieldLabel) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.strip();
+        try {
+            return LocalDate.parse(trimmed);
+        } catch (DateTimeParseException ex) {
+            throw new ProfileException(
+                    "VALIDATION_ERROR",
+                    "Lỗi khoảng thời gian: '" + fieldLabel + "' (\"" + trimmed
+                            + "\") không đúng định dạng YYYY-MM-DD (ví dụ: 2026-03-01)."
+            );
+        }
+    }
+
+    private static String buildLoginHistoryNote(AdminLoginHistoryRow row) {
+        if (row.userSoftDeleted()) {
+            return "Tài khoản đã xóa mềm (giữ lịch sử)";
+        }
+        if ("ADMIN".equalsIgnoreCase(row.role())) {
+            return "Phiên quản trị viên (ADMIN)";
+        }
+        return row.logoutAtVn() == null ? "Phiên xác thực đang mở" : "Phiên xác thực đã kết thúc";
     }
 
     private static String normalizeStatusFilter(String raw) {

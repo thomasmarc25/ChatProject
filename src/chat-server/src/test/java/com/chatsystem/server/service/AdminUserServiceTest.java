@@ -4,11 +4,15 @@ import com.chatsystem.server.dto.AdminUserListResultDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.repository.AdminUserRepository;
 import com.chatsystem.server.repository.AdminUserRepository.AdminUserRow;
+import com.chatsystem.server.repository.LoginHistoryRepository;
+import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistoryRow;
+import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistorySummary;
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord;
 import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.security.PasswordHasher;
+import com.chatsystem.server.service.AdminUserService.AdminLoginHistoryResultDto;
 import com.chatsystem.server.service.AdminUserService.DeletedUserResultDto;
 import com.chatsystem.server.service.AdminUserService.PasswordUpdateResultDto;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
@@ -50,7 +54,8 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
-                mock(AuthSessionManager.class), mock(AccountLockService.class), mock(PasswordHasher.class)
+                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                mock(PasswordHasher.class), mock(LoginHistoryRepository.class)
         );
 
         // Page 1 with pageSize 2
@@ -107,7 +112,8 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
-                mock(AuthSessionManager.class), mock(AccountLockService.class), mock(PasswordHasher.class)
+                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                mock(PasswordHasher.class), mock(LoginHistoryRepository.class)
         );
 
         RegisteredUserDto result = service.updateUser(7L, "Đặng Quang Huy Mới", "huy.new@test.vn", "Q1, TP.HCM", "10/05/2001", "Nam");
@@ -162,7 +168,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService, sessionManager,
-                mock(AccountLockService.class), mock(PasswordHasher.class)
+                mock(AccountLockService.class), mock(PasswordHasher.class), mock(LoginHistoryRepository.class)
         );
 
         DeletedUserResultDto result = service.deleteUser(25L, 42L);
@@ -212,7 +218,8 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
-                mock(AuthSessionManager.class), mock(AccountLockService.class), hasher
+                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                hasher, mock(LoginHistoryRepository.class)
         );
 
         ProfileException mismatchEx = assertThrows(
@@ -249,5 +256,52 @@ class AdminUserServiceTest {
         verify(accountRepo).updatePasswordHash(org.mockito.ArgumentMatchers.eq(11L), hashCaptor.capture());
         assertTrue(hashCaptor.getValue().startsWith("{pbkdf2@sha256$"));
         assertTrue(hasher.matches("NewPass#2026", hashCaptor.getValue()));
+    }
+
+    @Test
+    void listsLoginHistoryForSystemAndSelectedUserWithDateValidation() {
+        LoginHistoryRepository loginRepo = mock(LoginHistoryRepository.class);
+        AdminLoginHistoryRow r2 = new AdminLoginHistoryRow(
+                20L, 2L, "tranthibich", "Trần Thị Bích Ngọc", "USER",
+                "2026-12-08T12:05:00", null, "127.0.0.1", false
+        );
+        AdminLoginHistoryRow r1 = new AdminLoginHistoryRow(
+                10L, 1L, "nguyenvanan", "Nguyễn Văn An", "USER",
+                "2026-12-08T12:00:00", "2026-12-08T12:03:00", "127.0.0.1", false
+        );
+
+        when(loginRepo.findAdminLoginHistory(null, "", null, null, false)).thenReturn(List.of(r2, r1));
+        when(loginRepo.findAdminLoginHistory(1L, "", null, null, true)).thenReturn(List.of(r1));
+        when(loginRepo.fetchSystemSummary()).thenReturn(new AdminLoginHistorySummary(2, 2, 1));
+
+        AdminUserService service = new AdminUserService(
+                mock(AdminUserRepository.class), mock(PresenceService.class),
+                mock(UserAccountRepository.class), mock(UserProfileService.class),
+                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                mock(PasswordHasher.class), loginRepo
+        );
+
+        AdminLoginHistoryResultDto systemDesc = service.listLoginHistory(null, "", null, null, "DESC");
+        assertEquals(2, systemDesc.totalMatched());
+        assertEquals(2, systemDesc.systemTotalLogins());
+        assertEquals(1, systemDesc.systemOpenSessions());
+        assertEquals("tranthibich", systemDesc.records().get(0).username());
+        assertEquals("nguyenvanan", systemDesc.records().get(1).username());
+
+        AdminLoginHistoryResultDto singleUserAsc = service.listLoginHistory(1L, "", null, null, "ASC");
+        assertEquals(1, singleUserAsc.totalMatched());
+        assertEquals(1L, singleUserAsc.records().get(0).userId());
+
+        ProfileException badOrder = assertThrows(
+                ProfileException.class,
+                () -> service.listLoginHistory(null, "", "2026-12-10", "2026-12-01", "DESC")
+        );
+        assertEquals("VALIDATION_ERROR", badOrder.errorCode());
+
+        ProfileException badFormat = assertThrows(
+                ProfileException.class,
+                () -> service.listLoginHistory(null, "", "08/12/2026", null, "DESC")
+        );
+        assertEquals("VALIDATION_ERROR", badFormat.errorCode());
     }
 }

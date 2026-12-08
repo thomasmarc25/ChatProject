@@ -50,6 +50,7 @@ public class AdminMainFrame extends JFrame {
 
     private UserWorkspaceHost personalWorkspace;
     private UserManagementPanel userManagementPanel;
+    private LoginHistoryPanel loginHistoryPanel;
     private RegistrationChartPanel registrationChartPanel;
     private ActivityChartPanel activityChartPanel;
 
@@ -140,7 +141,7 @@ public class AdminMainFrame extends JFrame {
 
         MockUserRepository userRepository = new MockUserRepository();
         this.userManagementPanel = new UserManagementPanel(userRepository, this.tcpClient);
-        LoginHistoryPanel loginHistoryPanel = new LoginHistoryPanel(userRepository);
+        this.loginHistoryPanel = new LoginHistoryPanel(userRepository, this.tcpClient);
         ChatGroupManagementPanel chatGroupManagementPanel = new ChatGroupManagementPanel(userRepository);
         SpamReportPanel spamReportPanel = new SpamReportPanel(userRepository);
         NewUserRegistrationPanel newUserRegistrationPanel = new NewUserRegistrationPanel(userRepository);
@@ -194,7 +195,12 @@ public class AdminMainFrame extends JFrame {
                     this.userManagementPanel.refreshFromServer();
                 }
             }
-            case SidebarPanel.NAV_LOGIN_HISTORY -> contentCardLayout.show(contentDeckPanel, CARD_LOGIN_HISTORY);
+            case SidebarPanel.NAV_LOGIN_HISTORY -> {
+                contentCardLayout.show(contentDeckPanel, CARD_LOGIN_HISTORY);
+                if (this.tcpClient.isAuthenticated() && this.loginHistoryPanel != null) {
+                    this.loginHistoryPanel.refreshFromServer();
+                }
+            }
             case SidebarPanel.NAV_GROUPS -> contentCardLayout.show(contentDeckPanel, CARD_CHAT_GROUPS);
             case SidebarPanel.NAV_SPAM -> contentCardLayout.show(contentDeckPanel, CARD_SPAM_REPORTS);
             case SidebarPanel.NAV_NEW_REGISTRATIONS -> contentCardLayout.show(contentDeckPanel, CARD_NEW_REGISTRATIONS);
@@ -262,6 +268,10 @@ public class AdminMainFrame extends JFrame {
 
     public UserManagementPanel getUserManagementPanel() {
         return userManagementPanel;
+    }
+
+    public LoginHistoryPanel getLoginHistoryPanel() {
+        return loginHistoryPanel;
     }
 
     public RegistrationChartPanel getRegistrationChartPanel() {

@@ -536,8 +536,35 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_LOCK_USER" -> handleAdminSetUserLock(actingAdmin, root, Boolean.TRUE, "ADMIN_LOCK_USER_RESULT");
             case "ADMIN_UNLOCK_USER" -> handleAdminSetUserLock(actingAdmin, root, Boolean.FALSE, "ADMIN_UNLOCK_USER_RESULT");
             case "ADMIN_UPDATE_PASSWORD" -> handleAdminUpdatePassword(actingAdmin, root);
+            case "ADMIN_LIST_LOGIN_HISTORY" -> handleAdminListLoginHistory(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminListLoginHistory(JsonNode root) {
+        Long userId = null;
+        if (root.has("userId") && !root.get("userId").isNull()) {
+            userId = root.get("userId").asLong(-1L);
+        }
+        String search = root.path("search").asText("");
+        String fromDate = root.has("fromDate") && !root.get("fromDate").isNull()
+                ? root.get("fromDate").asText("")
+                : null;
+        String toDate = root.has("toDate") && !root.get("toDate").isNull()
+                ? root.get("toDate").asText("")
+                : null;
+        String sortOrder = root.path("sortOrder").asText("DESC");
+
+        AdminUserService.AdminLoginHistoryResultDto result = adminUserService.listLoginHistory(
+                userId, search, fromDate, toDate, sortOrder
+        );
+        Map<String, Object> resp = okResponse("ADMIN_LIST_LOGIN_HISTORY_RESULT");
+        resp.put("records", result.records());
+        resp.put("totalMatched", result.totalMatched());
+        resp.put("systemTotalLogins", result.systemTotalLogins());
+        resp.put("systemUniqueUsers", result.systemUniqueUsers());
+        resp.put("systemOpenSessions", result.systemOpenSessions());
+        return resp;
     }
 
     private Map<String, Object> handleAdminUpdatePassword(RegisteredUserDto actingAdmin, JsonNode root) {
