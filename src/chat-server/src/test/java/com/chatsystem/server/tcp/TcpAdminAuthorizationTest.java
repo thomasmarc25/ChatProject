@@ -58,6 +58,16 @@ class TcpAdminAuthorizationTest {
                 ));
         when(adminUserService.deleteUser(25L, 25L))
                 .thenThrow(new ProfileException("DELETE_RESTRICTED", "Không thể xóa chính tài khoản quản trị viên đang đăng nhập."));
+        when(adminUserService.setUserLocked(25L, 10L, true))
+                .thenReturn(new com.chatsystem.server.service.AccountLockService.AccountLockResultDto(
+                        10L, "locktest01", "Nguyễn Khóa Thử", "lock01@test.vn", true, "LOCKED",
+                        "2026-12-08T12:00:00+07:00", "Đã khóa tài khoản @locktest01 (ID #10)."
+                ));
+        when(adminUserService.setUserLocked(25L, 10L, false))
+                .thenReturn(new com.chatsystem.server.service.AccountLockService.AccountLockResultDto(
+                        10L, "locktest01", "Nguyễn Khóa Thử", "lock01@test.vn", false, "ACTIVE",
+                        "2026-12-08T12:01:00+07:00", "Đã mở khóa tài khoản @locktest01 (ID #10)."
+                ));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -157,5 +167,25 @@ class TcpAdminAuthorizationTest {
         assertFalse((Boolean) adminDeleteRestricted.get("ok"));
         assertEquals("DELETE_RESTRICTED", adminDeleteRestricted.get("errorCode"));
         assertEquals("ADMIN_DELETE_USER_RESULT", adminDeleteRestricted.get("type"));
+
+        Map<String, Object> userSetLockDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_SET_USER_LOCK\",\"sessionToken\":\"user-token\",\"userId\":10,\"locked\":true}");
+        assertFalse((Boolean) userSetLockDenied.get("ok"));
+        assertEquals("FORBIDDEN", userSetLockDenied.get("errorCode"));
+        assertEquals("ADMIN_SET_USER_LOCK_RESULT", userSetLockDenied.get("type"));
+
+        Map<String, Object> adminLockOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_SET_USER_LOCK\",\"sessionToken\":\"admin-token\",\"userId\":10,\"locked\":true}");
+        assertTrue((Boolean) adminLockOk.get("ok"));
+        assertEquals("ADMIN_SET_USER_LOCK_RESULT", adminLockOk.get("type"));
+        assertEquals(Boolean.TRUE, adminLockOk.get("locked"));
+        assertEquals("LOCKED", adminLockOk.get("accountStatus"));
+
+        Map<String, Object> adminUnlockOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_SET_USER_LOCK\",\"sessionToken\":\"admin-token\",\"userId\":10,\"locked\":false}");
+        assertTrue((Boolean) adminUnlockOk.get("ok"));
+        assertEquals("ADMIN_SET_USER_LOCK_RESULT", adminUnlockOk.get("type"));
+        assertEquals(Boolean.FALSE, adminUnlockOk.get("locked"));
+        assertEquals("ACTIVE", adminUnlockOk.get("accountStatus"));
     }
 }

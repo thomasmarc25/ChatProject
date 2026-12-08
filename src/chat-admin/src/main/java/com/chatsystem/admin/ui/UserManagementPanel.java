@@ -1224,7 +1224,42 @@ public class UserManagementPanel extends JPanel {
         }
     }
 
+    public ConfirmActionDialog createLockToggleDialog(User user) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        boolean nextLocked = !user.isLocked();
+        if (liveServerMode) {
+            return ConfirmActionDialog.createLiveLockToggleDialog(
+                    owner,
+                    user,
+                    () -> tcpClient.setAdminUserLocked(user.getId(), nextLocked).message(),
+                    summaryMessage -> {
+                        showActionFeedback(summaryMessage, false);
+                        refreshFromServer();
+                    }
+            );
+        }
+        boolean willLock = !user.isLocked();
+        return new ConfirmActionDialog(
+                owner,
+                willLock ? "Xác nhận khóa tài khoản" : "Xác nhận mở khóa tài khoản",
+                willLock ? "Khóa tài khoản người dùng?" : "Mở khóa tài khoản người dùng?",
+                willLock
+                        ? "Người dùng bị khóa sẽ không thể đăng nhập hoặc gửi tin nhắn mới cho đến khi được quản trị viên mở khóa."
+                        : "Tài khoản sẽ được khôi phục trạng thái Hoạt động và có thể đăng nhập trở lại bình thường.",
+                user,
+                willLock ? "Khóa tài khoản" : "Mở khóa tài khoản",
+                willLock ? AppTheme.WARNING : AppTheme.SUCCESS
+        );
+    }
+
     private void openLockToggleConfirmDialog(User user) {
+        if (user == null) {
+            return;
+        }
+        if (liveServerMode) {
+            createLockToggleDialog(user).setVisible(true);
+            return;
+        }
         Window owner = SwingUtilities.getWindowAncestor(this);
         if (ConfirmActionDialog.showLockToggleConfirm(owner, user)) {
             userRepository.toggleLockUser(user.getId());

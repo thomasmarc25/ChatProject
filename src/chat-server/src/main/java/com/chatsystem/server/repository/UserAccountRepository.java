@@ -72,6 +72,20 @@ public class UserAccountRepository {
     ) {
     }
 
+    /**
+     * Projection returned after persisting {@code users.is_locked} changes.
+     */
+    public record UserLockRecord(
+            long id,
+            String username,
+            String fullName,
+            String email,
+            String role,
+            boolean locked,
+            String updatedAt
+    ) {
+    }
+
     private final JdbcTemplate jdbcTemplate;
 
     public UserAccountRepository(JdbcTemplate jdbcTemplate) {
@@ -345,6 +359,38 @@ public class UserAccountRepository {
                 RETURNING id, username, full_name, email, role, deleted_at
                 """,
                 UserAccountRepository::mapDeletionRecord,
+                userId
+        );
+        return rows.stream().findFirst();
+    }
+
+    /**
+     * Persists ONLY {@code is_locked} and {@code updated_at} for an active (non-deleted) account.
+     * Shared by both Admin User Management and Admin Spam Report handling.
+     */
+    public Optional<UserLockRecord> updateLockStatus(long userId, boolean locked) {
+        List<UserLockRecord> rows = jdbcTemplate.query(
+                """
+                UPDATE users
+                SET is_locked  = ?,
+                    updated_at = GREATEST(created_at, now())
+                WHERE id = ?
+                  AND deleted_at IS NULL
+                RETURNING id, username, full_name, email, role, is_locked, updated_at
+                """,
+                (rs, rowNum) -> new UserLockRecord(
+                        rs.getLong("id"),
+                        rs.getString("username"),
+                        rs.getString("full_name"),
+                        rs.getString("email"),
+                        rs.getString("role"),
+                        rs.getBoolean("is_locked"),
+                        formatTimestamp(
+                                rs.getObject("updated_at", OffsetDateTime.class),
+                                rs.getTimestamp("updated_at")
+                        )
+                ),
+                locked,
                 userId
         );
         return rows.stream().findFirst();

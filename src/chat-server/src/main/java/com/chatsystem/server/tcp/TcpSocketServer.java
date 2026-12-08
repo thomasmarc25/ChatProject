@@ -532,8 +532,49 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_CREATE_USER" -> handleAdminCreateUser(root);
             case "ADMIN_UPDATE_USER" -> handleAdminUpdateUser(root);
             case "ADMIN_DELETE_USER" -> handleAdminDeleteUser(actingAdmin, root);
+            case "ADMIN_SET_USER_LOCK" -> handleAdminSetUserLock(actingAdmin, root, null, "ADMIN_SET_USER_LOCK_RESULT");
+            case "ADMIN_LOCK_USER" -> handleAdminSetUserLock(actingAdmin, root, Boolean.TRUE, "ADMIN_LOCK_USER_RESULT");
+            case "ADMIN_UNLOCK_USER" -> handleAdminSetUserLock(actingAdmin, root, Boolean.FALSE, "ADMIN_UNLOCK_USER_RESULT");
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminSetUserLock(
+            RegisteredUserDto actingAdmin,
+            JsonNode root,
+            Boolean forcedLocked,
+            String resultType
+    ) {
+        long userId = root.path("userId").asLong(-1L);
+        if (userId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Thiếu mã tài khoản hợp lệ cần khóa/mở khóa.");
+        }
+        boolean targetLocked;
+        if (forcedLocked != null) {
+            targetLocked = forcedLocked;
+        } else {
+            if (!root.has("locked") || root.get("locked").isNull() || !root.get("locked").isBoolean()) {
+                throw new ProfileException("VALIDATION_ERROR", "Thiếu trạng thái khóa hợp lệ (locked: true/false).");
+            }
+            targetLocked = root.get("locked").asBoolean();
+        }
+
+        com.chatsystem.server.service.AccountLockService.AccountLockResultDto result =
+                adminUserService.setUserLocked(actingAdmin.id(), userId, targetLocked);
+        if (result.locked()) {
+            closeLiveConnectionsForUser(result.username());
+        }
+
+        Map<String, Object> resp = okResponse(resultType);
+        resp.put("userId", result.userId());
+        resp.put("username", result.username());
+        resp.put("fullName", result.fullName());
+        resp.put("email", result.email());
+        resp.put("locked", result.locked());
+        resp.put("accountStatus", result.accountStatus());
+        resp.put("updatedAt", result.updatedAt());
+        resp.put("message", result.message());
+        return resp;
     }
 
     private Map<String, Object> handleAdminDeleteUser(RegisteredUserDto actingAdmin, JsonNode root) {

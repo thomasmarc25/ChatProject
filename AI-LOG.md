@@ -3243,3 +3243,55 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_delete_confirm.png`, `admin_delete_restricted.png`, and `admin_delete_after_reopen.png` confirming crisp Vietnamese text wrapping and live authenticated status.
    - **Pending Student Checks:** Manual Windows test of Delete User on a newly created disposable test account in Trọng's local PostgreSQL database (test Cancel, test Confirm delete -> table refresh -> reopen Admin -> verify account stays removed and cannot log in).
+
+
+---
+
+## Entry 46 — Persistent Admin Lock/Unlock via Shared Server-Side Account Lock Operation (Prompt 17)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 17 received: `2026-12-08 11:58:26 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-08 11:58:50 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 17 (2026-12-08 11:58:26 +07:00) — Verbatim:**
+     ```text
+     Implement persistent lock and unlock from Admin through a shared server-side account operation. Verify the complete flow: lock a test account, attempt a new login, unlock it, and log in successfully. Reuse this operation later when Admin handles a spam report.
+     ```
+4. **Purpose:**
+   - Implement a reusable server-side account lock/unlock operation (`AccountLockService.setAccountLocked(...)`, backed by PostgreSQL `users.is_locked` + `updated_at` and immediate session/presence revocation on lock) exposed through Admin-only TCP command `ADMIN_SET_USER_LOCK` (and delegated from `AdminUserService`, ready for direct reuse when Admin handles spam reports), wire the existing Admin Lock/Unlock confirmation dialog (`ConfirmActionDialog` + `UserManagementPanel`) to PostgreSQL, and verify the full lock -> login rejected -> unlock -> login succeeds flow including persistence across Admin reopen.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Created `src/chat-server/src/main/java/com/chatsystem/server/service/AccountLockService.java`: shared `@Service` exposing `setAccountLocked(actingAdminId, targetUserId, locked)`, `lockAccount(...)`, and `unlockAccount(...)` with `AccountLockResultDto` — validates active `USER` target, blocks self/ADMIN lock modifications (`FORBIDDEN`), persists `users.is_locked` + `updated_at`, immediately revokes active sessions via `AuthSessionManager.invalidateAllForUser(targetUserId)` on lock, and is ready for direct reuse when Admin handles spam reports.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/UserAccountRepository.java`: added `UserLockRecord` and `updateLockStatus(long userId, boolean locked)` (`UPDATE users SET is_locked = ?, updated_at = GREATEST(created_at, now()) WHERE id = ? AND deleted_at IS NULL RETURNING ...`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: injected `AccountLockService` and added `setUserLocked(actingAdminId, targetUserId, locked)` delegating directly to the shared service.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_SET_USER_LOCK` (plus `ADMIN_LOCK_USER` / `ADMIN_UNLOCK_USER` aliases) inside `handleAdminRequest(...)` enforcing `ADMIN` role and disconnecting active live presence sockets (`closeLiveConnectionsForUser`) when locking an account.
+     - Created `src/chat-server/src/test/java/com/chatsystem/server/service/AccountLockServiceTest.java` and updated `AdminUserServiceTest.java` & `TcpAdminAuthorizationTest.java`: unit tests verifying persistent lock/unlock, session revocation only on lock, self/ADMIN/missing protection, and `USER` `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `AdminLockUserPayload` and `setAdminUserLocked(long userId, boolean locked)` calling `ADMIN_SET_USER_LOCK`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/ConfirmActionDialog.java`: added `createLiveLockToggleDialog(...)` reusing the live PostgreSQL async confirmation flow with `ID #...`, amber Lock / green Unlock accents, off-EDT `SwingWorker`, and inline Vietnamese error display on failure.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createLockToggleDialog(User)` and wired `openLockToggleConfirmDialog(User)` in authenticated mode to `tcpClient.setAdminUserLocked(user.getId(), !user.isLocked())`, showing the action feedback banner and refreshing the table (`refreshFromServer()`).
+   - **Updated `AI-LOG.md` (`Entry 46`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of the lock -> login blocked -> unlock -> login succeeds flow against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_lock_confirm.png`, `admin_after_lock_reopen.png`, and `admin_unlock_confirm.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `14.932 s`, 27 main Java files + 15 test files; 30/30 JUnit tests passed including `AccountLockServiceTest` 1/1, `AdminUserServiceTest` 3/3, and `TcpAdminAuthorizationTest`)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.804 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.347 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55458` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19106`, real Swing `AdminMainFrame` & `ConfirmActionDialog`, tested on dedicated test account `@lock_flow_01` ID #27):**
+     - **PASS [Setup & Role Enforcement]:** Created `@lock_flow_01` (`ID #27`), verified initial login succeeded, and confirmed ordinary `USER` calling `ADMIN_SET_USER_LOCK` was rejected (`FORBIDDEN`).
+     - **PASS [Case 1 — Lock from Admin UI & Session Revocation]:** Locking `@lock_flow_01` via `ConfirmActionDialog` persisted `is_locked = true`, refreshed the table (`Đã khóa`, `Tài khoản bị khóa` incremented to `4`), and immediately revoked `@lock_flow_01`'s active session (`VALIDATE_SESSION` rejected).
+     - **PASS [Case 2 — Login Rejected While Locked & Persisted Across Reopen]:** Attempting a fresh login as `@lock_flow_01` was rejected by the server (`"Tài khoản @lock_flow_01 hiện đang bị khóa. Vui lòng liên hệ quản trị viên."`), and reopening a fresh authenticated `AdminMainFrame` confirmed `Đã khóa` persisted from PostgreSQL.
+     - **PASS [Case 3 — Unlock from Admin UI]:** Unlocking `@lock_flow_01` via `ConfirmActionDialog` persisted `is_locked = false` and refreshed the table to `Hoạt động`.
+     - **PASS [Case 4 — Login Succeeds After Unlock & Direct DB Check]:** Fresh login as `@lock_flow_01` succeeded with a valid authenticated session (`userId=27`), and direct `psql` verification confirmed `lock_flow_01|false|true` (`is_locked = false`, `deleted_at IS NULL`).
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_lock_confirm.png`, `admin_after_lock_reopen.png`, and `admin_unlock_confirm.png`.
+   - **Pending Student Checks:** Manual Windows test of the complete lock -> login blocked -> unlock -> login succeeds flow on Trọng's local PostgreSQL database.

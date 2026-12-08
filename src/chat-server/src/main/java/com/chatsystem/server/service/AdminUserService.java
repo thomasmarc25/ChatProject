@@ -9,6 +9,7 @@ import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord;
 import com.chatsystem.server.security.AuthSessionManager;
+import com.chatsystem.server.service.AccountLockService.AccountLockResultDto;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -19,10 +20,11 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Administrative user-directory query, update, and soft-deletion service backing
- * {@code ADMIN_LIST_USERS}, {@code ADMIN_UPDATE_USER}, and {@code ADMIN_DELETE_USER}.
- * Reuses Query 1 from {@code script/03_admin_queries.sql} via {@link AdminUserRepository},
- * live presence from {@link PresenceService}, profile validation from {@link UserProfileService},
+ * Administrative user-directory query, update, lock/unlock, and soft-deletion service backing
+ * {@code ADMIN_LIST_USERS}, {@code ADMIN_UPDATE_USER}, {@code ADMIN_SET_USER_LOCK}, and
+ * {@code ADMIN_DELETE_USER}. Reuses Query 1 from {@code script/03_admin_queries.sql} via
+ * {@link AdminUserRepository}, live presence from {@link PresenceService}, profile validation
+ * from {@link UserProfileService}, shared lock/unlock persistence from {@link AccountLockService},
  * and Rule 8 soft-deletion semantics ({@code users.deleted_at}) preserving {@code ON DELETE RESTRICT}
  * foreign keys.
  */
@@ -48,19 +50,22 @@ public class AdminUserService {
     private final UserAccountRepository userAccountRepository;
     private final UserProfileService userProfileService;
     private final AuthSessionManager authSessionManager;
+    private final AccountLockService accountLockService;
 
     public AdminUserService(
             AdminUserRepository adminUserRepository,
             PresenceService presenceService,
             UserAccountRepository userAccountRepository,
             UserProfileService userProfileService,
-            AuthSessionManager authSessionManager
+            AuthSessionManager authSessionManager,
+            AccountLockService accountLockService
     ) {
         this.adminUserRepository = adminUserRepository;
         this.presenceService = presenceService;
         this.userAccountRepository = userAccountRepository;
         this.userProfileService = userProfileService;
         this.authSessionManager = authSessionManager;
+        this.accountLockService = accountLockService;
     }
 
     @Transactional(readOnly = true)
@@ -249,6 +254,15 @@ public class AdminUserService {
                 deleted.deletedAt(),
                 summaryMessage
         );
+    }
+
+    /**
+     * Persists lock/unlock state for a target {@code USER} account by delegating to the
+     * shared {@link AccountLockService} operation (also reused by Admin Spam Reports).
+     */
+    @Transactional
+    public AccountLockResultDto setUserLocked(long actingAdminId, long targetUserId, boolean locked) {
+        return accountLockService.setAccountLocked(actingAdminId, targetUserId, locked);
     }
 
     private static String normalizeStatusFilter(String raw) {

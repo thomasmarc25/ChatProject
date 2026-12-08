@@ -44,7 +44,8 @@ class AdminUserServiceTest {
         when(presence.isOnlineByUsername("user3")).thenReturn(false);
 
         AdminUserService service = new AdminUserService(
-                repo, presence, accountRepo, profileService, mock(AuthSessionManager.class)
+                repo, presence, accountRepo, profileService,
+                mock(AuthSessionManager.class), mock(AccountLockService.class)
         );
 
         // Page 1 with pageSize 2
@@ -100,7 +101,8 @@ class AdminUserServiceTest {
                 .thenReturn(updatedDto);
 
         AdminUserService service = new AdminUserService(
-                repo, presence, accountRepo, profileService, mock(AuthSessionManager.class)
+                repo, presence, accountRepo, profileService,
+                mock(AuthSessionManager.class), mock(AccountLockService.class)
         );
 
         RegisteredUserDto result = service.updateUser(7L, "Đặng Quang Huy Mới", "huy.new@test.vn", "Q1, TP.HCM", "10/05/2001", "Nam");
@@ -153,7 +155,9 @@ class AdminUserServiceTest {
         when(accountRepo.findByIdIncludingDeleted(43L)).thenReturn(Optional.of(fkBlockedUser));
         when(accountRepo.softDeleteUser(43L)).thenThrow(new DataIntegrityViolationException("FK restrict"));
 
-        AdminUserService service = new AdminUserService(repo, presence, accountRepo, profileService, sessionManager);
+        AdminUserService service = new AdminUserService(
+                repo, presence, accountRepo, profileService, sessionManager, mock(AccountLockService.class)
+        );
 
         DeletedUserResultDto result = service.deleteUser(25L, 42L);
         assertEquals(42L, result.userId());

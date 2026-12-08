@@ -146,6 +146,34 @@ public class ConfirmActionDialog extends JDialog {
         );
     }
 
+    public static ConfirmActionDialog createLiveLockToggleDialog(
+            Window owner,
+            User user,
+            AsyncConfirmHandler lockHandler,
+            Consumer<String> onSuccess
+    ) {
+        boolean willLock = !user.isLocked();
+        String title = willLock ? "Xác nhận khóa tài khoản" : "Xác nhận mở khóa tài khoản";
+        String heading = willLock ? "Khóa tài khoản người dùng?" : "Mở khóa tài khoản người dùng?";
+        String desc = willLock
+                ? "Người dùng bị khóa sẽ bị đăng xuất khỏi phiên hiện tại và không thể đăng nhập mới cho đến khi được quản trị viên mở khóa."
+                : "Tài khoản sẽ được khôi phục trạng thái Hoạt động trong PostgreSQL và có thể đăng nhập trở lại bình thường.";
+        String actionText = willLock ? "Khóa tài khoản" : "Mở khóa tài khoản";
+        Color accent = willLock ? AppTheme.WARNING : AppTheme.SUCCESS;
+
+        return new ConfirmActionDialog(
+                owner,
+                title,
+                heading,
+                desc,
+                user,
+                actionText,
+                accent,
+                lockHandler,
+                onSuccess
+        );
+    }
+
     public static boolean showDeleteUserConfirm(Window owner, User user) {
         ConfirmActionDialog dialog = new ConfirmActionDialog(
                 owner,

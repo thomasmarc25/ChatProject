@@ -731,6 +731,52 @@ public final class DirectMessageTcpClient {
         );
     }
 
+    public record AdminLockUserPayload(
+            long userId,
+            String username,
+            String fullName,
+            String email,
+            boolean locked,
+            String accountStatus,
+            String updatedAt,
+            String message
+    ) {
+    }
+
+    /**
+     * Persists the lock/unlock status ({@code users.is_locked}) for a specific user account
+     * via the Admin-only TCP operation {@code ADMIN_SET_USER_LOCK}.
+     */
+    public AdminLockUserPayload setAdminUserLocked(long userId, boolean locked) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_SET_USER_LOCK");
+        attachSessionToken(req);
+        req.put("userId", userId);
+        req.put("locked", locked);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText(
+                    locked ? "Máy chủ từ chối yêu cầu khóa tài khoản."
+                           : "Máy chủ từ chối yêu cầu mở khóa tài khoản."
+            );
+            throw new IOException(err);
+        }
+        boolean resultingLocked = resp.path("locked").asBoolean(locked);
+        return new AdminLockUserPayload(
+                resp.path("userId").asLong(userId),
+                resp.path("username").asText(""),
+                resp.path("fullName").asText(""),
+                resp.path("email").asText(""),
+                resultingLocked,
+                resp.path("accountStatus").asText(resultingLocked ? "LOCKED" : "ACTIVE"),
+                resp.path("updatedAt").asText(""),
+                resp.path("message").asText(
+                        resultingLocked ? "Đã khóa tài khoản người dùng." : "Đã mở khóa tài khoản người dùng."
+                )
+        );
+    }
+
     /**
      * Queries live server-side online presence for the given usernames (normalized lowercase keys).
      * Pass {@code null} or an empty collection to retrieve all currently online usernames.
