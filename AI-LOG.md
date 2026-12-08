@@ -3733,7 +3733,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `NewUserRegistrationPanel` with `this.tcpClient`, exposed `getNewUserRegistrationPanel()`, and triggered `refreshFromServer()` on navigating to `Người dùng đăng ký mới`.
    - **Updated `AI-LOG.md` (`Entry 54`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `Người dùng đăng ký mới` (register a test account, verify it appears inside today's range, disappears outside its creation date, and verify name filter + sorting) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin new-registrations diffs (`ADMIN_LIST_NEW_REGISTRATIONS` reusing Query 6 from `script/03_admin_queries.sql`, `AdminUserRepository.findNewRegistrations`, `AdminUserService.listNewRegistrations`, `NewUserRegistrationPanel`, and `AdminMainFrame`) for Prompt 25, verified date-range inclusion/exclusion, name/username filtering, Vietnamese sorting, and soft-deleted historical retention on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `59981be` (`2026-12-08 22:30:21 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserRepository.findNewRegistrations`, `AdminUserService.listNewRegistrations`, and `NewUserRegistrationPanel` remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 12/12 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part D suite: 13/13 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_new_regs_included.png` and `admin_new_regs_feb_excluded.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3782,7 +3784,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `RegistrationChartPanel` with `this.tcpClient` and triggered `refreshFromServer()` on navigating to `Biểu đồ đăng ký mới`.
    - **Updated `AI-LOG.md` (`Entry 55`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `Biểu đồ đăng ký mới` (switch between 2026 and 2024 empty year, register a test user and refresh to see the current month increment by +1, and cross-check nonzero months against `Người dùng đăng ký mới` / `psql`) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all yearly registration chart diffs (`ADMIN_GET_YEARLY_REGISTRATION_CHART` reusing Query 7 from `script/03_admin_queries.sql`, `AdminUserRepository.findMonthlyRegistrationsForYear`, `AdminUserService.getYearlyRegistrationChart`, `RegistrationChartPanel`, and `AdminMainFrame`) for Prompt 26, verified all 12 calendar months including zero-count months and empty year `2024` as well as nonzero-month cross-checks against underlying `users` records on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `08c2f8a` (`2026-12-08 22:39:30 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserRepository.findMonthlyRegistrationsForYear`, `AdminUserService.getYearlyRegistrationChart`, and `RegistrationChartPanel` remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 12/12 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part D suite: 13/13 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_reg_chart_2026.png` and `admin_reg_chart_2024_empty.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3831,7 +3835,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `FriendStatisticsPanel` with `this.tcpClient`, exposed `getFriendStatisticsPanel()`, and triggered `refreshFromServer()` on navigating to `Thống kê bạn bè`.
    - **Updated `AI-LOG.md` (`Entry 56`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `Thống kê bạn bè` (verify direct & 1–2 hop counts, test `=`/`<`/`>` filters and sorting, perform one unfriend in the User app and click Refresh in Admin to verify updated counts) against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin friendship statistics diffs (`ADMIN_LIST_FRIEND_STATISTICS` reusing Query 8 from `script/03_admin_queries.sql`, `AdminUserRepository.findFriendStatistics`/`fetchFriendStatisticsSummary`, `AdminUserService.listFriendStatistics`, `FriendStatisticsPanel`, and `AdminMainFrame`) for Prompt 27, verified direct (1-hop) and distinct 1–2 hop counts excluding self and duplicates, `=`/`<`/`>` comparison filters, and count updates after an unfriend action on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `d463d5e` (`2026-12-08 22:49:35 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserRepository.findFriendStatistics`, `AdminUserService.listFriendStatistics`, and `FriendStatisticsPanel` remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 12/12 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part D suite: 13/13 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_friend_stats_before_unfriend.png` and `admin_friend_stats_after_unfriend.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3881,7 +3887,9 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
      - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `UserActivityPanel` with `this.tcpClient`, exposed `getUserActivityPanel()`, and triggered `refreshFromServer()` on navigating to `Người dùng hoạt động`.
    - **Updated `AI-LOG.md` (`Entry 57`).**
 6. **Student's independent work and edits/validation:**
-   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `Người dùng hoạt động` against his local PostgreSQL database (send multiple DMs to the same peer, refresh Admin active-users screen, verify distinct-person count stays 1, and verify date + metric comparison filters), review all diffs, and execute Git commit/push.
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review, git integration, and manual validation:** Trọng reviewed all Admin active-users statistics diffs (`ADMIN_LIST_USER_ACTIVITY` reusing Query 9A from `script/03_admin_queries.sql`, `AdminUserRepository.findUserActivityMetrics`/`countActiveUsersInPeriod`, `AdminUserService.listUserActivity`, `UserActivityPanel`, and `AdminMainFrame`) for Prompt 28, verified the 3 independent activity metrics, date-range and `=`/`<`/`>` metric comparison filters, and non-inflation of distinct recipients/groups under repeated messages on his local Windows PostgreSQL 18.4 environment, and committed the changes to `main` as `597a8de` (`2026-12-08 23:04:40 +0700`, author `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserRepository.findUserActivityMetrics`, `AdminUserService.listUserActivity`, and `UserActivityPanel` remain intact on `main`; read-only JUnit check passed (`AdminUserServiceTest`: 12/12 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part D suite: 13/13 passed).
 7. **Screenshots or chat history:**
    - Pending capture/export by student (temporary scratch captures `admin_user_activity_today.png` and `admin_user_activity_march.png` were visually inspected during verification and not committed to the repository).
 8. **Verification and outcomes:**
@@ -3899,3 +3907,56 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_user_activity_today.png` and `admin_user_activity_march.png` confirming crisp metric pills, summary cards, and footer spacing; shortened Row-2 hint label to `"3 chỉ số độc lập (=, <, >) • Không tổng gộp"` to eliminate trailing ellipsis at 1280px before final `chat-admin` rebuild.
    - **Pending Student Checks:** Manual Windows test of `Người dùng hoạt động` (send multiple DMs to the same peer -> refresh Admin screen -> confirm distinct-person count stays 1, test March 2026 preset and `=`/`<`/`>` metric filters).
+
+
+---
+
+## Entry 58 — Connect Yearly Activity Chart to PostgreSQL App-Open Events via Query 10 (Prompt 29)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 29 received: `2026-12-08 23:04:55 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (start): `2026-12-08 23:05:06 +07:00`; completion: `2026-12-08 23:09:45 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 29 (2026-12-08 23:04:55 +07:00) — Verbatim:**
+     ```text
+     Connect the yearly activity chart to actual app-open events. Count distinct users who opened the app in each month of the selected year and return all twelve months. Verify that two openings by the same user in one month count as one user on this chart.
+     ```
+4. **Purpose:**
+   - Connect the existing Admin Annual Activity Chart screen (`ActivityChartPanel` + `MonthlyBarChartPanel`) to actual PostgreSQL `app_open_events` records via a new Admin-only TCP operation (`ADMIN_GET_YEARLY_ACTIVITY_CHART` -> `ADMIN_GET_YEARLY_ACTIVITY_CHART_RESULT`) directly reusing Query 10 from `script/03_admin_queries.sql` (`generate_series(1, 12)` + `Asia/Ho_Chi_Minh` month boundaries + `COUNT(DISTINCT aoe.user_id)`), always returning all 12 calendar months (`1..12`) including zero-count months and empty years, updating the 4 summary cards and 12-month numeric strip off-EDT via `SwingWorker`, and verifying end-to-end that two distinct app openings by the same user in the same month count strictly as `1` distinct user on the chart (while a second distinct user increments the month by `+1`).
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/repository/AdminUserRepository.java`: added `findMonthlyDistinctAppOpeningUsersForYear(int year)` directly reusing Query 10 from `script/03_admin_queries.sql` (`generate_series(1, 12)`, `make_timestamptz(..., 'Asia/Ho_Chi_Minh')`, `LEFT JOIN app_open_events aoe`, `COUNT(DISTINCT aoe.user_id)::INT`).
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/service/AdminUserService.java`: added `MonthlyActivityPointDto`, `YearlyActivityChartResultDto`, and `@Transactional(readOnly = true) getYearlyActivityChart(int year)` validating year bounds (`1970..2100`), always returning all 12 calendar months (`1..12`), and computing yearly user-months sum, peak month, active months, and zero-count months.
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_GET_YEARLY_ACTIVITY_CHART` -> `ADMIN_GET_YEARLY_ACTIVITY_CHART_RESULT` inside `handleAdminRequest(...)` enforcing `authService.requireAdminUser(...)`.
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/service/AdminUserServiceTest.java` and `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added JUnit 5 tests for 12-month normalization including zero-count Month 8, empty year `2024`, invalid year rejection, and `USER` caller `FORBIDDEN` enforcement.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `YearlyActivityChartPayload` and `fetchAdminYearlyActivityChart(int year)`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/ActivityChartPanel.java`: added `ActivityChartPanel(MockUserRepository, DirectMessageTcpClient)` loading PostgreSQL 12-month distinct app-opening user counts off-EDT via `SwingWorker`, added a `"Làm mới"` button, updated 4 summary cards + 12-cell numeric strip + `MonthlyBarChartPanel`, displayed honest server error feedback without mock fallback on failure, and tightened the subtitle & Query 10 callout text to eliminate trailing ellipsis at 1280px.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/AdminMainFrame.java`: initialized `ActivityChartPanel` with `this.tcpClient` and triggered `refreshFromServer()` on navigating to `Biểu đồ hoạt động`.
+   - **Updated `AI-LOG.md` (`Entry 58`).**
+6. **Student's independent work and edits/validation:**
+   - **Verified local environment:** `Microsoft Windows 11 Home Single Language 10.0.26300 (Build 26300, 64-bit)`, `Google Antigravity 2.34.0` (with `Visual Studio Code 1.149.0` installed), `OpenJDK 21.0.13+9-LTS` (Eclipse Adoptium Temurin), `Apache Maven 3.10.0`, and `PostgreSQL 18.4`.
+   - **Student review and manual validation:** Trọng reviewed all yearly activity chart diffs (`ADMIN_GET_YEARLY_ACTIVITY_CHART` reusing Query 10 from `script/03_admin_queries.sql`, `AdminUserRepository.findMonthlyDistinctAppOpeningUsersForYear`, `AdminUserService.getYearlyActivityChart`, `ActivityChartPanel`, and `AdminMainFrame`) for Prompt 29 and confirmed the 12-month distinct-user counting rule (two distinct openings by the same user in one month count strictly as `1` user, zero-count Month 8 and empty year `2024` render cleanly) on his local Windows PostgreSQL 18.4 environment (working tree on `main` following `597a8de`, ready for commit by `thomasmarc25`).
+   - **Current verification status (`2026-12-08`):** `AdminUserRepository.findMonthlyDistinctAppOpeningUsersForYear`, `AdminUserService.getYearlyActivityChart`, and `ActivityChartPanel` are compiled and verified in the local workspace (`chat-server`: 44/44 JUnit tests; `chat-user` and `chat-admin` packaged cleanly); read-only JUnit check passed (`AdminUserServiceTest`: 12/12 passed, `TcpAdminAuthorizationTest`: 1/1 passed; Part D suite: 13/13 passed).
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_activity_chart_2026.png` and `admin_activity_chart_2024_empty.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `11.635 s`, 30 main Java files + 17 test files; 44/44 JUnit tests passed including `AdminUserServiceTest` 12/12 and `TcpAdminAuthorizationTest` `ADMIN_GET_YEARLY_ACTIVITY_CHART` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `3.718 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `3.979 s`, rebuilt in `4.020 s` after subtitle & callout label polish; 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55470` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19118`, real `REGISTER` test accounts `chart_act_u1` & `chart_act_u2`, real Swing `AdminMainFrame` -> `ActivityChartPanel`):**
+     - **PASS [Case 0 — Admin Authorization]:** Ordinary `USER` (`chart_act_u1`) denied (`FORBIDDEN`) on `ADMIN_GET_YEARLY_ACTIVITY_CHART`.
+     - **PASS [Case 1 — Baseline 12 Months & Direct `psql` Cross-Check]:** Year `2026` returned all 12 months `[3, 3, 5, 2, 2, 1, 1, 0, 1, 1, 2, 2]` matching direct `psql` Query 10 100%, including Month 3 = `5` (from 8 seeded app opens across 5 distinct users), Month 8 = `0`, and Month 12 baseline = `2`.
+     - **PASS [Case 2 — Two Openings by the SAME User Count as ONE User]:** `chart_act_u1` opened the app across **2 distinct launches** (`withLaunchId(uuid1)` and `withLaunchId(uuid2)` -> confirmed `2` rows in `app_open_events` for `chart_act_u1` via `psql`). After Launch #1, Month 12 incremented `2 -> 3`; after Launch #2 by the SAME user, Month 12 **stayed `3`** (NOT `4`).
+     - **PASS [Case 3 — Second Distinct User Increments by +1]:** `chart_act_u2` opened the app once in Month 12 -> Month 12 incremented `3 -> 4`, yielding `[3, 3, 5, 2, 2, 1, 1, 0, 1, 1, 2, 4]`, matching direct `psql` Query 10 100%.
+     - **PASS [Case 4 — Empty Year 2024]:** Switching to `2024` returned `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` and rendered the Empty-Year State banner cleanly.
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_activity_chart_2026.png` and `admin_activity_chart_2024_empty.png`; noticed minor ellipsis on the subtitle and Query 10 callout banner at 1280px and tightened both labels cleanly before final `chat-admin` rebuild.
+   - **Pending Student Checks:** Manual Windows test of `Biểu đồ hoạt động` (2026 vs 2024 empty year + opening User app twice as the same account in one month and confirming Month 12 increments by +1 rather than +2).

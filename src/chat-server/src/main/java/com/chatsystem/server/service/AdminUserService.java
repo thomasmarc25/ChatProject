@@ -223,6 +223,22 @@ public class AdminUserService {
     ) {
     }
 
+    public record MonthlyActivityPointDto(
+            int month,
+            int count
+    ) {
+    }
+
+    public record YearlyActivityChartResultDto(
+            int year,
+            List<MonthlyActivityPointDto> months,
+            int sumUserMonths,
+            int peakMonthCount,
+            int activeMonthsCount,
+            int zeroMonthsCount
+    ) {
+    }
+
     private final AdminUserRepository adminUserRepository;
     private final PresenceService presenceService;
     private final UserAccountRepository userAccountRepository;
@@ -816,6 +832,60 @@ public class AdminUserService {
                 year,
                 List.copyOf(points),
                 total,
+                peak,
+                activeMonths,
+                zeroMonths
+        );
+    }
+
+    /**
+     * Annual Activity Chart query (Query 10 in {@code script/03_admin_queries.sql}).
+     * Counts {@code COUNT(DISTINCT aoe.user_id)} from {@code app_open_events} per calendar month
+     * in {@code Asia/Ho_Chi_Minh} and always returns all 12 calendar months (1..12) for {@code year},
+     * including zero-count months and empty years.
+     */
+    @Transactional(readOnly = true)
+    public YearlyActivityChartResultDto getYearlyActivityChart(int year) {
+        if (year < 1970 || year > 2100) {
+            throw new ProfileException(
+                    "VALIDATION_ERROR",
+                    "Năm thống kê không hợp lệ (" + year + "). Vui lòng chọn năm trong khoảng 1970–2100."
+            );
+        }
+
+        List<MonthlyCountRow> rows = adminUserRepository.findMonthlyDistinctAppOpeningUsersForYear(year);
+        int[] countsByMonth = new int[12];
+        if (rows != null) {
+            for (MonthlyCountRow row : rows) {
+                if (row.month() >= 1 && row.month() <= 12) {
+                    countsByMonth[row.month() - 1] = Math.max(0, row.count());
+                }
+            }
+        }
+
+        List<MonthlyActivityPointDto> points = new ArrayList<>(12);
+        int sumUserMonths = 0;
+        int peak = 0;
+        int activeMonths = 0;
+        int zeroMonths = 0;
+        for (int i = 0; i < 12; i++) {
+            int c = countsByMonth[i];
+            points.add(new MonthlyActivityPointDto(i + 1, c));
+            sumUserMonths += c;
+            if (c > peak) {
+                peak = c;
+            }
+            if (c > 0) {
+                activeMonths++;
+            } else {
+                zeroMonths++;
+            }
+        }
+
+        return new YearlyActivityChartResultDto(
+                year,
+                List.copyOf(points),
+                sumUserMonths,
                 peak,
                 activeMonths,
                 zeroMonths

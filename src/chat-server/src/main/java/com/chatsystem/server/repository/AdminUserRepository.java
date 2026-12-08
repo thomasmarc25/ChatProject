@@ -366,6 +366,44 @@ public class AdminUserRepository {
     }
 
     /**
+     * Reuses Query 10 from {@code script/03_admin_queries.sql}:
+     * Returns all 12 calendar months (1..12) for {@code year} in {@code Asia/Ho_Chi_Minh}
+     * via {@code generate_series(1, 12)}, counting {@code COUNT(DISTINCT aoe.user_id)}
+     * from {@code app_open_events} per month (including zero-count months).
+     */
+    public List<MonthlyCountRow> findMonthlyDistinctAppOpeningUsersForYear(int year) {
+        return jdbcTemplate.query(
+                """
+                WITH params AS (
+                    SELECT ?::INT AS target_year
+                ),
+                months AS (
+                    SELECT
+                        m.month_num,
+                        make_timestamptz(p.target_year, m.month_num, 1, 0, 0, 0, 'Asia/Ho_Chi_Minh') AS month_start,
+                        make_timestamptz(p.target_year, m.month_num, 1, 0, 0, 0, 'Asia/Ho_Chi_Minh') + INTERVAL '1 month' AS month_end
+                    FROM params p
+                    CROSS JOIN generate_series(1, 12) AS m(month_num)
+                )
+                SELECT
+                    m.month_num AS month,
+                    COUNT(DISTINCT aoe.user_id)::INT AS active_app_opening_users_count
+                FROM months m
+                LEFT JOIN app_open_events aoe
+                    ON aoe.opened_at >= m.month_start
+                   AND aoe.opened_at < m.month_end
+                GROUP BY m.month_num
+                ORDER BY m.month_num ASC
+                """,
+                (rs, rowNum) -> new MonthlyCountRow(
+                        rs.getInt("month"),
+                        rs.getInt("active_app_opening_users_count")
+                ),
+                year
+        );
+    }
+
+    /**
      * Reuses Query 8 from {@code script/03_admin_queries.sql}:
      * Computes accepted direct friends (1-hop) and distinct 1-or-2-hop friends (excluding self,
      * duplicates, and soft-deleted accounts/paths) for all active {@code role = 'USER'} accounts,

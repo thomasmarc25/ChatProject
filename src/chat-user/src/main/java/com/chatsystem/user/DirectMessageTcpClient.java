@@ -1793,6 +1793,52 @@ public final class DirectMessageTcpClient {
         );
     }
 
+    public record YearlyActivityChartPayload(
+            int year,
+            int[] monthlyCounts,
+            int sumUserMonths,
+            int peakMonthCount,
+            int activeMonthsCount,
+            int zeroMonthsCount
+    ) {
+    }
+
+    /**
+     * Fetches all 12 calendar months of distinct app-opening users for {@code year} from
+     * PostgreSQL via {@code ADMIN_GET_YEARLY_ACTIVITY_CHART} (reusing Query 10 in
+     * {@code script/03_admin_queries.sql}).
+     */
+    public YearlyActivityChartPayload fetchAdminYearlyActivityChart(int year) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_GET_YEARLY_ACTIVITY_CHART");
+        attachSessionToken(req);
+        req.put("year", year);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối tải biểu đồ hoạt động theo năm.");
+            throw new IOException(err);
+        }
+        int[] counts = new int[12];
+        JsonNode monthsNode = resp.path("months");
+        if (monthsNode.isArray()) {
+            for (JsonNode point : monthsNode) {
+                int m = point.path("month").asInt(0);
+                if (m >= 1 && m <= 12) {
+                    counts[m - 1] = Math.max(0, point.path("count").asInt(0));
+                }
+            }
+        }
+        return new YearlyActivityChartPayload(
+                resp.path("year").asInt(year),
+                counts,
+                resp.path("sumUserMonths").asInt(0),
+                resp.path("peakMonthCount").asInt(0),
+                resp.path("activeMonthsCount").asInt(0),
+                resp.path("zeroMonthsCount").asInt(12)
+        );
+    }
+
     private static AdminSpamReportItemPayload parseAdminSpamReportItem(JsonNode item) {
         Long dmId = (item.has("directMessageId") && !item.get("directMessageId").isNull())
                 ? item.get("directMessageId").asLong()

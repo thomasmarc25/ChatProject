@@ -619,4 +619,50 @@ class AdminUserServiceTest {
         );
         assertEquals("VALIDATION_ERROR", invalidMetric.errorCode());
     }
+
+    @Test
+    void returnsAllTwelveMonthsForYearlyActivityChartIncludingZeroMonthsAndEmptyYear() {
+        AdminUserRepository repo = mock(AdminUserRepository.class);
+        when(repo.findMonthlyDistinctAppOpeningUsersForYear(2026)).thenReturn(List.of(
+                new AdminUserRepository.MonthlyCountRow(1, 2),
+                new AdminUserRepository.MonthlyCountRow(2, 3),
+                new AdminUserRepository.MonthlyCountRow(3, 5),
+                new AdminUserRepository.MonthlyCountRow(4, 2),
+                new AdminUserRepository.MonthlyCountRow(5, 2),
+                new AdminUserRepository.MonthlyCountRow(6, 1),
+                new AdminUserRepository.MonthlyCountRow(7, 1),
+                new AdminUserRepository.MonthlyCountRow(8, 0),
+                new AdminUserRepository.MonthlyCountRow(9, 1),
+                new AdminUserRepository.MonthlyCountRow(10, 1),
+                new AdminUserRepository.MonthlyCountRow(11, 2),
+                new AdminUserRepository.MonthlyCountRow(12, 1)
+        ));
+        when(repo.findMonthlyDistinctAppOpeningUsersForYear(2024)).thenReturn(List.of());
+
+        AdminUserService service = new AdminUserService(
+                repo, mock(PresenceService.class), mock(UserAccountRepository.class),
+                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(AccountLockService.class), mock(PasswordHasher.class),
+                mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
+        );
+
+        AdminUserService.YearlyActivityChartResultDto y2026 = service.getYearlyActivityChart(2026);
+        assertEquals(2026, y2026.year());
+        assertEquals(12, y2026.months().size());
+        assertEquals(21, y2026.sumUserMonths());
+        assertEquals(5, y2026.peakMonthCount());
+        assertEquals(11, y2026.activeMonthsCount());
+        assertEquals(1, y2026.zeroMonthsCount());
+        assertEquals(5, y2026.months().get(2).count()); // Month 3
+        assertEquals(0, y2026.months().get(7).count()); // Month 8
+
+        AdminUserService.YearlyActivityChartResultDto y2024 = service.getYearlyActivityChart(2024);
+        assertEquals(12, y2024.months().size());
+        assertEquals(0, y2024.sumUserMonths());
+        assertEquals(0, y2024.activeMonthsCount());
+        assertEquals(12, y2024.zeroMonthsCount());
+
+        ProfileException badYear = assertThrows(ProfileException.class, () -> service.getYearlyActivityChart(1800));
+        assertEquals("VALIDATION_ERROR", badYear.errorCode());
+    }
 }

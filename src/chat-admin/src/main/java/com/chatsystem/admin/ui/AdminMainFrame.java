@@ -153,7 +153,7 @@ public class AdminMainFrame extends JFrame {
         this.registrationChartPanel = new RegistrationChartPanel(userRepository, this.tcpClient);
         this.friendStatisticsPanel = new FriendStatisticsPanel(userRepository, this.tcpClient);
         this.userActivityPanel = new UserActivityPanel(userRepository, this.tcpClient);
-        this.activityChartPanel = new ActivityChartPanel(userRepository);
+        this.activityChartPanel = new ActivityChartPanel(userRepository, this.tcpClient);
 
         contentDeckPanel.setBackground(AppTheme.PAGE_BG);
         contentDeckPanel.add(personalWorkspace, CARD_PERSONAL_WORKSPACE);
@@ -242,7 +242,12 @@ public class AdminMainFrame extends JFrame {
                     this.userActivityPanel.refreshFromServer();
                 }
             }
-            case SidebarPanel.NAV_ACTIVITY_CHART -> contentCardLayout.show(contentDeckPanel, CARD_ACTIVITY_CHART);
+            case SidebarPanel.NAV_ACTIVITY_CHART -> {
+                contentCardLayout.show(contentDeckPanel, CARD_ACTIVITY_CHART);
+                if (this.tcpClient.isAuthenticated() && this.activityChartPanel != null) {
+                    this.activityChartPanel.refreshFromServer();
+                }
+            }
             default -> contentCardLayout.show(contentDeckPanel, CARD_USER_MANAGEMENT);
         }
     }

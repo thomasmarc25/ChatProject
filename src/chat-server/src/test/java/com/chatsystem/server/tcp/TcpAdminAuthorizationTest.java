@@ -102,6 +102,14 @@ class TcpAdminAuthorizationTest {
                 .thenReturn(new AdminUserService.AdminFriendStatsResultDto(java.util.List.of(), 0, 24, 18, 5, 10));
         when(adminUserService.listUserActivity("2026-03-01", "2026-03-31", "", "DIRECT_RECIPIENTS", "EQ", 2, "CREATED_ASC"))
                 .thenReturn(new AdminUserService.AdminUserActivityResultDto(java.util.List.of(), 0, 7, 0, 0, 0));
+        when(adminUserService.getYearlyActivityChart(2026))
+                .thenReturn(new AdminUserService.YearlyActivityChartResultDto(
+                        2026,
+                        java.util.stream.IntStream.rangeClosed(1, 12)
+                                .mapToObj(m -> new AdminUserService.MonthlyActivityPointDto(m, m == 3 ? 5 : 0))
+                                .toList(),
+                        5, 5, 1, 11
+                ));
         when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
                 .thenReturn(new RegisteredUserDto(
                         30L, "newuser01", "Người Mới", "new01@test.vn",
@@ -341,5 +349,18 @@ class TcpAdminAuthorizationTest {
         assertTrue((Boolean) adminActivityOk.get("ok"));
         assertEquals("ADMIN_LIST_USER_ACTIVITY_RESULT", adminActivityOk.get("type"));
         assertEquals(7, adminActivityOk.get("totalActiveInPeriod"));
+
+        Map<String, Object> userActChartDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_GET_YEARLY_ACTIVITY_CHART\",\"sessionToken\":\"user-token\",\"year\":2026}");
+        assertFalse((Boolean) userActChartDenied.get("ok"));
+        assertEquals("FORBIDDEN", userActChartDenied.get("errorCode"));
+        assertEquals("ADMIN_GET_YEARLY_ACTIVITY_CHART_RESULT", userActChartDenied.get("type"));
+
+        Map<String, Object> adminActChartOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_GET_YEARLY_ACTIVITY_CHART\",\"sessionToken\":\"admin-token\",\"year\":2026}");
+        assertTrue((Boolean) adminActChartOk.get("ok"));
+        assertEquals("ADMIN_GET_YEARLY_ACTIVITY_CHART_RESULT", adminActChartOk.get("type"));
+        assertEquals(2026, adminActChartOk.get("year"));
+        assertEquals(5, adminActChartOk.get("peakMonthCount"));
     }
 }
