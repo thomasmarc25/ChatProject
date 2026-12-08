@@ -3,6 +3,7 @@ package com.chatsystem.server.tcp;
 import com.chatsystem.server.dto.AdminUserListResultDto;
 import com.chatsystem.server.dto.RegisteredUserDto;
 import com.chatsystem.server.service.AccountRegistrationService;
+import com.chatsystem.server.service.AccountRegistrationService.RegistrationException;
 import com.chatsystem.server.service.AdminUserService;
 import com.chatsystem.server.service.AuthService;
 import com.chatsystem.server.service.AuthService.AuthException;
@@ -42,6 +43,13 @@ class TcpAdminAuthorizationTest {
         AdminUserService adminUserService = mock(AdminUserService.class);
         when(adminUserService.listUsers("", "ALL", "ALL", "CREATED_ASC", 1, 10))
                 .thenReturn(new AdminUserListResultDto(java.util.List.of(), 0, 0, 0, 0, 0, 1, 10, 1));
+        when(regService.register("newuser01", "Người Mới", "new01@test.vn", "Pass#1234", "Pass#1234", "Q1", "2002-05-10", "Nam"))
+                .thenReturn(new RegisteredUserDto(
+                        30L, "newuser01", "Người Mới", "new01@test.vn",
+                        "Q1", "2002-05-10", "MALE", "USER", "2026-12-06T23:30:00+07:00"
+                ));
+        when(regService.register("dupuser", "Trùng Tên", "dup@test.vn", "Pass#1234", "Pass#1234", null, null, null))
+                .thenThrow(new RegistrationException("DUPLICATE_USERNAME", "Tên đăng nhập 'dupuser' đã tồn tại."));
 
         TcpSocketServer server = new TcpSocketServer(
                 dmService, regService, authService, mock(PresenceService.class), mock(UserProfileService.class),
@@ -78,5 +86,22 @@ class TcpAdminAuthorizationTest {
                 "{\"type\":\"ADMIN_LIST_USERS\",\"sessionToken\":\"admin-token\",\"page\":1,\"pageSize\":10}");
         assertTrue((Boolean) adminListAllowed.get("ok"));
         assertEquals("ADMIN_LIST_USERS_RESULT", adminListAllowed.get("type"));
+
+        Map<String, Object> userCreateDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_CREATE_USER\",\"sessionToken\":\"user-token\",\"username\":\"newuser01\",\"fullName\":\"Người Mới\",\"email\":\"new01@test.vn\",\"password\":\"Pass#1234\"}");
+        assertFalse((Boolean) userCreateDenied.get("ok"));
+        assertEquals("FORBIDDEN", userCreateDenied.get("errorCode"));
+        assertEquals("ADMIN_CREATE_USER_RESULT", userCreateDenied.get("type"));
+
+        Map<String, Object> adminCreateOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_CREATE_USER\",\"sessionToken\":\"admin-token\",\"username\":\"newuser01\",\"fullName\":\"Người Mới\",\"email\":\"new01@test.vn\",\"password\":\"Pass#1234\",\"confirmPassword\":\"Pass#1234\",\"address\":\"Q1\",\"dateOfBirth\":\"2002-05-10\",\"gender\":\"Nam\"}");
+        assertTrue((Boolean) adminCreateOk.get("ok"));
+        assertEquals("ADMIN_CREATE_USER_RESULT", adminCreateOk.get("type"));
+
+        Map<String, Object> adminCreateDup = server.processJsonLine(
+                "{\"type\":\"ADMIN_CREATE_USER\",\"sessionToken\":\"admin-token\",\"username\":\"dupuser\",\"fullName\":\"Trùng Tên\",\"email\":\"dup@test.vn\",\"password\":\"Pass#1234\",\"confirmPassword\":\"Pass#1234\"}");
+        assertFalse((Boolean) adminCreateDup.get("ok"));
+        assertEquals("DUPLICATE_USERNAME", adminCreateDup.get("errorCode"));
+        assertEquals("ADMIN_CREATE_USER_RESULT", adminCreateDup.get("type"));
     }
 }

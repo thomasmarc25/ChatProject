@@ -610,6 +610,50 @@ public final class DirectMessageTcpClient {
     }
 
     /**
+     * Creates a new user account in PostgreSQL via the Admin-only TCP operation
+     * {@code ADMIN_CREATE_USER}, reusing server-side registration validation and PBKDF2 hashing.
+     */
+    public RegisteredAccountPayload createAdminUser(
+            String username,
+            String fullName,
+            String email,
+            String password,
+            String confirmPassword,
+            String address,
+            String dateOfBirth,
+            String gender
+    ) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_CREATE_USER");
+        attachSessionToken(req);
+        req.put("username", username);
+        req.put("fullName", fullName);
+        req.put("email", email);
+        req.put("password", password);
+        req.put("confirmPassword", confirmPassword);
+        if (address != null && !address.isBlank()) {
+            req.put("address", address);
+        }
+        if (dateOfBirth != null && !dateOfBirth.isBlank()) {
+            req.put("dateOfBirth", dateOfBirth);
+        }
+        if (gender != null && !gender.isBlank()) {
+            req.put("gender", gender);
+        }
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối yêu cầu thêm người dùng mới.");
+            throw new IOException(err);
+        }
+        JsonNode user = resp.path("user");
+        if (user.isMissingNode() || user.isNull()) {
+            throw new IOException("Phản hồi từ máy chủ thiếu thông tin tài khoản vừa tạo.");
+        }
+        return parseRegisteredUser(user);
+    }
+
+    /**
      * Queries live server-side online presence for the given usernames (normalized lowercase keys).
      * Pass {@code null} or an empty collection to retrieve all currently online usernames.
      * Intended for coordination with the Friends list UI.

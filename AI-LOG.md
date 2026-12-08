@@ -3094,3 +3094,51 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
      - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_users_page1.png` and `admin_users_prompt01_newest.png`.
    - **Pending Student Checks:** Manual interactive test on Trọng's own local PostgreSQL database verifying the Prompt 01 account appears after clicking `"Làm mới"` and totals match PostgreSQL Query 1.
+
+
+---
+
+## Entry 43 — Admin Add User Action via Admin-Only TCP Operation Reusing Server Validation (Prompt 14)
+
+1. **AI tool name, version/model, and platform:**
+   - Tool: Google Antigravity
+   - Version/Model: Exact IDE version not exposed to agent — student must verify; Agent Model: `Gemini 4 Neon (High)`
+   - Platform: Windows 11 (x64) / PowerShell
+2. **Access date and time (with time zone):**
+   - Prompt 14 received: `2026-12-06 23:36:24 UTC+07:00 (Asia/Ho_Chi_Minh)`
+   - Shell verification timestamp (`Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"`): `2026-12-06 23:36:40 +07:00`
+3. **Prompt(s) used:**
+   - Source observation: Observed directly as a chat prompt sent to the agent in the Antigravity session.
+   - **Prompt 14 (2026-12-06 23:36:24 +07:00) — Verbatim:**
+     ```text
+     Implement the Add User action in the existing Admin screen. Reuse server-side account creation and validation where applicable. Verify that the new user appears after refresh, can log in, and duplicate details produce a useful error.
+     ```
+4. **Purpose:**
+   - Wire the existing Admin `+ Thêm người dùng` button and `UserFormDialog` to a new Admin-only TCP command (`ADMIN_CREATE_USER` -> `ADMIN_CREATE_USER_RESULT`) that directly reuses `AccountRegistrationService.register(...)` (schema validation, PBKDF2-HMAC-SHA256 hashing, role `USER`, Vietnamese duplicate username/email errors), refresh the Admin table after creation, and verify that the new user appears after refresh, can log in via real TCP `LOGIN`, and duplicate username/email submissions show clear Vietnamese errors without creating extra rows.
+5. **AI-generated content:**
+   - **Server (`src/chat-server/`):**
+     - Updated `src/chat-server/src/main/java/com/chatsystem/server/tcp/TcpSocketServer.java`: wired `ADMIN_CREATE_USER` -> `ADMIN_CREATE_USER_RESULT` inside `handleAdminRequest(...)` (enforcing `authService.requireAdminUser(...)`), directly reusing `AccountRegistrationService.register(...)` for schema validation, PBKDF2-HMAC-SHA256 hashing, role `USER` assignment, and Vietnamese duplicate username/email error translation (`DUPLICATE_USERNAME`, `DUPLICATE_EMAIL`, `VALIDATION_ERROR`).
+     - Updated `src/chat-server/src/test/java/com/chatsystem/server/tcp/TcpAdminAuthorizationTest.java`: added unit assertions verifying ordinary `USER` callers receive `FORBIDDEN`, valid `ADMIN` callers succeed (`ADMIN_CREATE_USER_RESULT`), and duplicate username returns `DUPLICATE_USERNAME`.
+   - **Client (`src/chat-user/` & `src/chat-admin/`):**
+     - Updated `src/chat-user/src/main/java/com/chatsystem/user/DirectMessageTcpClient.java`: added `createAdminUser(username, fullName, email, password, confirmPassword, address, dateOfBirth, gender)` calling `ADMIN_CREATE_USER`.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserFormDialog.java`: added live PostgreSQL Add User mode (`AsyncCreateUserHandler`, `onAsyncSuccess`) adding masked `Mật khẩu ban đầu *` and `Xác nhận mật khẩu *` fields (zeroing `char[]` buffers immediately), running submission off-EDT via `SwingWorker`, showing clear wrapped Vietnamese validation/duplicate errors inline without closing the dialog or clearing inputs on failure, and preserving all existing constructors for Edit/offline preview mode.
+     - Updated `src/chat-admin/src/main/java/com/chatsystem/admin/ui/UserManagementPanel.java`: added `createAddUserDialog()` wiring `+ Thêm người dùng` in authenticated mode to `tcpClient.createAdminUser(...)` and calling `refreshFromServer()` upon success.
+   - **Updated `AI-LOG.md` (`Entry 43`).**
+6. **Student's independent work and edits/validation:**
+   - `STUDENT TO COMPLETE` — Trọng to confirm IDE version, perform manual Windows testing of `+ Thêm người dùng` in `AdminMainFrame` against his local PostgreSQL database, review all diffs, and execute Git commit/push.
+7. **Screenshots or chat history:**
+   - Pending capture/export by student (temporary scratch captures `admin_add_user_dup_error.png` and `admin_add_user_refreshed.png` were visually inspected during verification and not committed to the repository).
+8. **Verification and outcomes:**
+   - **Maven Builds & Unit Tests (JDK 21.0.13, Maven 3.10.0):**
+     - `mvn -f src/chat-server/pom.xml clean package` -> **PASS (`BUILD SUCCESS` in `14.694 s`, 26 main Java files + 14 test files; 27/27 JUnit tests passed including `TcpAdminAuthorizationTest` `ADMIN_CREATE_USER` checks)**.
+     - `mvn -f src/chat-user/pom.xml "-DskipTests" clean install` -> **PASS (`BUILD SUCCESS` in `5.195 s`, 26 Java files)**.
+     - `mvn -f src/chat-admin/pom.xml "-DskipTests" clean package` -> **PASS (`BUILD SUCCESS` in `5.264 s`, 34 Java files)**.
+   - **Live End-to-End Verification (Isolated PostgreSQL 18 on `127.0.0.1:55455` seeded with `script/01_schema.sql` + `script/02_seed.sql`, Spring Boot TCP Server JAR on `127.0.0.1:19103`, real Swing `AdminMainFrame` & `UserFormDialog`):**
+     - **PASS [Case 1 — Duplicate Username]:** Submitting existing username `nguyenvanan` kept `UserFormDialog` open and displayed `"Tên đăng nhập 'nguyenvanan' đã tồn tại. Vui lòng chọn tên đăng nhập khác."`.
+     - **PASS [Case 2 — Duplicate Email]:** Submitting existing email `BICHNGOC.TRAN@CHATSYSTEM.VN` (case-insensitive) kept `UserFormDialog` open and displayed `"Địa chỉ email '...' đã được đăng ký..."`.
+     - **PASS [Case 3 — Valid Add & Refresh]:** Submitting valid details (`@admin_added_01`, `Lê Admin Tạo Mới`, `admin_added_01@chatsystem.vn`, `AddPass#2026`, `15/08/2002`, `Nữ`) closed the dialog, updated `systemTotal` & `totalMatched` from `24 -> 25` after refresh (matching `DB_ACTIVE_USER_COUNT_VERIFIED=25`), and displayed `@admin_added_01` at Row 1 under `"Mới nhất"`.
+     - **PASS [Case 4 — New User Login & Admin-Only Role Enforcement]:** `@admin_added_01` logged in via real TCP `LOGIN` (`role=USER`), and attempting `ADMIN_CREATE_USER` as that ordinary user was rejected (`FORBIDDEN`).
+     - Temporary PostgreSQL 18 cluster and test server process were cleanly stopped and removed after verification.
+   - **UI Regression Smoke Test (`com.chatsystem.user.PreviewCapture`) & Visual Check:**
+     - **PASS** — `PASS: rendered 17 windows; friend filters, local/global/empty message search, conversation search and group filter verified`. Visually inspected `admin_add_user_dup_error.png` and `admin_add_user_refreshed.png`.
+   - **Pending Student Checks:** Manual Windows test of `+ Thêm người dùng` on Trọng's local PostgreSQL database (duplicate username/email error, valid creation -> appears after refresh, and logging in with the newly added account).

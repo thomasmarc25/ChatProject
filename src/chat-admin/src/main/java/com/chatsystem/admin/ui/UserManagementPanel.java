@@ -1040,25 +1040,54 @@ public class UserManagementPanel extends JPanel {
         return AppTheme.createPrimaryButton(text, 176);
     }
 
+    public UserFormDialog createAddUserDialog() {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        if (liveServerMode) {
+            return new UserFormDialog(
+                    owner,
+                    (username, fullName, email, password, confirmPassword, address, dobText, gender) ->
+                            tcpClient.createAdminUser(
+                                    username,
+                                    fullName,
+                                    email,
+                                    password,
+                                    confirmPassword,
+                                    address,
+                                    dobText,
+                                    gender
+                            ),
+                    this::refreshFromServer
+            );
+        }
+        return new UserFormDialog(
+                owner,
+                null,
+                (username, fullName, address, dateOfBirth, gender, email) -> {
+                    userRepository.addUser(username, fullName, address, dateOfBirth, gender, email);
+                    loadOrFilterUsers();
+                }
+        );
+    }
+
     private void openUserFormDialog(User existingUser) {
+        if (existingUser == null) {
+            createAddUserDialog().setVisible(true);
+            return;
+        }
         Window owner = SwingUtilities.getWindowAncestor(this);
         UserFormDialog dialog = new UserFormDialog(
                 owner,
                 existingUser,
                 (username, fullName, address, dateOfBirth, gender, email) -> {
-                    if (existingUser == null) {
-                        userRepository.addUser(username, fullName, address, dateOfBirth, gender, email);
-                    } else {
-                        userRepository.updateUser(
-                                existingUser.getId(),
-                                username,
-                                fullName,
-                                address,
-                                dateOfBirth,
-                                gender,
-                                email
-                        );
-                    }
+                    userRepository.updateUser(
+                            existingUser.getId(),
+                            username,
+                            fullName,
+                            address,
+                            dateOfBirth,
+                            gender,
+                            email
+                    );
                     loadOrFilterUsers();
                 }
         );

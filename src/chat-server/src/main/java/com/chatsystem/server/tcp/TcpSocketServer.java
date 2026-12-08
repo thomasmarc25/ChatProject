@@ -529,8 +529,42 @@ public class TcpSocketServer implements SmartLifecycle {
                 yield resp;
             }
             case "ADMIN_LIST_USERS" -> handleAdminListUsers(root);
+            case "ADMIN_CREATE_USER" -> handleAdminCreateUser(root);
             default -> errorResponse("ERROR", "Yêu cầu quản trị không được hỗ trợ: " + type);
         };
+    }
+
+    private Map<String, Object> handleAdminCreateUser(JsonNode root) {
+        String username = root.path("username").asText("");
+        String fullName = root.path("fullName").asText("");
+        String email = root.path("email").asText("");
+        String password = root.path("password").asText("");
+        String confirmPassword = root.has("confirmPassword") && !root.get("confirmPassword").isNull()
+                ? root.get("confirmPassword").asText("")
+                : null;
+        String address = root.has("address") && !root.get("address").isNull()
+                ? root.get("address").asText("")
+                : null;
+        String dateOfBirth = root.has("dateOfBirth") && !root.get("dateOfBirth").isNull()
+                ? root.get("dateOfBirth").asText("")
+                : null;
+        String gender = root.has("gender") && !root.get("gender").isNull()
+                ? root.get("gender").asText("")
+                : null;
+
+        RegisteredUserDto created = accountRegistrationService.register(
+                username,
+                fullName,
+                email,
+                password,
+                confirmPassword,
+                address,
+                dateOfBirth,
+                gender
+        );
+        Map<String, Object> resp = okResponse("ADMIN_CREATE_USER_RESULT");
+        resp.put("user", created);
+        return resp;
     }
 
     private Map<String, Object> handleAdminListUsers(JsonNode root) {
