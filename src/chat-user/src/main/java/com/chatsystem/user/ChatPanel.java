@@ -429,7 +429,7 @@ final class ChatPanel extends JPanel {
                     ChatData.Message savedMsg = saved.toChatMessage(senderUsername);
 
                     // Clear composer ONLY after server save succeeds
-                    if (current.username().equals(receiverUsername) && composer.getText().strip().equals(text)) {
+                    if (current != null && current.username().equals(receiverUsername) && composer.getText().strip().equals(text)) {
                         composer.setText("");
                     }
                     boolean hadLive = messages.hasLiveMessages(receiverUsername);
@@ -438,7 +438,7 @@ final class ChatPanel extends JPanel {
                     conversationList.updatePreview(receiverUsername, previewText, savedMsg.time());
                     setSendStatus("Đã gửi và lưu tin nhắn thành công lúc " + savedMsg.time() + " (ID #" + saved.id() + ").", Ui.SUCCESS);
 
-                    if (!hadLive || current.username().equals(receiverUsername)) {
+                    if (!hadLive || (current != null && current.username().equals(receiverUsername))) {
                         loadPrivateConversationHistory(targetConversation);
                     }
                     composer.requestFocusInWindow();
@@ -473,6 +473,11 @@ final class ChatPanel extends JPanel {
     }
 
     private void sendGroup(ChatData.Conversation conversation, PendingSend pending) {
+        if (groupClient == null) {
+            finishSend();
+            setSendStatus("Chưa khởi tạo phiên nhóm/mã hóa. Vui lòng đăng xuất và đăng nhập lại.", Ui.DANGER);
+            return;
+        }
         long id = GroupChatClient.groupId(conversation);
         runNetwork(() -> {
             groupClient.send(id, pending.content(), pending.requestId());
@@ -480,7 +485,7 @@ final class ChatPanel extends JPanel {
         }, ignored -> {
             finishSend();
             pendingSends.remove(conversation.username());
-            if (current.username().equals(conversation.username())) {
+            if (current != null && current.username().equals(conversation.username())) {
                 if (composer.getText().strip().equals(pending.content())) composer.setText("");
                 setSendStatus("Đã gửi tin nhắn nhóm.", Ui.SUCCESS);
                 loadGroupHistory(conversation);
@@ -496,6 +501,10 @@ final class ChatPanel extends JPanel {
      * Deduplicates by message ID in {@link MessageListPanel#setLiveMessages}.
      */
     void loadPrivateConversationHistory(ChatData.Conversation conversation) {
+        loadPrivateConversationHistory(conversation, null);
+    }
+
+    void loadPrivateConversationHistory(ChatData.Conversation conversation, String highlightMessageId) {
         if (!live || conversation == null || conversation.group() || conversation.username().isEmpty()) {
             return;
         }
@@ -529,6 +538,9 @@ final class ChatPanel extends JPanel {
                                 ? "Bạn: " + latest.text()
                                 : latest.text();
                         conversationList.updatePreview(peerUsername, previewText, latest.time());
+                    }
+                    if (highlightMessageId != null && !highlightMessageId.isBlank()) {
+                        messages.highlightAndScrollTo(highlightMessageId);
                     }
                 } catch (ExecutionException ex) {
                     setSendStatus(ex.getCause().getMessage(), Ui.DANGER);
@@ -685,7 +697,7 @@ final class ChatPanel extends JPanel {
             boolean changed = directRevision != revision;
             directRevision = revision;
             loadDirectPeers();
-            if (changed && !group) loadPrivateConversationHistory(current);
+            if (changed && !group && current != null) loadPrivateConversationHistory(current);
             waitForDirectActivity();
         }, error -> {
             directActivityWaiting = false;
@@ -710,8 +722,9 @@ final class ChatPanel extends JPanel {
                 try {
                     var peers = get();
                     conversationList.addConversations(peers);
-                    if (!group) {
-                        peers.stream().filter(peer -> peer.username().equalsIgnoreCase(current.username()))
+                    if (!group && current != null) {
+                        String currentUsername = current.username();
+                        peers.stream().filter(peer -> peer.username().equalsIgnoreCase(currentUsername))
                                 .findFirst().ifPresent(peer -> {
                                     current = peer;
                                     updateConversationHeader();
@@ -732,7 +745,7 @@ final class ChatPanel extends JPanel {
     }
 
     void refreshGroups(long openGroup) {
-        if (!live) return;
+        if (!live || groupClient == null) return;
         long sequence = ++groupListSequence;
         runNetwork(groupClient::list, groups -> {
             if (sequence != groupListSequence && openGroup == 0) return;
@@ -744,7 +757,7 @@ final class ChatPanel extends JPanel {
                             onGroupOpened.run();
                         });
             }
-            if (group) {
+            if (group && current != null) {
                 if (groups.stream().anyMatch(c -> c.username().equals(current.username()))) {
                     loadGroupHistory(current);
                 } else {
@@ -763,17 +776,17 @@ final class ChatPanel extends JPanel {
     }
 
     private void loadGroupHistory(ChatData.Conversation conversation) {
-        if (groupHistoryLoading) return;
+        if (groupHistoryLoading || groupClient == null || conversation == null) return;
         groupHistoryLoading = true;
         runNetwork(() -> groupClient.history(GroupChatClient.groupId(conversation)), snapshot -> {
             groupHistoryLoading = false;
-            if (!current.username().equals(conversation.username())) return;
+            if (current == null || !current.username().equals(conversation.username())) return;
             current = snapshot.conversation();
             updateConversationHeader();
             messages.setLiveMessages(current.username(), snapshot.messages());
         }, error -> {
             groupHistoryLoading = false;
-            if (current.username().equals(conversation.username())) setSendStatus(error, Ui.DANGER);
+            if (current != null && current.username().equals(conversation.username())) setSendStatus(error, Ui.DANGER);
         });
     }
 
@@ -802,7 +815,9 @@ final class ChatPanel extends JPanel {
                 && conversation.name().equals(title.getText());
         if (sameThread) {
             current = conversation;
-            status.setText(conversation.encrypted() ? "● E2EE · " + conversation.members().size() + " thành viên · Dữ liệu mẫu"
+            status.setText(conversation.encrypted()
+                    ? (live ? "E2EE · " + conversation.members().size() + " thành viên"
+                            : "● E2EE · " + conversation.members().size() + " thành viên · Dữ liệu mẫu")
                     : conversation.group() ? "● " + conversation.members().size() + " thành viên"
                     : conversation.online() ? "● Đang hoạt động" : "● Ngoại tuyến");
             status.setForeground(conversation.online() ? Ui.SUCCESS : Ui.MUTED);
@@ -856,7 +871,7 @@ final class ChatPanel extends JPanel {
         long sequence = ++searchSequence;
         String query = search.getText().strip();
         boolean all = scope.getSelectedIndex() == 1;
-        String peer = current.username();
+        String peer = current == null ? "" : current.username();
         searchSummary.setVisible(true);
         if (query.isEmpty() || (!all && (peer.isEmpty() || group))) {
             messages.filter("", false);
@@ -894,13 +909,14 @@ final class ChatPanel extends JPanel {
             if (hit.isEmpty()) return;
             showSearch(false);
             String peer = hit.get().peer();
-            if (!current.username().equalsIgnoreCase(peer)) {
+            if (current == null || !current.username().equalsIgnoreCase(peer)) {
                 conversationList.open(new ChatData.Conversation(peer, hit.get().name(),
                         peer.substring(0, 1).toUpperCase(Locale.ROOT), Ui.BLUE, "", "", false,
                         false, false, List.of()));
             }
-            messages.highlightAndScrollTo(target.messageId());
-            loadPrivateConversationHistory(current);
+            if (current != null) {
+                loadPrivateConversationHistory(current, target.messageId());
+            }
             return;
         }
         search.setText("");
@@ -960,8 +976,14 @@ final class ChatPanel extends JPanel {
     }
 
     JDialog createDialog(String type, String initialMemberUsername) {
-        if (live && type.equals("create")) return new GroupDialogs(this, groupClient).create(initialMemberUsername);
-        if (live && type.equals("group") && group) return new GroupDialogs(this, groupClient).manage(GroupChatClient.groupId(current));
+        if (live && type.equals("create")) {
+            if (groupClient != null) return new GroupDialogs(this, groupClient).create(initialMemberUsername);
+            return unavailableGroupDialog("Tạo nhóm chat");
+        }
+        if (live && type.equals("group") && group) {
+            if (groupClient != null && current != null) return new GroupDialogs(this, groupClient).manage(GroupChatClient.groupId(current));
+            return unavailableGroupDialog("Quản lý nhóm chat");
+        }
         Window owner = SwingUtilities.getWindowAncestor(this);
         JDialog d = new JDialog(owner, switch (type) {
             case "llm" -> "Trợ lý soạn tin";
@@ -1264,7 +1286,7 @@ final class ChatPanel extends JPanel {
     }
 
     private void hideHistory(boolean all) {
-        if (hiding || current.username().isEmpty()) return;
+        if (hiding || current == null || current.username().isEmpty()) return;
         if (group) {
             setSendStatus("Hãy chọn cuộc trò chuyện riêng để xóa lịch sử.", Ui.DANGER);
             return;
@@ -1277,7 +1299,7 @@ final class ChatPanel extends JPanel {
         runNetwork(() -> tcpClient.request("HIDE_DIRECT_MESSAGES", Map.of("peerUsername", conversation.username(),
                 "messageIds", selected, "allHistory", all)), response -> {
             hiding = false;
-            if (current.username().equals(conversation.username())) {
+            if (current != null && current.username().equals(conversation.username())) {
                 messages.clearSelection();
                 setSendStatus("Đã ẩn " + response.path("hidden").asInt() + " tin nhắn.", Ui.SUCCESS);
                 loadPrivateConversationHistory(conversation);
@@ -1286,6 +1308,20 @@ final class ChatPanel extends JPanel {
             hiding = false;
             setSendStatus(error, Ui.DANGER);
         });
+    }
+
+    private JDialog unavailableGroupDialog(String dialogTitle) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        JDialog d = new JDialog(owner, dialogTitle, Dialog.ModalityType.APPLICATION_MODAL);
+        JPanel p = Ui.form();
+        JLabel msg = new JLabel("Chưa khởi tạo phiên nhóm/mã hóa E2EE. Vui lòng đăng xuất và đăng nhập lại.");
+        msg.setForeground(Ui.DANGER);
+        Ui.field(p, 0, "Trạng thái", msg);
+        Ui.field(p, 1, "", Ui.button("Đóng", d::dispose));
+        d.setContentPane(p);
+        d.pack();
+        d.setLocationRelativeTo(owner);
+        return d;
     }
 
     <T> void runNetwork(Callable<T> task, Consumer<T> success, Consumer<String> failure) {

@@ -155,12 +155,19 @@ public final class UserApp extends JFrame {
         openPrivateConversation(target);
     }
 
-    private void handleAuthenticatedSwitch(DirectMessageTcpClient.AuthenticatedAccountPayload payload) {
-        DirectMessageTcpClient authenticatedClient = this.tcpClient.withSessionToken(payload.sessionToken());
+    private void handleAuthenticatedSwitch(
+            DirectMessageTcpClient.AuthenticatedAccountPayload payload,
+            DirectMessageTcpClient preparedClient
+    ) {
+        DirectMessageTcpClient authenticatedClient = preparedClient != null
+                ? preparedClient
+                : this.tcpClient.withSessionToken(payload.sessionToken());
         UserSessionProfile newProfile = UserSessionProfile.fromAuthenticatedPayload(payload);
         if ("ADMIN".equalsIgnoreCase(payload.role())) {
             if (MockLoginFrame.launchAdminWorkspace(this, newProfile, authenticatedClient) != null) {
                 dispose();
+            } else if (preparedClient != null) {
+                Thread.startVirtualThread(preparedClient::close);
             }
             return;
         }

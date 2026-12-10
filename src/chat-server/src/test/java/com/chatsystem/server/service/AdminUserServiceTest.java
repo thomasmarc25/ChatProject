@@ -182,6 +182,7 @@ class AdminUserServiceTest {
         assertEquals("disposable01", result.username());
         assertEquals("SOFT_DELETE", result.deletionMode());
         assertEquals("2026-12-08T11:50:00+07:00", result.deletedAt());
+        verify(accountRepo).markUserLeftAllActiveGroups(42L);
         verify(sessionManager).invalidateAllForUser(42L);
 
         ProfileException selfEx = assertThrows(ProfileException.class, () -> service.deleteUser(25L, 25L));
@@ -198,6 +199,36 @@ class AdminUserServiceTest {
 
         ProfileException fkEx = assertThrows(ProfileException.class, () -> service.deleteUser(25L, 43L));
         assertEquals("DELETE_RESTRICTED", fkEx.errorCode());
+    }
+
+    @Test
+    void blocksDeletingUserWhoIsSoleActiveAdminOfGroupWithOtherMembers() {
+        AdminUserRepository repo = mock(AdminUserRepository.class);
+        PresenceService presence = mock(PresenceService.class);
+        UserAccountRepository accountRepo = mock(UserAccountRepository.class);
+        UserProfileService profileService = mock(UserProfileService.class);
+        AuthSessionManager sessionManager = mock(AuthSessionManager.class);
+
+        UserDeletionRecord soleGroupAdmin = new UserDeletionRecord(
+                50L, "soleadmin01", "Trưởng Nhóm Duy Nhất", "sole01@test.vn", "USER", null
+        );
+        when(accountRepo.findByIdIncludingDeleted(50L)).thenReturn(Optional.of(soleGroupAdmin));
+        when(accountRepo.findSoleAdminGroupNamesWithOtherActiveMembers(50L))
+                .thenReturn(List.of("Nhóm Java K23", "Dự án Chat"));
+
+        AdminUserService service = new AdminUserService(
+                repo, presence, accountRepo, profileService, sessionManager,
+                mock(AccountLockService.class), mock(PasswordHasher.class),
+                mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
+        );
+
+        ProfileException ex = assertThrows(ProfileException.class, () -> service.deleteUser(25L, 50L));
+        assertEquals("DELETE_RESTRICTED", ex.errorCode());
+        assertTrue(ex.getMessage().contains("Nhóm Java K23"));
+        assertTrue(ex.getMessage().contains("Dự án Chat"));
+        verify(accountRepo, never()).softDeleteUser(50L);
+        verify(accountRepo, never()).markUserLeftAllActiveGroups(50L);
+        verify(sessionManager, never()).invalidateAllForUser(50L);
     }
 
     @Test

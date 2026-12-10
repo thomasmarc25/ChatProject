@@ -344,6 +344,63 @@ public class UserAccountRepository {
     }
 
     /**
+     * Finds names of chat groups where {@code userId} is currently the sole active {@code ADMIN}
+     * while at least one other active (non-deleted) member remains in the group.
+     * Locks the matching {@code chat_groups} rows inside the active transaction to prevent races.
+     */
+    public List<String> findSoleAdminGroupNamesWithOtherActiveMembers(long userId) {
+        return jdbcTemplate.queryForList(
+                """
+                SELECT g.name
+                FROM group_members gm
+                JOIN chat_groups g ON g.id = gm.group_id
+                WHERE gm.user_id = ?
+                  AND gm.left_at IS NULL
+                  AND gm.role = 'ADMIN'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM group_members other_m
+                      JOIN users other_u ON other_u.id = other_m.user_id
+                      WHERE other_m.group_id = gm.group_id
+                        AND other_m.user_id <> gm.user_id
+                        AND other_m.left_at IS NULL
+                        AND other_u.deleted_at IS NULL
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM group_members other_admin
+                      JOIN users other_au ON other_au.id = other_admin.user_id
+                      WHERE other_admin.group_id = gm.group_id
+                        AND other_admin.user_id <> gm.user_id
+                        AND other_admin.left_at IS NULL
+                        AND other_admin.role = 'ADMIN'
+                        AND other_au.deleted_at IS NULL
+                  )
+                ORDER BY g.id ASC
+                FOR UPDATE OF g
+                """,
+                String.class,
+                userId
+        );
+    }
+
+    /**
+     * Marks all currently active group memberships of a soft-deleted user as left so active
+     * group member counts and admin views remain consistent.
+     */
+    public int markUserLeftAllActiveGroups(long userId) {
+        return jdbcTemplate.update(
+                """
+                UPDATE group_members
+                SET left_at = GREATEST(joined_at, clock_timestamp())
+                WHERE user_id = ?
+                  AND left_at IS NULL
+                """,
+                userId
+        );
+    }
+
+    /**
      * Soft-deletes an active user account per Rule 8 of {@code docs/database-design.md} and
      * {@code script/01_schema.sql}: sets {@code users.deleted_at} and {@code users.updated_at}
      * without executing a physical {@code DELETE}, preserving all {@code ON DELETE RESTRICT}

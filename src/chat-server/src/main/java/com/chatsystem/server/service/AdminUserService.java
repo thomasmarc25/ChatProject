@@ -427,6 +427,17 @@ public class AdminUserService {
             );
         }
 
+        List<String> soleAdminGroups = userAccountRepository.findSoleAdminGroupNamesWithOtherActiveMembers(targetUserId);
+        if (soleAdminGroups != null && !soleAdminGroups.isEmpty()) {
+            throw new ProfileException(
+                    "DELETE_RESTRICTED",
+                    "Không thể xóa tài khoản @" + existing.username()
+                            + " vì đang là quản trị viên duy nhất của nhóm: "
+                            + String.join(", ", soleAdminGroups)
+                            + ". Vui lòng chỉ định thêm quản trị viên khác cho nhóm trước khi xóa."
+            );
+        }
+
         UserDeletionRecord deleted;
         try {
             deleted = userAccountRepository.softDeleteUser(targetUserId)
@@ -434,6 +445,7 @@ public class AdminUserService {
                             "ALREADY_DELETED",
                             "Tài khoản @" + existing.username() + " (ID #" + targetUserId + ") đã được xóa trước đó."
                     ));
+            userAccountRepository.markUserLeftAllActiveGroups(targetUserId);
         } catch (DataIntegrityViolationException ex) {
             throw new ProfileException(
                     "DELETE_RESTRICTED",

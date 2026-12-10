@@ -207,6 +207,9 @@ final class ConversationListPanel extends JPanel {
         if (refreshButton != null) {
             refreshButton.setEnabled(true);
         }
+        List<ChatData.Conversation> preservedGroups = (authenticatedDirectMode && !groupConversations.isEmpty())
+                ? List.copyOf(groupConversations)
+                : conversations.stream().filter(ChatData.Conversation::group).toList();
         conversations.clear();
         if (serverDirectConversations != null) {
             java.util.LinkedHashMap<String, ChatData.Conversation> dedup = new java.util.LinkedHashMap<>();
@@ -217,6 +220,7 @@ final class ConversationListPanel extends JPanel {
             }
             conversations.addAll(dedup.values());
         }
+        conversations.addAll(preservedGroups);
         filter(true);
     }
 

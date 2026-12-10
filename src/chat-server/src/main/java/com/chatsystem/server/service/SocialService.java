@@ -40,7 +40,7 @@ public class SocialService {
         String query = keyword.strip().replaceFirst("^@", "");
         return db.query("""
                 SELECT u.id, u.username, u.full_name FROM users u
-                WHERE u.id <> ? AND u.deleted_at IS NULL AND NOT u.is_locked
+                WHERE u.id <> ? AND u.role = 'USER' AND u.deleted_at IS NULL AND NOT u.is_locked
                   AND (strpos(lower(u.username), lower(?)) > 0 OR strpos(lower(u.full_name), lower(?)) > 0)
                   AND NOT EXISTS (
                       SELECT FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = u.id)

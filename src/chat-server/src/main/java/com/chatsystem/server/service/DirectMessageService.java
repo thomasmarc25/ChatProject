@@ -137,8 +137,8 @@ public class DirectMessageService {
     /**
      * Validates opening a 1-to-1 private conversation (including a first conversation with zero
      * persisted messages) against the authoritative server rules: active unlocked accounts,
-     * no self-chat, no block in either direction, and existing friendship messaging rule.
-     * Does not insert any placeholder row into {@code direct_messages}.
+     * no self-chat, and no block in either direction (matching {@link #sendDirectMessage} and
+     * User 9 search-to-chat). Does not insert any placeholder row into {@code direct_messages}.
      */
     @Transactional(readOnly = true)
     public DirectConversationDto openDirectConversation(String rawActingUsername, String rawPeerUsername) {
@@ -165,9 +165,6 @@ public class DirectMessageService {
         }
         if (repository.isBlockedEitherWay(acting.id(), peer.id())) {
             throw new IllegalStateException("Không thể mở cuộc trò chuyện do tồn tại trạng thái chặn giữa hai tài khoản.");
-        }
-        if (!repository.areFriends(acting.id(), peer.id())) {
-            throw new IllegalStateException("Hai tài khoản chưa là bạn bè nên không thể nhắn tin riêng.");
         }
 
         boolean online = presenceService != null && presenceService.isOnlineByUsername(peer.username());

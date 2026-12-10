@@ -10,6 +10,7 @@ import java.time.format.ResolverStyle;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -26,7 +27,7 @@ final class AccountPanel extends JPanel {
 
     final JTabbedPane tabs = new JTabbedPane();
     private final DirectMessageTcpClient tcpClient;
-    private final Consumer<DirectMessageTcpClient.AuthenticatedAccountPayload> onAuthenticatedLogin;
+    private final BiConsumer<DirectMessageTcpClient.AuthenticatedAccountPayload, DirectMessageTcpClient> onAuthenticatedLogin;
     private Consumer<UserSessionProfile> onProfileUpdated;
 
     // Login form controls (package-private for UI verification)
@@ -92,7 +93,7 @@ final class AccountPanel extends JPanel {
             UserSessionProfile session,
             boolean signedInSettingsOnly,
             DirectMessageTcpClient tcpClient,
-            Consumer<DirectMessageTcpClient.AuthenticatedAccountPayload> onAuthenticatedLogin,
+            BiConsumer<DirectMessageTcpClient.AuthenticatedAccountPayload, DirectMessageTcpClient> onAuthenticatedLogin,
             Runnable openChat,
             Runnable openAdmin
     ) {
@@ -793,14 +794,13 @@ final class AccountPanel extends JPanel {
     void submitLogin(Runnable openChat, Runnable openAdmin) {
         String username = loginUsernameField.getText().strip().replace("@", "");
         char[] passChars = loginPasswordField.getPassword();
-        String password = new String(passChars);
-        Arrays.fill(passChars, '\0');
 
         if (username.isEmpty()) {
+            Arrays.fill(passChars, '\0');
             setLoginStatus("Vui lòng nhập tên đăng nhập.", Ui.DANGER);
             return;
         }
-        if (password.isEmpty()) {
+        if (passChars.length == 0) {
             setLoginStatus("Vui lòng nhập mật khẩu.", Ui.DANGER);
             return;
         }
@@ -808,25 +808,36 @@ final class AccountPanel extends JPanel {
         loginSubmitBtn.setEnabled(false);
         setLoginStatus("Đang xác thực với máy chủ TCP (" + tcpClient.endpoint() + ")...", Ui.MUTED);
 
-        new SwingWorker<DirectMessageTcpClient.AuthenticatedAccountPayload, Void>() {
+        record Workspace(DirectMessageTcpClient.AuthenticatedAccountPayload account, DirectMessageTcpClient client) {}
+        new SwingWorker<Workspace, Void>() {
             @Override
-            protected DirectMessageTcpClient.AuthenticatedAccountPayload doInBackground() throws Exception {
-                return tcpClient.login(username, password);
+            protected Workspace doInBackground() throws Exception {
+                try {
+                    DirectMessageTcpClient.AuthenticatedAccountPayload account = tcpClient.login(username, new String(passChars));
+                    DirectMessageTcpClient prepared = tcpClient.prepareWorkspace(account, passChars);
+                    return new Workspace(account, prepared);
+                } finally {
+                    Arrays.fill(passChars, '\0');
+                }
             }
 
             @Override
             protected void done() {
                 loginSubmitBtn.setEnabled(true);
                 try {
-                    DirectMessageTcpClient.AuthenticatedAccountPayload payload = get();
+                    Workspace workspace = get();
+                    DirectMessageTcpClient.AuthenticatedAccountPayload payload = workspace.account();
                     loginPasswordField.setText("");
                     setLoginStatus("Đăng nhập thành công: @" + payload.username() + " (" + payload.fullName() + ").", Ui.SUCCESS);
                     if (onAuthenticatedLogin != null) {
-                        onAuthenticatedLogin.accept(payload);
-                    } else if ("ADMIN".equalsIgnoreCase(payload.role())) {
-                        openAdmin.run();
+                        onAuthenticatedLogin.accept(payload, workspace.client());
                     } else {
-                        openChat.run();
+                        Thread.startVirtualThread(workspace.client()::close);
+                        if ("ADMIN".equalsIgnoreCase(payload.role())) {
+                            openAdmin.run();
+                        } else {
+                            openChat.run();
+                        }
                     }
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();

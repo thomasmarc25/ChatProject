@@ -89,22 +89,44 @@ class DirectConversationServiceTest {
     }
 
     @Test
-    void rejectsOpeningConversationWhenBlockedOrNotFriendsOrSelfOrLocked() {
+    void opensFirstConversationWithNonFriendWithoutPersistingPlaceholderMessage() {
+        DirectMessageRepository repo = mock(DirectMessageRepository.class);
+        PresenceService presence = mock(PresenceService.class);
+        UserRecord alice = new UserRecord(10L, "alice", "Nguyễn Minh Anh", false);
+        UserRecord stranger = new UserRecord(30L, "stranger", "Người Lạ", false);
+
+        when(repo.findActiveUserByUsername("alice")).thenReturn(Optional.of(alice));
+        when(repo.findActiveUserByUsername("stranger")).thenReturn(Optional.of(stranger));
+        when(repo.isBlockedEitherWay(10L, 30L)).thenReturn(false);
+        when(repo.areFriends(10L, 30L)).thenReturn(false);
+        when(repo.findLatestDirectConversationWithPeer(10L, 30L)).thenReturn(Optional.empty());
+        when(presence.isOnlineByUsername("stranger")).thenReturn(false);
+
+        DirectMessageService service = new DirectMessageService(repo, presence);
+        DirectConversationDto opened = service.openDirectConversation("alice", "stranger");
+
+        assertEquals(30L, opened.peerUserId());
+        assertEquals("stranger", opened.peerUsername());
+        assertEquals("Người Lạ", opened.peerFullName());
+        assertEquals(0L, opened.lastMessageId());
+        assertEquals("", opened.lastMessageContent());
+        assertFalse(opened.online());
+        verify(repo, never()).insertDirectMessage(alice, stranger, "");
+    }
+
+    @Test
+    void rejectsOpeningConversationWhenBlockedOrSelfOrLocked() {
         DirectMessageRepository repo = mock(DirectMessageRepository.class);
         PresenceService presence = mock(PresenceService.class);
         UserRecord alice = new UserRecord(10L, "alice", "Nguyễn Minh Anh", false);
         UserRecord blockedPeer = new UserRecord(20L, "blocked", "Người Bị Chặn", false);
-        UserRecord stranger = new UserRecord(30L, "stranger", "Người Lạ", false);
         UserRecord lockedPeer = new UserRecord(40L, "locked", "Tài Khoản Khóa", true);
 
         when(repo.findActiveUserByUsername("alice")).thenReturn(Optional.of(alice));
         when(repo.findActiveUserByUsername("blocked")).thenReturn(Optional.of(blockedPeer));
-        when(repo.findActiveUserByUsername("stranger")).thenReturn(Optional.of(stranger));
         when(repo.findActiveUserByUsername("locked")).thenReturn(Optional.of(lockedPeer));
 
         when(repo.isBlockedEitherWay(10L, 20L)).thenReturn(true);
-        when(repo.isBlockedEitherWay(10L, 30L)).thenReturn(false);
-        when(repo.areFriends(10L, 30L)).thenReturn(false);
 
         DirectMessageService service = new DirectMessageService(repo, presence);
 
@@ -113,12 +135,6 @@ class DirectConversationServiceTest {
                 () -> service.openDirectConversation("alice", "blocked")
         );
         assertTrue(blockedEx.getMessage().contains("chặn"));
-
-        IllegalStateException notFriendsEx = assertThrows(
-                IllegalStateException.class,
-                () -> service.openDirectConversation("alice", "stranger")
-        );
-        assertTrue(notFriendsEx.getMessage().contains("chưa là bạn bè"));
 
         IllegalStateException lockedEx = assertThrows(
                 IllegalStateException.class,
