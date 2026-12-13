@@ -669,8 +669,8 @@ administrative requests. Successful login and app-open events use their
 existing tables. Administrative lock, password update and deletion revoke live
 sessions and close outstanding login records. Account deletion preserves
 historical rows and ends current group memberships. If the deleted account
-was a group's last administrator, the oldest available active member is
-promoted. Encrypted groups require a fresh key version after membership
+is the last administrator of a group with other active members, deletion is
+blocked until another member is promoted. Encrypted groups require a fresh key version after membership
 changes before sending again.
 
 The production-facing desktop entry points use the schema directly through

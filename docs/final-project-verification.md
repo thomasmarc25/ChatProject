@@ -24,9 +24,9 @@ authorization was exercised at the protocol boundary.
 | --- | --- | --- | --- | --- | --- |
 | A1 | 2 | Live account list and controls | UserManagementPanel → TcpAdminRepository → AdminService.snapshot | SF displays active rows and live status; TF inspects the snapshot | Swing/TCP |
 | A1a | 2 | Name, username and status filters, name/date sorting | UserManagementPanel.applyFiltersAndSort | AF applies username and lock filters and reverses date order | Swing |
-| A1b | 2 | Add, update and delete | UserFormDialog → ADMIN_ADD_USER, ADMIN_UPDATE_USER, ADMIN_DELETE_USER | SF saves, edits and deletes through the dialogs; TF checks soft delete and retained login history | Swing/TCP |
+| A1b | 2 | Add, update and delete | UserFormDialog → ADMIN_CREATE_USER, ADMIN_UPDATE_USER, ADMIN_DELETE_USER | SF saves, edits and deletes through the dialogs. TF checks soft delete, logout history and concurrent attempts to delete the last two group administrators | Swing/TCP |
 | A1c | 2 | Lock and unlock | UserManagementPanel → ADMIN_LOCK_USER | SF unlocks an account locked via the spam screen; TF rejects the revoked session and locked login | Swing/TCP |
-| A1d | 2 | Update password | PasswordUpdateDialog → ADMIN_SET_PASSWORD | SF sets a temporary test password and signs in with it; TF rejects the previous password and session | Swing/TCP |
+| A1d | 2 | Update password | PasswordUpdateDialog → ADMIN_UPDATE_PASSWORD | SF checks that the previous session is revoked and signs in with the new password; TF also checks the previous password and PostgreSQL logout time | Swing/TCP |
 | A1e | 2 | Per-user login history | UserLoginHistoryDialog → ADMIN_SNAPSHOT | SF opens the populated dialog; TF checks a real login ID and logout timestamp | Swing/TCP |
 | A1f | 2 | Direct friends | UserFriendsDialog → ADMIN_SNAPSHOT | SF opens the direct friends dialog for a seeded account | Swing |
 | A2 | 2 | Chronological login list with time, username and name | LoginHistoryPanel → ADMIN_SNAPSHOT | SF opens the login list and finds the deleted user's retained entry; AF reverses the chronological order | Swing |
