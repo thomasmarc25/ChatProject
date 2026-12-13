@@ -65,7 +65,7 @@ public class GroupsService {
         var usersToLock = new ArrayList<>(initial);
         usersToLock.add(viewer);
         lockUsers(usersToLock);
-        requireAvailable(initial);
+        requireAvailable(usersToLock);
         var saved = db.queryForList("""
                 INSERT INTO chat_groups (name, created_by, client_request_id) VALUES (?, ?, ?)
                 ON CONFLICT (created_by, client_request_id) DO NOTHING RETURNING id

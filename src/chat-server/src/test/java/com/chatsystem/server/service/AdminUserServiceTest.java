@@ -31,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -163,12 +164,14 @@ class AdminUserServiceTest {
                 43L, "fkblocked", "Ràng Buộc FK", "fk@test.vn", "USER", null
         );
 
-        when(accountRepo.findByIdIncludingDeleted(42L)).thenReturn(Optional.of(activeDisposable));
+        when(accountRepo.lockActiveGroupIds(42L)).thenReturn(List.of(7L));
+        when(accountRepo.findActiveGroupIds(42L)).thenReturn(List.of(7L));
+        when(accountRepo.lockUserIncludingDeleted(42L)).thenReturn(Optional.of(activeDisposable));
         when(accountRepo.softDeleteUser(42L)).thenReturn(Optional.of(softDeletedDisposable));
-        when(accountRepo.findByIdIncludingDeleted(26L)).thenReturn(Optional.of(otherAdmin));
-        when(accountRepo.findByIdIncludingDeleted(27L)).thenReturn(Optional.of(alreadyDeleted));
-        when(accountRepo.findByIdIncludingDeleted(999L)).thenReturn(Optional.empty());
-        when(accountRepo.findByIdIncludingDeleted(43L)).thenReturn(Optional.of(fkBlockedUser));
+        when(accountRepo.lockUserIncludingDeleted(26L)).thenReturn(Optional.of(otherAdmin));
+        when(accountRepo.lockUserIncludingDeleted(27L)).thenReturn(Optional.of(alreadyDeleted));
+        when(accountRepo.lockUserIncludingDeleted(999L)).thenReturn(Optional.empty());
+        when(accountRepo.lockUserIncludingDeleted(43L)).thenReturn(Optional.of(fkBlockedUser));
         when(accountRepo.softDeleteUser(43L)).thenThrow(new DataIntegrityViolationException("FK restrict"));
 
         AdminUserService service = new AdminUserService(
@@ -182,7 +185,13 @@ class AdminUserServiceTest {
         assertEquals("disposable01", result.username());
         assertEquals("SOFT_DELETE", result.deletionMode());
         assertEquals("2026-12-08T11:50:00+07:00", result.deletedAt());
-        verify(accountRepo).markUserLeftAllActiveGroups(42L);
+        var lockOrder = inOrder(accountRepo);
+        lockOrder.verify(accountRepo).lockActiveGroupIds(42L);
+        lockOrder.verify(accountRepo).lockUserIncludingDeleted(42L);
+        lockOrder.verify(accountRepo).findActiveGroupIds(42L);
+        lockOrder.verify(accountRepo).findSoleAdminGroupNamesWithOtherActiveMembers(42L);
+        lockOrder.verify(accountRepo).softDeleteUser(42L);
+        lockOrder.verify(accountRepo).markUserLeftAllActiveGroups(42L);
         verify(sessionManager).invalidateAllForUser(42L);
 
         ProfileException selfEx = assertThrows(ProfileException.class, () -> service.deleteUser(25L, 25L));
@@ -212,7 +221,9 @@ class AdminUserServiceTest {
         UserDeletionRecord soleGroupAdmin = new UserDeletionRecord(
                 50L, "soleadmin01", "Trưởng Nhóm Duy Nhất", "sole01@test.vn", "USER", null
         );
-        when(accountRepo.findByIdIncludingDeleted(50L)).thenReturn(Optional.of(soleGroupAdmin));
+        when(accountRepo.lockActiveGroupIds(50L)).thenReturn(List.of(7L, 8L));
+        when(accountRepo.findActiveGroupIds(50L)).thenReturn(List.of(7L, 8L));
+        when(accountRepo.lockUserIncludingDeleted(50L)).thenReturn(Optional.of(soleGroupAdmin));
         when(accountRepo.findSoleAdminGroupNamesWithOtherActiveMembers(50L))
                 .thenReturn(List.of("Nhóm Java K23", "Dự án Chat"));
 
@@ -229,6 +240,29 @@ class AdminUserServiceTest {
         verify(accountRepo, never()).softDeleteUser(50L);
         verify(accountRepo, never()).markUserLeftAllActiveGroups(50L);
         verify(sessionManager, never()).invalidateAllForUser(50L);
+    }
+
+    @Test
+    void rejectsDeletionIfUserJoinedAnUnlockedGroupWhileTakingLocks() {
+        UserAccountRepository accountRepo = mock(UserAccountRepository.class);
+        AuthSessionManager sessionManager = mock(AuthSessionManager.class);
+        when(accountRepo.lockActiveGroupIds(42L)).thenReturn(List.of(7L));
+        when(accountRepo.lockUserIncludingDeleted(42L)).thenReturn(Optional.of(new UserDeletionRecord(
+                42L, "disposable01", "Tài Khoản Dùng Thử", "disp01@test.vn", "USER", null
+        )));
+        when(accountRepo.findActiveGroupIds(42L)).thenReturn(List.of(7L, 8L));
+        AdminUserService service = new AdminUserService(
+                mock(AdminUserRepository.class), mock(PresenceService.class), accountRepo,
+                mock(UserProfileService.class), sessionManager, mock(AccountLockService.class),
+                mock(PasswordHasher.class), mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
+        );
+
+        ProfileException ex = assertThrows(ProfileException.class, () -> service.deleteUser(25L, 42L));
+        assertEquals("DELETE_RESTRICTED", ex.errorCode());
+        verify(accountRepo, never()).findSoleAdminGroupNamesWithOtherActiveMembers(42L);
+        verify(accountRepo, never()).softDeleteUser(42L);
+        verify(accountRepo, never()).markUserLeftAllActiveGroups(42L);
+        verify(sessionManager, never()).invalidateAllForUser(42L);
     }
 
     @Test

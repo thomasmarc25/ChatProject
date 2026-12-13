@@ -330,12 +330,13 @@ public class UserAccountRepository {
         return rows.stream().findFirst();
     }
 
-    public Optional<UserDeletionRecord> findByIdIncludingDeleted(long userId) {
+    public Optional<UserDeletionRecord> lockUserIncludingDeleted(long userId) {
         List<UserDeletionRecord> rows = jdbcTemplate.query(
                 """
                 SELECT id, username, full_name, email, role, deleted_at
                 FROM users
                 WHERE id = ?
+                FOR NO KEY UPDATE
                 """,
                 UserAccountRepository::mapDeletionRecord,
                 userId
@@ -343,11 +344,29 @@ public class UserAccountRepository {
         return rows.stream().findFirst();
     }
 
-    /**
-     * Finds names of chat groups where {@code userId} is currently the sole active {@code ADMIN}
-     * while at least one other active (non-deleted) member remains in the group.
-     * Locks the matching {@code chat_groups} rows inside the active transaction to prevent races.
-     */
+    public List<Long> lockActiveGroupIds(long userId) {
+        return jdbcTemplate.queryForList(
+                """
+                SELECT g.id
+                FROM chat_groups g
+                JOIN group_members gm ON gm.group_id = g.id
+                WHERE gm.user_id = ? AND gm.left_at IS NULL
+                ORDER BY g.id
+                FOR UPDATE OF g
+                """,
+                Long.class,
+                userId
+        );
+    }
+
+    public List<Long> findActiveGroupIds(long userId) {
+        return jdbcTemplate.queryForList(
+                "SELECT group_id FROM group_members WHERE user_id = ? AND left_at IS NULL",
+                Long.class, userId
+        );
+    }
+
+    /** Reads the current roster after the caller locks the affected groups. */
     public List<String> findSoleAdminGroupNamesWithOtherActiveMembers(long userId) {
         return jdbcTemplate.queryForList(
                 """
@@ -377,7 +396,6 @@ public class UserAccountRepository {
                         AND other_au.deleted_at IS NULL
                   )
                 ORDER BY g.id ASC
-                FOR UPDATE OF g
                 """,
                 String.class,
                 userId

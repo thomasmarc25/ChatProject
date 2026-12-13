@@ -26,6 +26,7 @@ import com.chatsystem.server.service.AccountLockService.AccountLockResultDto;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.text.Collator;
@@ -36,6 +37,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Administrative user-directory query, update, lock/unlock, password-update, login-history,
@@ -395,7 +397,7 @@ public class AdminUserService {
      * historical logs/messages remain intact while hiding the account from active directories
      * and blocking future authentication. Immediately revokes active sessions for the deleted user.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public DeletedUserResultDto deleteUser(long actingAdminId, long targetUserId) {
         if (targetUserId <= 0) {
             throw new ProfileException("VALIDATION_ERROR", "Mã tài khoản cần xóa không hợp lệ.");
@@ -407,7 +409,9 @@ public class AdminUserService {
             );
         }
 
-        UserDeletionRecord existing = userAccountRepository.findByIdIncludingDeleted(targetUserId)
+        // Match the group membership lock order: groups first, then the account.
+        Set<Long> lockedGroups = Set.copyOf(userAccountRepository.lockActiveGroupIds(targetUserId));
+        UserDeletionRecord existing = userAccountRepository.lockUserIncludingDeleted(targetUserId)
                 .orElseThrow(() -> new ProfileException(
                         "NOT_FOUND",
                         "Không tìm thấy tài khoản (ID #" + targetUserId + ") trong hệ thống."
@@ -427,8 +431,18 @@ public class AdminUserService {
             );
         }
 
+        // Creation or an invitation may have committed before the account lock was acquired.
+        // Retry in a new transaction if it introduced a group whose row we did not lock.
+        if (!lockedGroups.containsAll(userAccountRepository.findActiveGroupIds(targetUserId))) {
+            throw new ProfileException(
+                    "DELETE_RESTRICTED",
+                    "Danh sách nhóm của tài khoản vừa thay đổi. Vui lòng thử xóa lại."
+            );
+        }
+
+        // A separate statement at READ COMMITTED sees membership changes made by the previous lock holder.
         List<String> soleAdminGroups = userAccountRepository.findSoleAdminGroupNamesWithOtherActiveMembers(targetUserId);
-        if (soleAdminGroups != null && !soleAdminGroups.isEmpty()) {
+        if (!soleAdminGroups.isEmpty()) {
             throw new ProfileException(
                     "DELETE_RESTRICTED",
                     "Không thể xóa tài khoản @" + existing.username()
