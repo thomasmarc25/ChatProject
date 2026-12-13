@@ -3,7 +3,6 @@ package com.chatsystem.server.service;
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserLockRecord;
-import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,14 +30,14 @@ public class AccountLockService {
     }
 
     private final UserAccountRepository userAccountRepository;
-    private final AuthSessionManager authSessionManager;
+    private final AuthService authService;
 
     public AccountLockService(
             UserAccountRepository userAccountRepository,
-            AuthSessionManager authSessionManager
+            AuthService authService
     ) {
         this.userAccountRepository = userAccountRepository;
-        this.authSessionManager = authSessionManager;
+        this.authService = authService;
     }
 
     @Transactional
@@ -82,8 +81,8 @@ public class AccountLockService {
                         "Không tìm thấy tài khoản đang hoạt động (ID #" + targetUserId + ")."
                 ));
 
-        if (updated.locked() && authSessionManager != null) {
-            authSessionManager.invalidateAllForUser(targetUserId);
+        if (updated.locked()) {
+            authService.revokeUserSessions(targetUserId);
         }
 
         String status = updated.locked() ? "LOCKED" : "ACTIVE";

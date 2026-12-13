@@ -3,7 +3,6 @@ package com.chatsystem.server.service;
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserLockRecord;
-import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.service.AccountLockService.AccountLockResultDto;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
 import org.junit.jupiter.api.Test;
@@ -24,7 +23,7 @@ class AccountLockServiceTest {
     @Test
     void locksAndUnlocksUserAccountRevokingSessionsOnlyOnLockAndBlockingAdminTargets() {
         UserAccountRepository accountRepo = mock(UserAccountRepository.class);
-        AuthSessionManager sessionManager = mock(AuthSessionManager.class);
+        AuthService authService = mock(AuthService.class);
 
         AuthUserRecord regularUser = new AuthUserRecord(
                 10L, "locktest01", "hash", "Nguyễn Khóa Thử", "lock01@test.vn",
@@ -47,20 +46,20 @@ class AccountLockServiceTest {
         when(accountRepo.updateLockStatus(10L, true)).thenReturn(Optional.of(lockedRow));
         when(accountRepo.updateLockStatus(10L, false)).thenReturn(Optional.of(unlockedRow));
 
-        AccountLockService service = new AccountLockService(accountRepo, sessionManager);
+        AccountLockService service = new AccountLockService(accountRepo, authService);
 
         AccountLockResultDto locked = service.lockAccount(25L, 10L);
         assertTrue(locked.locked());
         assertEquals("LOCKED", locked.accountStatus());
         assertEquals("locktest01", locked.username());
-        verify(sessionManager).invalidateAllForUser(10L);
+        verify(authService).revokeUserSessions(10L);
 
-        AuthSessionManager unlockSessionManager = mock(AuthSessionManager.class);
-        AccountLockService unlockService = new AccountLockService(accountRepo, unlockSessionManager);
+        AuthService unlockAuthService = mock(AuthService.class);
+        AccountLockService unlockService = new AccountLockService(accountRepo, unlockAuthService);
         AccountLockResultDto unlocked = unlockService.unlockAccount(25L, 10L);
         assertFalse(unlocked.locked());
         assertEquals("ACTIVE", unlocked.accountStatus());
-        verify(unlockSessionManager, never()).invalidateAllForUser(10L);
+        verify(unlockAuthService, never()).revokeUserSessions(10L);
 
         ProfileException selfEx = assertThrows(ProfileException.class, () -> service.setAccountLocked(25L, 25L, true));
         assertEquals("FORBIDDEN", selfEx.errorCode());

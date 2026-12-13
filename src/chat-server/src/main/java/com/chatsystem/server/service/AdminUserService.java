@@ -20,7 +20,6 @@ import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistory
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord;
-import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.security.PasswordHasher;
 import com.chatsystem.server.service.AccountLockService.AccountLockResultDto;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
@@ -245,7 +244,7 @@ public class AdminUserService {
     private final PresenceService presenceService;
     private final UserAccountRepository userAccountRepository;
     private final UserProfileService userProfileService;
-    private final AuthSessionManager authSessionManager;
+    private final AuthService authService;
     private final AccountLockService accountLockService;
     private final PasswordHasher passwordHasher;
     private final LoginHistoryRepository loginHistoryRepository;
@@ -256,7 +255,7 @@ public class AdminUserService {
             PresenceService presenceService,
             UserAccountRepository userAccountRepository,
             UserProfileService userProfileService,
-            AuthSessionManager authSessionManager,
+            AuthService authService,
             AccountLockService accountLockService,
             PasswordHasher passwordHasher,
             LoginHistoryRepository loginHistoryRepository,
@@ -266,7 +265,7 @@ public class AdminUserService {
         this.presenceService = presenceService;
         this.userAccountRepository = userAccountRepository;
         this.userProfileService = userProfileService;
-        this.authSessionManager = authSessionManager;
+        this.authService = authService;
         this.accountLockService = accountLockService;
         this.passwordHasher = passwordHasher;
         this.loginHistoryRepository = loginHistoryRepository;
@@ -468,9 +467,7 @@ public class AdminUserService {
             );
         }
 
-        if (authSessionManager != null) {
-            authSessionManager.invalidateAllForUser(targetUserId);
-        }
+        authService.revokeUserSessions(targetUserId);
 
         String summaryMessage = "Đã xóa mềm tài khoản @" + deleted.username()
                 + " (ID #" + deleted.id() + "). Dữ liệu lịch sử liên quan vẫn được bảo toàn.";
@@ -544,6 +541,7 @@ public class AdminUserService {
             );
         }
 
+        authService.revokeUserSessions(targetUserId);
         String message = "Đã cập nhật mật khẩu mới cho tài khoản @" + target.username()
                 + " (ID #" + target.id() + ").";
         return new PasswordUpdateResultDto(target.id(), target.username(), target.fullName(), message);
