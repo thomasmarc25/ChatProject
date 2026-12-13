@@ -89,6 +89,19 @@ public class LoginHistoryRepository {
         );
     }
 
+    public List<Long> recordLogoutForUser(long userId) {
+        return jdbcTemplate.queryForList(
+                """
+                UPDATE login_history
+                SET logout_at = GREATEST(login_at, now())
+                WHERE user_id = ? AND logout_at IS NULL
+                RETURNING id
+                """,
+                Long.class,
+                userId
+        );
+    }
+
     /**
      * Reuses Query 2A (per-user login history) and Query 3 (system-wide chronological login history)
      * from {@code script/03_admin_queries.sql}. Retains historical rows of soft-deleted accounts

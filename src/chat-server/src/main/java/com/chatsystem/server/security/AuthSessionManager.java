@@ -101,6 +101,15 @@ public class AuthSessionManager {
         sessionsByToken.entrySet().removeIf(entry -> entry.getValue().userId() == userId);
     }
 
+    public void invalidateByLoginHistoryIds(Set<Long> loginHistoryIds) {
+        sessionsByToken.values().removeIf(session -> session.loginHistoryId() != null
+                && loginHistoryIds.contains(session.loginHistoryId()));
+    }
+
+    public boolean isActive(String token) {
+        return token != null && sessionsByToken.containsKey(token);
+    }
+
     public int activeSessionCount() {
         return sessionsByToken.size();
     }

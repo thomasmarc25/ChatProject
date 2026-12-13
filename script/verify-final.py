@@ -138,8 +138,9 @@ def verify(port, mail_port):
         b = connect("tranthibich", user_password)
         outsider = connect("lehoangnam", user_password)
         assert raw(port, "ADMIN_SNAPSHOT")["errorCode"] == "UNAUTHENTICATED"
-        for operation in ("ADMIN_SNAPSHOT", "ADMIN_ACTIVITY", "ADMIN_ADD_USER", "ADMIN_UPDATE_USER",
-                          "ADMIN_LOCK_USER", "ADMIN_SET_PASSWORD", "ADMIN_DELETE_USER", "ADMIN_LOCK_REPORTED_USER"):
+        for operation in ("ADMIN_SNAPSHOT", "ADMIN_ACTIVITY", "ADMIN_CREATE_USER", "ADMIN_UPDATE_USER",
+                          "ADMIN_LOCK_USER", "ADMIN_UNLOCK_USER", "ADMIN_UPDATE_PASSWORD",
+                          "ADMIN_DELETE_USER", "ADMIN_RESOLVE_SPAM_REPORT"):
             outsider.call(operation, "FORBIDDEN")
 
         registration = dict(username=test_name, fullName="Final test", email=email, address="Test address",
@@ -193,7 +194,7 @@ def verify(port, mail_port):
         record = next(row for row in initial_view["reports"] if row["id"] == report_id)
         assert record["message_snapshot"] == content and record["reporter_id"] == b.account["id"]
         assert account(initial_view, a.account["username"])["online"]
-        admin.call("ADMIN_LOCK_REPORTED_USER", reportId=report_id, locked=True)
+        admin.call("ADMIN_RESOLVE_SPAM_REPORT", reportId=report_id, lockAction="LOCK")
         a.call("LIST_FRIENDS", "UNAUTHENTICATED")
         locked_view = admin.snapshot()
         locked_account = account(locked_view, a.account["username"])
@@ -201,36 +202,46 @@ def verify(port, mail_port):
         assert next(row for row in locked_view["reports"] if row["id"] == report_id)["status"] == "RESOLVED"
         assert next(row for row in locked_view["logins"] if row["id"] == a.login_id)["logout_at"]
         assert raw(port, "LOGIN", username=a.account["username"], password=user_password)["errorCode"] == "ACCOUNT_LOCKED"
-        admin.call("ADMIN_LOCK_USER", userId=a.account["id"], locked=False)
+        admin.call("ADMIN_UNLOCK_USER", userId=a.account["id"])
         assert connect(a.account["username"], user_password).call("GET_PROFILE")["ok"]
         print("PASS User 10, 11a and Admin 4: real-time event, scoped report, database snapshot and session revocation")
 
         admin.call("ADMIN_LOCK_USER", "denied", userId=admin.account["id"], locked=True)
-        admin_row = admin.call("ADMIN_ADD_USER", **{**registration, "username": added,
+        admin_row = admin.call("ADMIN_CREATE_USER", **{**registration, "username": added,
                               "email": f"{added}@example.test"})["user"]
         new_user = connect(added, initial)
-        targets = {**registration, "userId": admin_row["id"], "username": added + "_renamed",
-                   "email": f"{added}@example.test", "fullName": "Admin updated"}
+        targets = dict(userId=admin_row["id"], email=f"{added}@example.test", fullName="Admin updated",
+                       address=registration["address"], dateOfBirth=registration["dateOfBirth"],
+                       gender=registration["gender"])
         admin.call("ADMIN_UPDATE_USER", **targets)
-        assert new_user.call("GET_PROFILE")["user"]["username"] == added + "_renamed"
+        assert new_user.call("GET_PROFILE")["user"]["fullName"] == "Admin updated"
         group = new_user.call("CREATE_GROUP", name="Final group " + suffix,
                               usernames=[b.account["username"]], requestId=str(uuid4()))["groupId"]
         added_group = next(row for row in admin.snapshot()["groups"] if row["id"] == group)
         assert added_group["created_by"] == admin_row["id"]
-        admin.call("ADMIN_SET_PASSWORD", userId=admin_row["id"], password=admin_changed)
-        new_user.call("GET_PROFILE", "UNAUTHENTICATED")
-        assert raw(port, "LOGIN", username=added + "_renamed", password=initial)["errorCode"] == "INVALID_CREDENTIALS"
-        new_user = connect(added + "_renamed", admin_changed)
+        other_session = connect(added, initial)
+        admin.call("ADMIN_UPDATE_PASSWORD", userId=admin_row["id"], newPassword=admin_changed,
+                   confirmNewPassword=admin_changed)
+        logins = {row["id"]: row for row in admin.snapshot()["logins"]}
+        for expired in (new_user, other_session):
+            expired.call("GET_PROFILE", "UNAUTHENTICATED")
+            assert logins[expired.login_id]["logout_at"]
+        assert not account(admin.snapshot(), added)["online"]
+        assert raw(port, "LOGIN", username=added, password=initial)["errorCode"] == "INVALID_CREDENTIALS"
+        new_user = connect(added, admin_changed)
+        admin.call("ADMIN_DELETE_USER", "DELETE_RESTRICTED", userId=admin_row["id"])
+        assert new_user.call("GET_PROFILE")["ok"]
+        new_user.call("PROMOTE_GROUP_MEMBER", groupId=group, peerUsername=b.account["username"])
         admin.call("ADMIN_DELETE_USER", userId=admin_row["id"])
         new_user.call("PING")
         new_user.call("LIST_GROUPS", "UNAUTHENTICATED")
         snapshot = admin.snapshot()
-        assert account(snapshot, added + "_renamed")["deleted"]
+        assert account(snapshot, added)["deleted"]
         assert any(m["group_id"] == group and m["current_member"] and m["role"] == "ADMIN"
                    and m["user_id"] == b.account["id"] for m in snapshot["members"])
-        assert raw(port, "LOGIN", username=added + "_renamed", password=admin_changed)["errorCode"] == "INVALID_CREDENTIALS"
-        assert any(row["user_id"] == admin_row["id"] for row in snapshot["logins"])
-        print("PASS Admin 1–3: account CRUD, revocation, history, group roster and successor after soft deletion")
+        assert raw(port, "LOGIN", username=added, password=admin_changed)["errorCode"] == "INVALID_CREDENTIALS"
+        assert next(row for row in snapshot["logins"] if row["id"] == new_user.login_id)["logout_at"]
+        print("PASS Admin 1–3: account CRUD, password session revocation and last-admin deletion protection")
 
         dates = {"from": "2026-03-01", "to": "2026-03-31"}
         rows = admin.call("ADMIN_ACTIVITY", **dates)["rows"]
@@ -241,6 +252,47 @@ def verify(port, mail_port):
         raw(port, "LOGOUT", sessionToken=b.token)
         wait_for("last session not offline after logout", lambda: not account(admin.snapshot(), b.account["username"])["online"])
         print("PASS Admin 5–9 data: historical accounts, friendship rows, period metrics and monthly opens")
+
+        check_parallel_admin_deletion(port, admin, connect("admin", admin_password), outsider, connect)
+
+
+def check_parallel_admin_deletion(port, admin, second_admin, member, connect):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for attempt in range(12):
+            tag = uuid4().hex[:8]
+            group_admins = []
+            for suffix in ("a", "b"):
+                username = f"parallel_{tag}_{suffix}"
+                password = secrets.token_urlsafe(16)
+                admin.call("ADMIN_CREATE_USER", username=username, fullName="Parallel deletion fixture",
+                           email=f"{username}@example.test", password=password, confirmPassword=password)
+                group_admins.append(connect(username, password))
+
+            a, b = group_admins
+            group = a.call("CREATE_GROUP", name=f"Parallel delete {tag}",
+                           usernames=[b.account["username"], member.account["username"]],
+                           requestId=str(uuid4()))["groupId"]
+            a.call("PROMOTE_GROUP_MEMBER", groupId=group, peerUsername=b.account["username"])
+            ready = threading.Barrier(2)
+
+            def delete(session, account):
+                ready.wait(timeout=5)
+                return raw(port, "ADMIN_DELETE_USER", sessionToken=session.token, userId=account.account["id"])
+
+            first = pool.submit(delete, admin, a)
+            second = pool.submit(delete, second_admin, b)
+            responses = [first.result(timeout=18), second.result(timeout=18)]
+            results = [r["errorCode"] if not r["ok"] else "OK" for r in responses]
+            assert sorted(results) == ["DELETE_RESTRICTED", "OK"], (attempt + 1, results)
+            remaining = admin.call("ADMIN_LIST_GROUP_MEMBERS", groupId=group, adminsOnly=True)["members"]
+            expected_admin = next(user.account["id"] for user, response in zip(group_admins, responses)
+                                  if not response["ok"])
+            assert [row["userId"] for row in remaining] == [expected_admin]
+            roster = member.call("GET_GROUP_HISTORY", groupId=group, publicKeyId=0)["snapshot"]["members"]
+            assert {row["id"]: row["role"] for row in roster} == {
+                expected_admin: "ADMIN", member.account["id"]: "MEMBER"
+            }
+    print("PASS concurrent account deletion: 12 groups kept an active administrator")
 
 
 if __name__ == "__main__":

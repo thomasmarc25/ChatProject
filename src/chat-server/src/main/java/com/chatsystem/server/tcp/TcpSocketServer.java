@@ -981,7 +981,7 @@ public class TcpSocketServer implements SmartLifecycle {
         );
         // Only close live client sockets AFTER the @Transactional DB commit has succeeded.
         if (result.accountLockChanged() && result.reportedUserLocked()) {
-            closeLiveConnectionsForUser(result.report().reportedUsername());
+            closeRevokedConnectionsForUser(result.report().reportedUsername());
         }
 
         Map<String, Object> resp = okResponse("ADMIN_RESOLVE_SPAM_REPORT_RESULT");
@@ -1127,6 +1127,7 @@ public class TcpSocketServer implements SmartLifecycle {
                 newPassword,
                 confirmNewPassword
         );
+        closeRevokedConnectionsForUser(result.username());
 
         Map<String, Object> resp = okResponse("ADMIN_UPDATE_PASSWORD_RESULT");
         resp.put("userId", result.userId());
@@ -1159,7 +1160,7 @@ public class TcpSocketServer implements SmartLifecycle {
         com.chatsystem.server.service.AccountLockService.AccountLockResultDto result =
                 adminUserService.setUserLocked(actingAdmin.id(), userId, targetLocked);
         if (result.locked()) {
-            closeLiveConnectionsForUser(result.username());
+            closeRevokedConnectionsForUser(result.username());
         }
 
         Map<String, Object> resp = okResponse(resultType);
@@ -1180,7 +1181,7 @@ public class TcpSocketServer implements SmartLifecycle {
             throw new ProfileException("VALIDATION_ERROR", "Thiếu mã tài khoản hợp lệ cần xóa.");
         }
         AdminUserService.DeletedUserResultDto deleted = adminUserService.deleteUser(actingAdmin.id(), userId);
-        closeLiveConnectionsForUser(deleted.username());
+        closeRevokedConnectionsForUser(deleted.username());
 
         Map<String, Object> resp = okResponse("ADMIN_DELETE_USER_RESULT");
         resp.put("userId", deleted.userId());
@@ -1347,25 +1348,18 @@ public class TcpSocketServer implements SmartLifecycle {
         }
     }
 
-    private void closeLiveConnectionsForUser(String username) {
+    private void closeRevokedConnectionsForUser(String username) {
         if (username == null || username.isBlank()) {
             return;
         }
         String key = username.strip().replace("@", "").toLowerCase(Locale.ROOT);
-        Set<ConnectionContext> contexts = liveConnectionsByUsername.remove(key);
+        Set<ConnectionContext> contexts = liveConnectionsByUsername.get(key);
         if (contexts == null || contexts.isEmpty()) {
             return;
         }
         for (ConnectionContext target : List.copyOf(contexts)) {
-            target.presenceUsername = null;
-            target.pendingPresenceUsername = null;
-            Socket s = target.socket;
-            if (s != null && !s.isClosed()) {
-                try {
-                    s.close();
-                } catch (IOException ignored) {
-                    // Best-effort disconnect for soft-deleted account
-                }
+            if (!authService.isSessionActive(target.presenceSessionToken)) {
+                closeLiveConnection(target);
             }
         }
     }
@@ -1393,20 +1387,25 @@ public class TcpSocketServer implements SmartLifecycle {
             return;
         }
         for (ConnectionContext target : List.copyOf(contexts)) {
+            if (!authService.isSessionActive(target.presenceSessionToken)) {
+                closeLiveConnection(target);
+                continue;
+            }
             try {
                 writeJsonLine(target, event);
             } catch (IOException ex) {
                 log.debug("Failed to push live event to @{}: {}", key, ex.getMessage());
-                unregisterLiveConnection(target);
-                Socket s = target.socket;
-                if (s != null && !s.isClosed()) {
-                    try {
-                        s.close();
-                    } catch (IOException ignored) {
-                        // Best-effort cleanup of dead live socket
-                    }
-                }
+                closeLiveConnection(target);
             }
+        }
+    }
+
+    private void closeLiveConnection(ConnectionContext context) {
+        unregisterLiveConnection(context);
+        try {
+            context.socket.close();
+        } catch (IOException ignored) {
+            // The read loop also cleans up disconnected clients.
         }
     }
 

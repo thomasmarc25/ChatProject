@@ -47,6 +47,7 @@ class TcpLiveDirectMessageDeliveryTest {
 
         when(authService.requireAuthenticatedUser("tok-alice")).thenReturn(alice);
         when(authService.requireAuthenticatedUser("tok-bob")).thenReturn(bob);
+        when(authService.isSessionActive("tok-bob")).thenReturn(true);
         when(dmService.sendDirectMessage("alice", "bob", "Xin chào Huy!"))
                 .thenReturn(new DirectMessageDto(
                         77L, "alice", "Nguyễn Lan Anh", "bob",
