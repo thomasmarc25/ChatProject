@@ -4104,6 +4104,20 @@ Completion observed: 2026-11-20 23:17:48 +07:00 (Asia/Bangkok).
    - Swing regression `com.chatsystem.user.PreviewCapture`: **PASS** (`17` windows rendered and verified).
    - All temporary PostgreSQL clusters, processes, and scratch test files were cleaned up.
 
+---
+
+## Session — Concurrent group administrator deletion and audit regressions
+
+- **Tool and platform:** Codex desktop on Windows 11. Exact model version unavailable.
+- **Access time:** 2026-12-13 19:40 +07:00 (Asia/Bangkok).
+- **Prompt observed in chat:** “hãy fix tất cả các lỗi hoàn chỉnh và tạo commit với các lỗi đã fix tương ứng”
+- **Purpose:** Preserve the last active group administrator when system Admin deletes accounts concurrently. Restore the checked-in audit harnesses and validate the fixes through the released application.
+- **Additional finding:** The live Admin password dialog used a route that left previous sessions active. On the pre-fix JAR, a session could still read its profile after the password reset and its login history had no logout time. The live spam-lock route also left the affected login history open.
+- **Changes:** Group deletion locks affected groups in a stable order before rechecking membership, and coordinates with group creation through the account lock. Admin lock, spam lock, password change, and deletion close login records in the same database transaction, then revoke the matching live sessions after commit. The TCP and Swing verification scripts now use the live controls and commands, and the TCP suite covers two simultaneous deletes and multiple sessions undergoing a password reset.
+- **Verification:** Built all three modules with `script/build-release.ps1` on JDK 21. Server suite passed 48 JUnit tests. The updated `script/verify-final.py` passed on a fresh PostgreSQL test database, including concurrent deletes in 12 groups, session revocation and persisted logout timestamps. Both `VerifyFinalSwing` and `VerifyV2Swing` ran against the packaged clients and server. The separate PostgreSQL validation, migration replay, startup with shared configuration, loopback SMTP, and local LLM checks also passed.
+- **Evidence:** Logs and running Swing captures are in the local Codex verification folder `chatproject-fix-20261213`. The chat export remains pending.
+- **Student review and independent work:** STUDENT TO COMPLETE.
+
 
 ---
 

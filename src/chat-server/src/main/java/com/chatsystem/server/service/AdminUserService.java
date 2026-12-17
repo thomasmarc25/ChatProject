@@ -20,7 +20,6 @@ import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistory
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord;
-import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.security.PasswordHasher;
 import com.chatsystem.server.service.AccountLockService.AccountLockResultDto;
 import com.chatsystem.server.service.ForgotPasswordService.ForgotPasswordException;
@@ -28,6 +27,7 @@ import com.chatsystem.server.service.UserProfileService.ProfileException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.text.Collator;
@@ -38,6 +38,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Administrative user-directory query, update, lock/unlock, password-update, login-history,
@@ -254,7 +255,7 @@ public class AdminUserService {
     private final PresenceService presenceService;
     private final UserAccountRepository userAccountRepository;
     private final UserProfileService userProfileService;
-    private final AuthSessionManager authSessionManager;
+    private final AuthService authService;
     private final AccountLockService accountLockService;
     private final PasswordHasher passwordHasher;
     private final LoginHistoryRepository loginHistoryRepository;
@@ -266,7 +267,7 @@ public class AdminUserService {
             PresenceService presenceService,
             UserAccountRepository userAccountRepository,
             UserProfileService userProfileService,
-            AuthSessionManager authSessionManager,
+            AuthService authService,
             AccountLockService accountLockService,
             PasswordHasher passwordHasher,
             LoginHistoryRepository loginHistoryRepository,
@@ -303,7 +304,7 @@ public class AdminUserService {
         this.presenceService = presenceService;
         this.userAccountRepository = userAccountRepository;
         this.userProfileService = userProfileService;
-        this.authSessionManager = authSessionManager;
+        this.authService = authService;
         this.accountLockService = accountLockService;
         this.passwordHasher = passwordHasher;
         this.loginHistoryRepository = loginHistoryRepository;
@@ -435,7 +436,7 @@ public class AdminUserService {
      * historical logs/messages remain intact while hiding the account from active directories
      * and blocking future authentication. Immediately revokes active sessions for the deleted user.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public DeletedUserResultDto deleteUser(long actingAdminId, long targetUserId) {
         if (targetUserId <= 0) {
             throw new ProfileException("VALIDATION_ERROR", "Mã tài khoản cần xóa không hợp lệ.");
@@ -447,7 +448,9 @@ public class AdminUserService {
             );
         }
 
-        UserDeletionRecord existing = userAccountRepository.findByIdIncludingDeleted(targetUserId)
+        // Match the group membership lock order: groups first, then the account.
+        Set<Long> lockedGroups = Set.copyOf(userAccountRepository.lockActiveGroupIds(targetUserId));
+        UserDeletionRecord existing = userAccountRepository.lockUserIncludingDeleted(targetUserId)
                 .orElseThrow(() -> new ProfileException(
                         "NOT_FOUND",
                         "Không tìm thấy tài khoản (ID #" + targetUserId + ") trong hệ thống."
@@ -467,8 +470,18 @@ public class AdminUserService {
             );
         }
 
+        // Creation or an invitation may have committed before the account lock was acquired.
+        // Retry in a new transaction if it introduced a group whose row we did not lock.
+        if (!lockedGroups.containsAll(userAccountRepository.findActiveGroupIds(targetUserId))) {
+            throw new ProfileException(
+                    "DELETE_RESTRICTED",
+                    "Danh sách nhóm của tài khoản vừa thay đổi. Vui lòng thử xóa lại."
+            );
+        }
+
+        // A separate statement at READ COMMITTED sees membership changes made by the previous lock holder.
         List<String> soleAdminGroups = userAccountRepository.findSoleAdminGroupNamesWithOtherActiveMembers(targetUserId);
-        if (soleAdminGroups != null && !soleAdminGroups.isEmpty()) {
+        if (!soleAdminGroups.isEmpty()) {
             throw new ProfileException(
                     "DELETE_RESTRICTED",
                     "Không thể xóa tài khoản @" + existing.username()
@@ -494,9 +507,7 @@ public class AdminUserService {
             );
         }
 
-        if (authSessionManager != null) {
-            authSessionManager.invalidateAllForUser(targetUserId);
-        }
+        authService.revokeUserSessions(targetUserId);
 
         String summaryMessage = "Đã xóa mềm tài khoản @" + deleted.username()
                 + " (ID #" + deleted.id() + "). Dữ liệu lịch sử liên quan vẫn được bảo toàn.";
@@ -570,6 +581,7 @@ public class AdminUserService {
             );
         }
 
+        authService.revokeUserSessions(targetUserId);
         String message = "Đã cập nhật mật khẩu mới cho tài khoản @" + target.username()
                 + " (ID #" + target.id() + ").";
         return new PasswordUpdateResultDto(target.id(), target.username(), target.fullName(), message);

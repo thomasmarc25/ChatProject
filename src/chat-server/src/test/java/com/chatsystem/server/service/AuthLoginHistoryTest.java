@@ -8,10 +8,14 @@ import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.security.PasswordHasher;
 import com.chatsystem.server.service.AuthService.AuthException;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -22,6 +26,30 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class AuthLoginHistoryTest {
+
+    @Test
+    void revokesOnlySessionsWhoseLoginRowsClosedAfterCommit() {
+        LoginHistoryRepository historyRepo = mock(LoginHistoryRepository.class);
+        AuthSessionManager sessions = new AuthSessionManager();
+        AuthService authService = new AuthService(mock(UserAccountRepository.class), historyRepo,
+                mock(AppOpenEventService.class), mock(PasswordHasher.class), sessions);
+        var prior = sessions.createSession(1L, "member", "USER", 10L);
+        var peer = sessions.createSession(2L, "peer", "USER", 11L);
+        when(historyRepo.recordLogoutForUser(1L)).thenReturn(List.of(10L));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            authService.revokeUserSessions(1L);
+            assertTrue(sessions.isActive(prior.token()));
+            var next = sessions.createSession(1L, "member", "USER", 12L);
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            assertFalse(sessions.isActive(prior.token()));
+            assertTrue(sessions.isActive(peer.token()));
+            assertTrue(sessions.isActive(next.token()));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
 
     @Test
     void failedLoginsCreateNoHistoryRecords() {

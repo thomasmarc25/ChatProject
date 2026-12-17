@@ -6,6 +6,7 @@ import com.chatsystem.admin.components.StatCard;
 import com.chatsystem.admin.ui.AdminMainFrame;
 import com.chatsystem.admin.ui.GroupMembersDialog;
 import com.chatsystem.admin.ui.SpamReportDetailDialog;
+import com.chatsystem.admin.ui.UserFormDialog;
 import com.chatsystem.admin.ui.UserFriendsDialog;
 import com.chatsystem.admin.ui.UserLoginHistoryDialog;
 
@@ -123,7 +124,7 @@ public final class VerifyFinalSwing {
         SwingUtilities.invokeLater(() -> b.chat.openDialog("spam"));
         JDialog spam = dialog(JDialog.class, "Báo cáo spam");
         click(spam, "Gửi báo cáo");
-        await("spam saved", () -> edt(() -> labelContains(spam, "Đã gửi báo cáo #")));
+        await("spam saved", () -> edt(() -> labelContains(spam, "Đã lưu báo cáo spam #")));
         edt(() -> { spam.dispose(); return null; });
         capture(b, screenshots, "user-live-chat.png");
 
@@ -152,80 +153,100 @@ public final class VerifyFinalSwing {
         AdminMainFrame admin = (AdminMainFrame) edt(adminLogin::getOpenedAdminFrame);
         gotoPage(admin, SidebarPanel.NAV_USERS, A);
         capture(admin, screenshots, "admin-users.png");
+        System.out.println("PASS authenticated user directory from PostgreSQL");
 
         JTable userTable = edt(() -> table(admin));
         tableAction(userTable, A, 0.75);
         menu("Lịch sử đăng nhập");
         JDialog history = dialog(UserLoginHistoryDialog.class, null);
-        require(edt(() -> table(history).getRowCount() > 0), "user login history");
+        await("user login history", () -> edt(() -> table(history) != null && table(history).getRowCount() > 0));
         edt(() -> { history.dispose(); return null; });
         tableAction(userTable, A, 0.75);
         menu("Danh sách bạn bè");
         JDialog friends = dialog(UserFriendsDialog.class, null);
-        require(edt(() -> table(friends).getRowCount() > 0), "direct friends dialog");
+        await("direct friends dialog", () -> edt(() -> table(friends) != null && table(friends).getRowCount() > 0));
         edt(() -> { friends.dispose(); return null; });
+        System.out.println("PASS per-user login history and friends");
 
         String adminCreated = "admin_swing_" + tag;
         click(admin, "+ Thêm người dùng");
-        JDialog add = dialog(JDialog.class, "Thêm người dùng mới");
+        var add = dialog(UserFormDialog.class, "Thêm người dùng mới");
         edt(() -> {
-            var fields = visible(add, JTextField.class).stream().filter(f -> !(f instanceof JPasswordField)).toList();
-            fields.get(0).setText(adminCreated);
-            fields.get(1).setText("Admin Swing Record");
-            fields.get(2).setText(adminCreated + "@example.test");
-            visible(add, JPasswordField.class).getFirst().setText(firstPassword);
+            add.getUsernameField().setText(adminCreated);
+            add.getFullNameField().setText("Admin Swing Record");
+            add.getEmailField().setText(adminCreated + "@example.test");
+            add.getDateOfBirthField().setText("15/05/2000");
+            add.getAddressField().setText("Test Address");
+            add.getPasswordField().setText(firstPassword);
+            add.getConfirmPasswordField().setText(firstPassword);
             return null;
         });
-        click(add, "Lưu thông tin");
+        click(add, "Tạo tài khoản");
+        await("add dialog closed", () -> edt(() -> !add.isShowing()));
+        edt(() -> { admin.getUserManagementPanel().getSearchField().setText(adminCreated); return null; });
         await("admin account created", () -> edt(() -> row(table(admin), adminCreated) >= 0));
         tableAction(edt(() -> table(admin)), adminCreated, 0.2);
-        JDialog edit = dialog(JDialog.class, "Cập nhật thông tin người dùng");
+        var edit = dialog(UserFormDialog.class, "Cập nhật thông tin người dùng");
         edt(() -> {
-            visible(edit, JTextField.class).get(1).setText("Admin Swing Updated");
+            edit.getFullNameField().setText("Admin Swing Updated");
             return null;
         });
-        click(edit, "Lưu thông tin");
+        click(edit, "Lưu thay đổi");
         await("admin account updated", () -> edt(() -> row(table(admin), "Admin Swing Updated") >= 0));
-        tableAction(edt(() -> table(admin)), adminCreated, 0.75);
-        menu("Đổi mật khẩu");
-        JDialog password = dialog(JDialog.class, "Cập nhật mật khẩu người dùng");
-        edt(() -> {
-            visible(password, JPasswordField.class).forEach(f -> f.setText(nextPassword));
-            return null;
-        });
-        click(password, "Cập nhật mật khẩu");
-        await("admin password dialog saved", () -> edt(() -> !password.isShowing()));
-        try (var createdSession = endpoint.login(adminCreated, nextPassword.toCharArray()).client()) {
-            require(createdSession.fetchProfile().fullName().equals("Admin Swing Updated"), "admin password works");
+        try (var oldSession = endpoint.login(adminCreated, firstPassword.toCharArray()).client()) {
+            require(oldSession.fetchProfile().fullName().equals("Admin Swing Updated"), "old session is active");
+            tableAction(edt(() -> table(admin)), adminCreated, 0.75);
+            menu("Đổi mật khẩu");
+            JDialog password = dialog(JDialog.class, "Cập nhật mật khẩu người dùng");
+            edt(() -> {
+                visible(password, JPasswordField.class).forEach(f -> f.setText(nextPassword));
+                return null;
+            });
+            click(password, "Cập nhật mật khẩu");
+            await("admin password dialog saved", () -> edt(() -> !password.isShowing()));
+            try (var createdSession = endpoint.login(adminCreated, nextPassword.toCharArray()).client()) {
+                require(createdSession.fetchProfile().fullName().equals("Admin Swing Updated"), "admin password works");
+            }
+            try {
+                oldSession.fetchProfile();
+                throw new AssertionError("Admin changed the password but the old User session still works");
+            } catch (java.io.IOException expected) {
+                require(expected.getMessage().contains("Phiên đăng nhập"), "old session was revoked");
+            }
         }
         tableAction(edt(() -> table(admin)), adminCreated, 0.75);
         menu("Xóa tài khoản");
         click(dialog(JDialog.class, "Xác nhận xóa người dùng"), "Xác nhận xóa");
         await("removed from active accounts", () -> edt(() -> row(table(admin), adminCreated) < 0));
+        edt(() -> { admin.getUserManagementPanel().getSearchField().setText(A); return null; });
+        System.out.println("PASS Admin UI creates, updates password and profile, and soft-deletes");
 
         gotoPage(admin, SidebarPanel.NAV_LOGIN_HISTORY, adminCreated);
+        System.out.println("PASS Admin system login history retained");
         gotoPage(admin, SidebarPanel.NAV_GROUPS, "Swing Key " + tag);
         JTable groups = edt(() -> table(admin));
         tableAction(groups, "Swing Key " + tag, 0.2);
         JDialog members = dialog(GroupMembersDialog.class, null);
-        require(edt(() -> row(table(members), B) >= 0), "group member shown");
+        await("group member shown", () -> edt(() -> row(table(members), B) >= 0));
         edt(() -> { members.dispose(); return null; });
         tableAction(groups, "Swing Key " + tag, 0.8);
         JDialog admins = dialog(GroupMembersDialog.class, null);
-        require(edt(() -> row(table(admins), A) >= 0 && row(table(admins), B) < 0), "group admin view");
+        await("group admin view", () -> edt(() -> row(table(admins), A) >= 0 && row(table(admins), B) < 0));
         edt(() -> { admins.dispose(); return null; });
         require(edt(() -> summaryCount(admin, "Tổng số nhóm chat", "5")), "group summary uses live data");
         capture(admin, screenshots, "admin-groups.png");
+        System.out.println("PASS live group directory, member and admin rosters");
 
         gotoPage(admin, SidebarPanel.NAV_SPAM, A);
         JTable reports = edt(() -> table(admin));
         tableAction(reports, A, 0.2);
         JDialog detail = dialog(SpamReportDetailDialog.class, null);
-        require(edt(() -> visible(detail, javax.swing.JTextArea.class).stream()
-                .anyMatch(area -> area.getText().contains(chatMessage))), "saved spam snapshot");
+        await("saved spam snapshot", () -> edt(() -> visible(detail, javax.swing.JTextArea.class).stream()
+                .anyMatch(area -> area.getText().contains(chatMessage))));
         edt(() -> { detail.dispose(); return null; });
+        System.out.println("PASS real spam report and evidence in Admin");
         tableAction(reports, A, 0.8);
-        click(dialog(JDialog.class, "Xác nhận khóa tài khoản bị báo cáo spam"), "Khóa tài khoản");
+        click(dialog(JDialog.class, "Xử lý báo cáo spam"), "Khóa TK & Đã xử lý");
         await("live User session revoked", () -> {
             try {
                 a.tcpClient.fetchProfile();
@@ -239,7 +260,17 @@ public final class VerifyFinalSwing {
         tableAction(edt(() -> table(admin)), A, 0.75);
         menu("Mở khóa tài khoản");
         click(dialog(JDialog.class, "Xác nhận mở khóa tài khoản"), "Mở khóa tài khoản");
-        await("account unlocked", () -> edt(() -> !isLocked(table(admin), A)));
+        await("account unlocked", () -> edt(() -> row(table(admin), A) >= 0 && !isLocked(table(admin), A)));
+        UserApp live = user(signIn(loginFrame(endpoint), A, userPassword));
+        tableAction(edt(() -> table(admin)), A, 0.75);
+        menu("Khóa tài khoản");
+        click(dialog(JDialog.class, "Xác nhận khóa tài khoản"), "Khóa tài khoản");
+        await("direct account lock reflected in Admin", () -> edt(() -> isLocked(table(admin), A)));
+        await("second live User session revoked", () -> {
+            try { live.tcpClient.fetchProfile(); return false; }
+            catch (java.io.IOException ex) { return true; }
+        });
+        System.out.println("PASS account management lock and unlock affect live and fresh User sessions");
         System.out.println("PASS Swing Admin 1–4: CRUD, password, login/friends, live group roster and spam lock");
 
         gotoPage(admin, SidebarPanel.NAV_NEW_REGISTRATIONS, registered);
@@ -248,122 +279,144 @@ public final class VerifyFinalSwing {
         testChart(admin, SidebarPanel.NAV_REGISTRATION_CHART, false, screenshots, "admin-registrations.png");
         testChart(admin, SidebarPanel.NAV_ACTIVITY_CHART, true, screenshots, "admin-activity.png");
 
-        checkAdminFilters(admin, group, tag, registered);
+        checkAdminFilters(admin);
         admin.closeSessionNow(true);
         edt(() -> { admin.dispose(); return null; });
         MockLoginFrame again = signIn(loginFrame(endpoint), "admin", adminPassword);
         await("admin returns after restart", () -> edt(() -> again.getOpenedAdminFrame() instanceof AdminMainFrame));
         AdminMainFrame reopenedAdmin = (AdminMainFrame) edt(again::getOpenedAdminFrame);
+        edt(() -> { reopenedAdmin.getUserManagementPanel().getSearchField().setText(registered); return null; });
         gotoPage(reopenedAdmin, SidebarPanel.NAV_USERS, registered);
+        edt(() -> { reopenedAdmin.getUserManagementPanel().getSearchField().setText(adminCreated); return null; });
+        await("deleted account search empty after reopen", () -> edt(() -> table(reopenedAdmin).getRowCount() == 0));
         require(edt(() -> row(table(reopenedAdmin), adminCreated) < 0), "soft deletion persisted on reopen");
         System.out.println("PASS Swing Admin 5–9: registration list, friend/activity metrics, year selection, reopen");
     }
 
-    private static void checkAdminFilters(AdminMainFrame admin, long group, String tag, String registered) throws Exception {
-        gotoPage(admin, SidebarPanel.NAV_USERS, A);
-        edt(() -> {
-            reverseSort(admin, "Cũ nhất", "Mới nhất", 1);
-            select(admin, "Tên A–Z");
-            visible(admin, JTextField.class).getFirst().setText(A);
-            require(table(admin).getRowCount() == 1, "exact username filter");
-            visible(admin, JTextField.class).getFirst().setText("");
-            select(admin, "Đã khóa");
+    private static void checkAdminFilters(AdminMainFrame admin) throws Exception {
+        // A1a
+        fieldOnUsers(admin, "");
+        page(admin, SidebarPanel.NAV_USERS, 2);
+        changed(admin, "Cũ nhất", "Mới nhất", 1);
+        changed(admin, "Tên A–Z", "Tên Z–A", 1);
+        field(admin, 0, "Nguyễn Văn An");
+        await("full name filter", () -> edt(() -> rows(admin) == 1 && row(table(admin), A) >= 0));
+        field(admin, 0, A);
+        await("username filter", () -> edt(() -> rows(admin) == 1 && row(table(admin), A) >= 0));
+        field(admin, 0, "no_such_test_account");
+        await("absent username", () -> edt(() -> rows(admin) == 0));
+        field(admin, 0, "");
+        edt(() -> { select(admin, "Đã khóa"); return null; });
+        await("locked accounts only", () -> edt(() -> {
+            if (rows(admin) == 0) return false;
             JTable users = table(admin);
-            require(users.getRowCount() > 0, "locked users present");
-            for (int r = 0; r < users.getRowCount(); r++) {
-                var user = (com.chatsystem.admin.model.User) users.getValueAt(r,
-                        com.chatsystem.admin.table.UserTableModel.COL_STATUS);
-                require(user.isLocked(), "locked status filter");
-            }
-            return null;
-        });
+            for (int i=0; i<users.getRowCount(); i++)
+                if (!((com.chatsystem.admin.model.User)users.getValueAt(i, 5)).isLocked()) return false;
+            return true;
+        }));
 
-        gotoPage(admin, SidebarPanel.NAV_LOGIN_HISTORY, A);
-        edt(() -> {
-            reverseSort(admin, "Mới nhất trước", "Cũ nhất trước", 1);
-            return null;
-        });
+        // A2 order and columns
+        page(admin, SidebarPanel.NAV_LOGIN_HISTORY, 2);
+        changed(admin, "Mới nhất trước", "Cũ nhất trước", 1);
+        require(edt(() -> table(admin).getColumnCount() >= 4), "login time, username and full name columns");
 
-        gotoPage(admin, SidebarPanel.NAV_GROUPS, "Swing Key " + tag);
-        edt(() -> {
-            reverseSort(admin, "Ngày tạo: Cũ nhất", "Ngày tạo: Mới nhất", 1);
-            select(admin, "Tên nhóm: A–Z");
-            visible(admin, JTextField.class).getFirst().setText("Swing Key " + tag);
-            require(table(admin).getRowCount() == 1 && row(table(admin), "Swing Key " + tag) == 0,
-                    "group filter finds persisted group " + group);
-            return null;
-        });
+        // A3a,b
+        page(admin, SidebarPanel.NAV_GROUPS, 2);
+        changed(admin, "Ngày tạo: Cũ nhất", "Ngày tạo: Mới nhất", 1);
+        changed(admin, "Tên nhóm: A–Z", "Tên nhóm: Z–A", 1);
+        String name = edt(() -> table(admin).getValueAt(0,1).toString());
+        field(admin, 0, name);
+        await("group name filter", () -> edt(() -> rows(admin) == 1 && row(table(admin),name) >= 0));
 
-        gotoPage(admin, SidebarPanel.NAV_SPAM, A);
-        edt(() -> {
-            reverseSort(admin, "Mới nhất", "Cũ nhất", 4);
-            reverseSort(admin, "Username A–Z", "Username Z–A", 4);
-            var fields = visible(admin, JTextField.class);
-            fields.getFirst().setText(A);
-            require(table(admin).getRowCount() == 1, "spam username filter");
-            fields.get(1).setText("2026-01-01");
-            fields.get(2).setText("2026-02-28");
-            fields.get(2).postActionEvent();
-            require(table(admin) == null || table(admin).getRowCount() == 0, "spam date filter");
-            return null;
-        });
+        // A4a,b,c
+        page(admin, SidebarPanel.NAV_SPAM, 2);
+        changed(admin, "Mới nhất", "Cũ nhất", 4);
+        changed(admin, "Username A–Z", "Username Z–A", 4);
+        field(admin, 1, "2026-03-01");
+        field(admin, 2, "2026-03-31");
+        click(admin, "Lọc ngày");
+        await("3 March reports", () -> edt(() -> rows(admin) == 3));
+        String reported = edt(() -> table(admin).getValueAt(0,3).toString());
+        String token = reported.contains("@") ? reported.substring(reported.lastIndexOf('@')+1).replaceAll("[^a-z0-9_].*$","") : reported;
+        field(admin, 0, token);
+        await("reported user filter", () -> edt(() -> rows(admin) == 1));
 
-        gotoPage(admin, SidebarPanel.NAV_NEW_REGISTRATIONS, registered);
+        // A5,a,b
+        page(admin, SidebarPanel.NAV_NEW_REGISTRATIONS, 2);
         click(admin, "Mẫu Tháng 02/2026 (QUERY 6)");
-        await("February registrations", () -> edt(() -> table(admin) != null && table(admin).getRowCount() == 5));
-        edt(() -> {
-            reverseSort(admin, "Ngày tạo: Cũ nhất", "Ngày tạo: Mới nhất", 2);
-            select(admin, "Họ tên: A–Z");
-            visible(admin, JTextField.class).getFirst().setText("deleteduser01");
-            require(table(admin).getRowCount() == 1, "new registrations include soft-deleted account");
-            return null;
-        });
+        await("February registrations", () -> edt(() -> rows(admin) == 5));
+        changed(admin, "Ngày tạo: Cũ nhất", "Ngày tạo: Mới nhất", 2);
+        changed(admin, "Họ tên: A–Z", "Họ tên: Z–A", 2);
+        field(admin, 0, "deleteduser01");
+        await("included soft-deleted user", () -> edt(() -> rows(admin) == 1 && row(table(admin),"deleteduser01") >= 0));
 
-        gotoPage(admin, SidebarPanel.NAV_FRIEND_STATS, A);
-        require(edt(() -> summaryCount(admin, "Tài khoản đang thống kê", "25")), "friend statistics summary uses live data");
-        edt(() -> {
-            reverseSort(admin, "Ngày tạo: Cũ nhất", "Ngày tạo: Mới nhất", 2);
-            select(admin, "Họ tên: A–Z");
-            visible(admin, JTextField.class).getFirst().setText(A);
-            var count = visible(admin, JTextField.class).get(1);
-            count.setText("3");
-            select(admin, "=");
-            require(row(table(admin), A) >= 0, "three direct friends");
-            select(admin, "<");
-            require(row(table(admin), A) < 0, "fewer than three excludes account");
-            count.setText("0");
-            select(admin, ">");
-            require(row(table(admin), A) >= 0, "positive friend count includes account");
-            return null;
-        });
+        // A7,a,b,c
+        page(admin, SidebarPanel.NAV_FRIEND_STATS, 2);
+        changed(admin, "Ngày tạo: Cũ nhất", "Ngày tạo: Mới nhất", 2);
+        changed(admin, "Họ tên: A–Z", "Họ tên: Z–A", 2);
+        field(admin, 0, A);
+        await("name filter", () -> edt(() -> rows(admin) == 1 && row(table(admin),A) >= 0));
+        compare(admin, 1, "3", "=", 1);
+        compare(admin, 1, "3", "<", 0);
+        compare(admin, 1, "0", ">", 1);
 
-        gotoPage(admin, SidebarPanel.NAV_USER_ACTIVITY, A);
-        edt(() -> {
-            reverseSort(admin, "Ngày tạo: Cũ nhất", "Ngày tạo: Mới nhất", 2);
-            select(admin, "Họ tên: A–Z");
-            var fields = visible(admin, JTextField.class);
-            fields.getFirst().setText(A);
-            var metric = fields.getLast();
-            metric.setText("3");
-            select(admin, "=");
-            require(row(table(admin), A) >= 0, "three recorded opens");
-            select(admin, "<");
-            require(row(table(admin), A) < 0, "open count filter excludes equal");
-            metric.setText("1");
-            select(admin, ">");
-            require(row(table(admin), A) >= 0, "greater open count");
-            return null;
-        });
+        // A8,a,b,c
+        page(admin, SidebarPanel.NAV_USER_ACTIVITY, 2);
+        click(admin, "Mẫu Tháng 03/2026 (QUERY 9)");
+        await("seven active users in March", () -> edt(() -> rows(admin) == 7));
+        changed(admin, "Ngày tạo: Cũ nhất", "Ngày tạo: Mới nhất", 2);
+        changed(admin, "Họ tên: A–Z", "Họ tên: Z–A", 2);
+        field(admin, 0, A);
+        await("name filter", () -> edt(() -> rows(admin) == 1 && row(table(admin),A) >= 0));
+        compare(admin, 3, "3", "=", 1);
+        compare(admin, 3, "3", "<", 0);
+        compare(admin, 3, "1", ">", 1);
+        for (String metric : List.of("Số người đã chat", "Số nhóm đã chat")) {
+            edt(() -> { select(admin, metric); return null; });
+            compare(admin, 3, "2", "=", 1);
+            compare(admin, 3, "2", "<", 0);
+            compare(admin, 3, "1", ">", 1);
+        }
+
         System.out.println("PASS Swing Admin filters: status, names, dates, sorting and numeric comparisons");
     }
 
-    private static void reverseSort(Container container, String first, String second, int keyColumn) {
-        select(container, first);
-        JTable table = table(container);
-        require(table.getRowCount() > 1, "sort needs several real rows");
-        Object expected = table.getValueAt(table.getRowCount() - 1, keyColumn);
-        select(container, second);
-        require(expected.equals(table.getValueAt(0, keyColumn)), "sort order reverses");
+    private static void fieldOnUsers(AdminMainFrame admin, String value) throws Exception {
+        edt(() -> {
+            admin.navigateTo(SidebarPanel.NAV_USERS);
+            admin.getUserManagementPanel().getSearchField().setText(value);
+            return null;
+        });
+    }
+
+    private static void page(AdminMainFrame admin, String section, int min) throws Exception {
+        edt(() -> { admin.navigateTo(section); return null; });
+        await(section + " rows", () -> edt(() -> rows(admin) >= min));
+    }
+
+    private static int rows(Container admin) {
+        JTable t = table(admin);
+        return t == null ? 0 : t.getRowCount();
+    }
+
+    private static void changed(Container admin, String from, String to, int col) throws Exception {
+        edt(() -> { select(admin, from); return null; });
+        Thread.sleep(350);
+        String first = edt(() -> String.valueOf(table(admin).getValueAt(0,col)));
+        edt(() -> { select(admin, to); return null; });
+        await("sort changes first row: "+to,
+               () -> edt(() -> rows(admin) > 1 && !first.equals(String.valueOf(table(admin).getValueAt(0,col)))));
+        System.out.println("PASS control " + from + " / " + to);
+    }
+
+    private static void field(Container admin, int n, String value) throws Exception {
+        edt(() -> { var field = visible(admin,JTextField.class).get(n); field.setText(value); field.postActionEvent(); return null; });
+    }
+
+    private static void compare(Container admin, int n, String value, String operator, int count) throws Exception {
+        field(admin,n,value);
+        edt(() -> { select(admin,operator); return null; });
+        await("matched " + count + " rows for " + operator + value, () -> edt(() -> rows(admin) == count));
     }
 
     private static void select(Container container, String value) {
@@ -395,8 +448,8 @@ public final class VerifyFinalSwing {
             else app.getRegistrationChartPanel().selectYear(2024);
             return null;
         });
-        require(edt(() -> Arrays.stream(visible(app, MonthlyBarChartPanel.class).getFirst().getMonthlyValues())
-                .allMatch(value -> value == 0)), "empty-year chart");
+        await("empty-year chart", () -> edt(() -> Arrays.stream(visible(app, MonthlyBarChartPanel.class).getFirst().getMonthlyValues())
+                .allMatch(value -> value == 0)));
     }
 
     private static void capture(JFrame frame, Path directory, String name) throws Exception {

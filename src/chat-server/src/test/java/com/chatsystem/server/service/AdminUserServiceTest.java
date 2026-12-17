@@ -13,7 +13,6 @@ import com.chatsystem.server.repository.LoginHistoryRepository.AdminLoginHistory
 import com.chatsystem.server.repository.UserAccountRepository;
 import com.chatsystem.server.repository.UserAccountRepository.AuthUserRecord;
 import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord;
-import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.security.PasswordHasher;
 import com.chatsystem.server.service.AdminUserService.AdminLoginHistoryResultDto;
 import com.chatsystem.server.service.AdminUserService.DeletedUserResultDto;
@@ -31,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -57,7 +57,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
-                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                mock(AuthService.class), mock(AccountLockService.class),
                 mock(PasswordHasher.class), mock(LoginHistoryRepository.class),
                 mock(AdminChatGroupRepository.class)
         );
@@ -116,7 +116,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
-                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                mock(AuthService.class), mock(AccountLockService.class),
                 mock(PasswordHasher.class), mock(LoginHistoryRepository.class),
                 mock(AdminChatGroupRepository.class)
         );
@@ -145,7 +145,7 @@ class AdminUserServiceTest {
         PresenceService presence = mock(PresenceService.class);
         UserAccountRepository accountRepo = mock(UserAccountRepository.class);
         UserProfileService profileService = mock(UserProfileService.class);
-        AuthSessionManager sessionManager = mock(AuthSessionManager.class);
+        AuthService authService = mock(AuthService.class);
 
         UserDeletionRecord activeDisposable = new UserDeletionRecord(
                 42L, "disposable01", "Tài Khoản Dùng Thử", "disp01@test.vn", "USER", null
@@ -163,16 +163,18 @@ class AdminUserServiceTest {
                 43L, "fkblocked", "Ràng Buộc FK", "fk@test.vn", "USER", null
         );
 
-        when(accountRepo.findByIdIncludingDeleted(42L)).thenReturn(Optional.of(activeDisposable));
+        when(accountRepo.lockActiveGroupIds(42L)).thenReturn(List.of(7L));
+        when(accountRepo.findActiveGroupIds(42L)).thenReturn(List.of(7L));
+        when(accountRepo.lockUserIncludingDeleted(42L)).thenReturn(Optional.of(activeDisposable));
         when(accountRepo.softDeleteUser(42L)).thenReturn(Optional.of(softDeletedDisposable));
-        when(accountRepo.findByIdIncludingDeleted(26L)).thenReturn(Optional.of(otherAdmin));
-        when(accountRepo.findByIdIncludingDeleted(27L)).thenReturn(Optional.of(alreadyDeleted));
-        when(accountRepo.findByIdIncludingDeleted(999L)).thenReturn(Optional.empty());
-        when(accountRepo.findByIdIncludingDeleted(43L)).thenReturn(Optional.of(fkBlockedUser));
+        when(accountRepo.lockUserIncludingDeleted(26L)).thenReturn(Optional.of(otherAdmin));
+        when(accountRepo.lockUserIncludingDeleted(27L)).thenReturn(Optional.of(alreadyDeleted));
+        when(accountRepo.lockUserIncludingDeleted(999L)).thenReturn(Optional.empty());
+        when(accountRepo.lockUserIncludingDeleted(43L)).thenReturn(Optional.of(fkBlockedUser));
         when(accountRepo.softDeleteUser(43L)).thenThrow(new DataIntegrityViolationException("FK restrict"));
 
         AdminUserService service = new AdminUserService(
-                repo, presence, accountRepo, profileService, sessionManager,
+                repo, presence, accountRepo, profileService, authService,
                 mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
@@ -182,8 +184,14 @@ class AdminUserServiceTest {
         assertEquals("disposable01", result.username());
         assertEquals("SOFT_DELETE", result.deletionMode());
         assertEquals("2026-12-08T11:50:00+07:00", result.deletedAt());
-        verify(accountRepo).markUserLeftAllActiveGroups(42L);
-        verify(sessionManager).invalidateAllForUser(42L);
+        var lockOrder = inOrder(accountRepo);
+        lockOrder.verify(accountRepo).lockActiveGroupIds(42L);
+        lockOrder.verify(accountRepo).lockUserIncludingDeleted(42L);
+        lockOrder.verify(accountRepo).findActiveGroupIds(42L);
+        lockOrder.verify(accountRepo).findSoleAdminGroupNamesWithOtherActiveMembers(42L);
+        lockOrder.verify(accountRepo).softDeleteUser(42L);
+        lockOrder.verify(accountRepo).markUserLeftAllActiveGroups(42L);
+        verify(authService).revokeUserSessions(42L);
 
         ProfileException selfEx = assertThrows(ProfileException.class, () -> service.deleteUser(25L, 25L));
         assertEquals("DELETE_RESTRICTED", selfEx.errorCode());
@@ -207,17 +215,19 @@ class AdminUserServiceTest {
         PresenceService presence = mock(PresenceService.class);
         UserAccountRepository accountRepo = mock(UserAccountRepository.class);
         UserProfileService profileService = mock(UserProfileService.class);
-        AuthSessionManager sessionManager = mock(AuthSessionManager.class);
+        AuthService authService = mock(AuthService.class);
 
         UserDeletionRecord soleGroupAdmin = new UserDeletionRecord(
                 50L, "soleadmin01", "Trưởng Nhóm Duy Nhất", "sole01@test.vn", "USER", null
         );
-        when(accountRepo.findByIdIncludingDeleted(50L)).thenReturn(Optional.of(soleGroupAdmin));
+        when(accountRepo.lockActiveGroupIds(50L)).thenReturn(List.of(7L, 8L));
+        when(accountRepo.findActiveGroupIds(50L)).thenReturn(List.of(7L, 8L));
+        when(accountRepo.lockUserIncludingDeleted(50L)).thenReturn(Optional.of(soleGroupAdmin));
         when(accountRepo.findSoleAdminGroupNamesWithOtherActiveMembers(50L))
                 .thenReturn(List.of("Nhóm Java K23", "Dự án Chat"));
 
         AdminUserService service = new AdminUserService(
-                repo, presence, accountRepo, profileService, sessionManager,
+                repo, presence, accountRepo, profileService, authService,
                 mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
@@ -228,7 +238,30 @@ class AdminUserServiceTest {
         assertTrue(ex.getMessage().contains("Dự án Chat"));
         verify(accountRepo, never()).softDeleteUser(50L);
         verify(accountRepo, never()).markUserLeftAllActiveGroups(50L);
-        verify(sessionManager, never()).invalidateAllForUser(50L);
+        verify(authService, never()).revokeUserSessions(50L);
+    }
+
+    @Test
+    void rejectsDeletionIfUserJoinedAnUnlockedGroupWhileTakingLocks() {
+        UserAccountRepository accountRepo = mock(UserAccountRepository.class);
+        AuthService authService = mock(AuthService.class);
+        when(accountRepo.lockActiveGroupIds(42L)).thenReturn(List.of(7L));
+        when(accountRepo.lockUserIncludingDeleted(42L)).thenReturn(Optional.of(new UserDeletionRecord(
+                42L, "disposable01", "Tài Khoản Dùng Thử", "disp01@test.vn", "USER", null
+        )));
+        when(accountRepo.findActiveGroupIds(42L)).thenReturn(List.of(7L, 8L));
+        AdminUserService service = new AdminUserService(
+                mock(AdminUserRepository.class), mock(PresenceService.class), accountRepo,
+                mock(UserProfileService.class), authService, mock(AccountLockService.class),
+                mock(PasswordHasher.class), mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
+        );
+
+        ProfileException ex = assertThrows(ProfileException.class, () -> service.deleteUser(25L, 42L));
+        assertEquals("DELETE_RESTRICTED", ex.errorCode());
+        verify(accountRepo, never()).findSoleAdminGroupNamesWithOtherActiveMembers(42L);
+        verify(accountRepo, never()).softDeleteUser(42L);
+        verify(accountRepo, never()).markUserLeftAllActiveGroups(42L);
+        verify(authService, never()).revokeUserSessions(42L);
     }
 
     @Test
@@ -237,6 +270,7 @@ class AdminUserServiceTest {
         PresenceService presence = mock(PresenceService.class);
         UserAccountRepository accountRepo = mock(UserAccountRepository.class);
         UserProfileService profileService = mock(UserProfileService.class);
+        AuthService authService = mock(AuthService.class);
         PasswordHasher hasher = new PasswordHasher();
 
         AuthUserRecord targetUser = new AuthUserRecord(
@@ -255,7 +289,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, profileService,
-                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                authService, mock(AccountLockService.class),
                 hasher, mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
 
@@ -283,6 +317,7 @@ class AdminUserServiceTest {
                 () -> service.updateUserPassword(25L, 999L, "NewPass#2026", "NewPass#2026")
         );
         assertEquals("NOT_FOUND", missingEx.errorCode());
+        verify(authService, never()).revokeUserSessions(anyLong());
 
         PasswordUpdateResultDto result = service.updateUserPassword(25L, 11L, "NewPass#2026", "NewPass#2026");
         assertEquals(11L, result.userId());
@@ -293,6 +328,7 @@ class AdminUserServiceTest {
         verify(accountRepo).updatePasswordHash(org.mockito.ArgumentMatchers.eq(11L), hashCaptor.capture());
         assertTrue(hashCaptor.getValue().startsWith("{pbkdf2@sha256$"));
         assertTrue(hasher.matches("NewPass#2026", hashCaptor.getValue()));
+        verify(authService).revokeUserSessions(11L);
     }
 
     @Test
@@ -314,7 +350,7 @@ class AdminUserServiceTest {
         AdminUserService service = new AdminUserService(
                 mock(AdminUserRepository.class), mock(PresenceService.class),
                 mock(UserAccountRepository.class), mock(UserProfileService.class),
-                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                mock(AuthService.class), mock(AccountLockService.class),
                 mock(PasswordHasher.class), loginRepo, mock(AdminChatGroupRepository.class)
         );
 
@@ -367,7 +403,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, presence, accountRepo, mock(UserProfileService.class),
-                mock(AuthSessionManager.class), mock(AccountLockService.class),
+                mock(AuthService.class), mock(AccountLockService.class),
                 mock(PasswordHasher.class), mock(LoginHistoryRepository.class),
                 mock(AdminChatGroupRepository.class)
         );
@@ -414,7 +450,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 mock(AdminUserRepository.class), presence, mock(UserAccountRepository.class),
-                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(UserProfileService.class), mock(AuthService.class),
                 mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), groupRepo
         );
@@ -468,7 +504,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, mock(PresenceService.class), mock(UserAccountRepository.class),
-                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(UserProfileService.class), mock(AuthService.class),
                 mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
@@ -520,7 +556,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, mock(PresenceService.class), mock(UserAccountRepository.class),
-                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(UserProfileService.class), mock(AuthService.class),
                 mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
@@ -563,7 +599,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, mock(PresenceService.class), mock(UserAccountRepository.class),
-                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(UserProfileService.class), mock(AuthService.class),
                 mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
@@ -616,7 +652,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, mock(PresenceService.class), mock(UserAccountRepository.class),
-                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(UserProfileService.class), mock(AuthService.class),
                 mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
@@ -672,7 +708,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, mock(PresenceService.class), mock(UserAccountRepository.class),
-                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(UserProfileService.class), mock(AuthService.class),
                 mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );

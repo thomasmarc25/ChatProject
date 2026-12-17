@@ -10,9 +10,13 @@ import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.security.AuthSessionManager.AuthenticatedSession;
 import com.chatsystem.server.security.PasswordHasher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Verifies username/password credentials against PostgreSQL {@code users}, enforces
@@ -244,6 +248,22 @@ public class AuthService {
     public void expireUnattached(String sessionToken) {
         sessionManager.expireUnattached(sessionToken).map(AuthenticatedSession::loginHistoryId)
                 .ifPresent(loginHistoryRepository::recordLogout);
+    }
+
+    public boolean isSessionActive(String token) {
+        return sessionManager.isActive(token);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void revokeUserSessions(long userId) {
+        Set<Long> loginHistoryIds = Set.copyOf(loginHistoryRepository.recordLogoutForUser(userId));
+        // A new login after the commit has a different history ID and keeps its session.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                sessionManager.invalidateByLoginHistoryIds(loginHistoryIds);
+            }
+        });
     }
 
     @Transactional
