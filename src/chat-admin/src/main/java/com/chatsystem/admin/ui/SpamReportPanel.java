@@ -379,7 +379,7 @@ public class SpamReportPanel extends JPanel {
         reportedUserFilterField.setMinimumSize(new Dimension(130, AppTheme.CONTROL_HEIGHT));
         reportedUserFilterField.putClientProperty(
                 "JTextField.placeholderText",
-                "Lọc theo username bị báo cáo..."
+                "Lọc theo username hoặc email bị báo cáo..."
         );
         reportedUserFilterField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
@@ -597,7 +597,7 @@ public class SpamReportPanel extends JPanel {
         title.setForeground(AppTheme.TEXT_PRIMARY);
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        emptyStateDetailLabel = new JLabel("Không có báo cáo nào khớp với khoảng thời gian hoặc username bị báo cáo.");
+        emptyStateDetailLabel = new JLabel("Không có báo cáo nào khớp với khoảng thời gian, username hoặc email bị báo cáo.");
         emptyStateDetailLabel.setFont(AppTheme.FONT_BODY);
         emptyStateDetailLabel.setForeground(AppTheme.TEXT_SECONDARY);
         emptyStateDetailLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -720,7 +720,9 @@ public class SpamReportPanel extends JPanel {
             if (!keyword.isEmpty()) {
                 boolean matchReportedUser = r.getReportedUsername().toLowerCase(Locale.ROOT).contains(keyword);
                 boolean matchReportedName = r.getReportedFullName().toLowerCase(Locale.ROOT).contains(keyword);
-                if (!matchReportedUser && !matchReportedName) {
+                boolean matchReportedEmail = r.getReportedEmail() != null
+                        && r.getReportedEmail().toLowerCase(Locale.ROOT).contains(keyword);
+                if (!matchReportedUser && !matchReportedName && !matchReportedEmail) {
                     continue;
                 }
             }
@@ -820,7 +822,7 @@ public class SpamReportPanel extends JPanel {
                         viewportCardLayout.show(viewportDeck, CARD_EMPTY);
                         if (emptyStateDetailLabel != null) {
                             emptyStateDetailLabel.setText(
-                                    "Không tìm thấy báo cáo spam nào khớp với khoảng thời gian hoặc username bị báo cáo."
+                                    "Không tìm thấy báo cáo spam nào khớp với khoảng thời gian, username hoặc email bị báo cáo."
                             );
                         }
                     } else {
@@ -888,9 +890,11 @@ public class SpamReportPanel extends JPanel {
                 item.reporterUserId(),
                 item.reporterUsername(),
                 item.reporterFullName(),
+                item.reporterEmail(),
                 item.reportedUserId(),
                 item.reportedUsername(),
                 item.reportedFullName(),
+                item.reportedEmail(),
                 item.reportedUserLocked(),
                 item.directMessageId() != null ? item.directMessageId() : 0L,
                 parseLocalDateTime(item.messageSentAtVn()),

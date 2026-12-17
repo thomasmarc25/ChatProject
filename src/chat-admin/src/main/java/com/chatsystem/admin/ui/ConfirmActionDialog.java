@@ -154,6 +154,29 @@ public class ConfirmActionDialog extends JDialog {
         return cancelButton;
     }
 
+    public static ConfirmActionDialog createLiveResetPasswordEmailDialog(
+            Window owner,
+            User user,
+            AsyncConfirmHandler resetHandler,
+            Consumer<String> onSuccess
+    ) {
+        String emailDisplay = (user != null && user.getEmail() != null && !user.getEmail().isBlank())
+                ? user.getEmail()
+                : "(chưa có email)";
+        return new ConfirmActionDialog(
+                owner,
+                "Khởi tạo lại mật khẩu (gửi email)",
+                "Khởi tạo mật khẩu ngẫu nhiên và gửi email?",
+                "Hệ thống sẽ tạo mật khẩu tạm thời ngẫu nhiên, gửi trực tiếp tới email " + emailDisplay
+                        + " và đăng xuất các phiên hiện tại của tài khoản. Nếu gửi email thất bại, mật khẩu cũ vẫn được giữ nguyên.",
+                user,
+                "Tạo & Gửi email",
+                AppTheme.PRIMARY,
+                resetHandler,
+                onSuccess
+        );
+    }
+
     public static ConfirmActionDialog createLiveDeleteUserDialog(
             Window owner,
             User user,

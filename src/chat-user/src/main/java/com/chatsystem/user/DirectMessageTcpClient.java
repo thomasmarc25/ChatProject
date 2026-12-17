@@ -827,6 +827,24 @@ public final class DirectMessageTcpClient implements AutoCloseable {
         return resp.path("message").asText("Đã cập nhật mật khẩu mới cho tài khoản người dùng.");
     }
 
+    /**
+     * Admin 1.5 ({@code ADMIN_RESET_PASSWORD}): requests the server to generate a random temporary
+     * password, persist its PBKDF2 hash, and send it to the target user's registered email via SMTP.
+     */
+    public String resetAdminUserPassword(long userId) throws IOException {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("type", "ADMIN_RESET_PASSWORD");
+        attachSessionToken(req);
+        req.put("userId", userId);
+
+        JsonNode resp = sendJsonRequest(req);
+        if (!resp.path("ok").asBoolean(false)) {
+            String err = resp.path("error").asText("Máy chủ từ chối yêu cầu khởi tạo lại mật khẩu qua email.");
+            throw new IOException(err);
+        }
+        return resp.path("message").asText("Đã khởi tạo mật khẩu ngẫu nhiên mới và gửi qua email cho người dùng.");
+    }
+
     public record AdminLoginHistoryItemPayload(
             long loginId,
             long userId,
@@ -1456,9 +1474,11 @@ public final class DirectMessageTcpClient implements AutoCloseable {
             long reporterUserId,
             String reporterUsername,
             String reporterFullName,
+            String reporterEmail,
             long reportedUserId,
             String reportedUsername,
             String reportedFullName,
+            String reportedEmail,
             boolean reportedUserLocked,
             boolean reportedUserSoftDeleted,
             Long directMessageId,
@@ -1920,9 +1940,11 @@ public final class DirectMessageTcpClient implements AutoCloseable {
                 item.path("reporterUserId").asLong(),
                 item.path("reporterUsername").asText(""),
                 item.path("reporterFullName").asText(""),
+                item.path("reporterEmail").asText(""),
                 item.path("reportedUserId").asLong(),
                 item.path("reportedUsername").asText(""),
                 item.path("reportedFullName").asText(""),
+                item.path("reportedEmail").asText(""),
                 item.path("reportedUserLocked").asBoolean(false),
                 item.path("reportedUserSoftDeleted").asBoolean(false),
                 dmId,

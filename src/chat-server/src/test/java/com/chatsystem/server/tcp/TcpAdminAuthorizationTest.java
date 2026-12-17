@@ -74,6 +74,11 @@ class TcpAdminAuthorizationTest {
                 ));
         when(adminUserService.updateUserPassword(25L, 11L, "NewPass#2026", "Mismatch#999"))
                 .thenThrow(new ProfileException("VALIDATION_ERROR", "Mật khẩu xác nhận không khớp với mật khẩu mới."));
+        when(adminUserService.resetUserPasswordAndSendEmail(25L, 11L))
+                .thenReturn(new AdminUserService.PasswordResetResultDto(
+                        11L, "pwtarget01", "Trần Đổi Mật Khẩu", "pw01@test.vn",
+                        "Đã khởi tạo mật khẩu ngẫu nhiên mới và gửi tới email pw01@test.vn cho tài khoản @pwtarget01 (ID #11)."
+                ));
         when(adminUserService.listLoginHistory(null, "", null, null, "DESC"))
                 .thenReturn(new AdminUserService.AdminLoginHistoryResultDto(java.util.List.of(), 0, 5, 3, 1));
         when(adminUserService.listLoginHistory(7L, "", null, null, "ASC"))
@@ -362,5 +367,17 @@ class TcpAdminAuthorizationTest {
         assertEquals("ADMIN_GET_YEARLY_ACTIVITY_CHART_RESULT", adminActChartOk.get("type"));
         assertEquals(2026, adminActChartOk.get("year"));
         assertEquals(5, adminActChartOk.get("peakMonthCount"));
+
+        Map<String, Object> userResetPwDenied = server.processJsonLine(
+                "{\"type\":\"ADMIN_RESET_PASSWORD\",\"sessionToken\":\"user-token\",\"userId\":11}");
+        assertFalse((Boolean) userResetPwDenied.get("ok"));
+        assertEquals("FORBIDDEN", userResetPwDenied.get("errorCode"));
+        assertEquals("ADMIN_RESET_PASSWORD_RESULT", userResetPwDenied.get("type"));
+
+        Map<String, Object> adminResetPwOk = server.processJsonLine(
+                "{\"type\":\"ADMIN_RESET_PASSWORD\",\"sessionToken\":\"admin-token\",\"userId\":11}");
+        assertTrue((Boolean) adminResetPwOk.get("ok"));
+        assertEquals("ADMIN_RESET_PASSWORD_RESULT", adminResetPwOk.get("type"));
+        assertEquals("pw01@test.vn", adminResetPwOk.get("email"));
     }
 }

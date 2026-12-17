@@ -84,11 +84,36 @@ public class ForgotPasswordService {
             );
         }
 
+        resetPasswordForValidatedUser(user);
+    }
+
+    /**
+     * Reusable server-side helper for Admin 1.5 ({@code ADMIN_RESET_PASSWORD}):
+     * generates a random temporary password, persists its PBKDF2 hash inside the caller's
+     * transaction, and sends it to the user's registered email via SMTP.
+     * Throws {@link ForgotPasswordException} on SMTP configuration/delivery failure so the
+     * enclosing {@code @Transactional} boundary rolls back {@code users.password_hash}.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void resetPasswordForAdminTarget(AuthUserRecord user) {
+        if (user == null) {
+            throw new ForgotPasswordException("NOT_FOUND", "Không tìm thấy tài khoản người dùng.");
+        }
+        if (user.email() == null || user.email().isBlank() || !EMAIL_PATTERN.matcher(user.email().strip()).matches()) {
+            throw new ForgotPasswordException(
+                    "VALIDATION_ERROR",
+                    "Tài khoản @" + user.username() + " chưa có địa chỉ email hợp lệ để gửi mật khẩu mới."
+            );
+        }
+        resetPasswordForValidatedUser(user);
+    }
+
+    private void resetPasswordForValidatedUser(AuthUserRecord user) {
         if (!mailSender.isConfigured()) {
             log.warn("Password reset aborted for userId={} because SMTP host is not configured", user.id());
             throw new ForgotPasswordException(
                     "MAIL_NOT_CONFIGURED",
-                    "Máy chủ gửi email (SMTP) chưa được cấu hình. Mật khẩu hiện tại của bạn vẫn giữ nguyên."
+                    "Máy chủ gửi email (SMTP) chưa được cấu hình. Mật khẩu hiện tại vẫn được giữ nguyên."
             );
         }
 
@@ -112,7 +137,7 @@ public class ForgotPasswordService {
             log.warn("Password reset email delivery failed for userId={} ({})", user.id(), ex.getClass().getSimpleName());
             throw new ForgotPasswordException(
                     "MAIL_DELIVERY_FAILED",
-                    "Không thể gửi email khôi phục qua máy chủ SMTP. Mật khẩu hiện tại của bạn vẫn được giữ nguyên; vui lòng kiểm tra cấu hình SMTP hoặc thử lại sau."
+                    "Không thể gửi email khôi phục qua máy chủ SMTP. Mật khẩu hiện tại vẫn được giữ nguyên; vui lòng kiểm tra cấu hình SMTP hoặc thử lại sau."
             );
         }
     }

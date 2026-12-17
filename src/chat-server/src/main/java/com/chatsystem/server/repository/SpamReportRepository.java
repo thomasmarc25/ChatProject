@@ -47,9 +47,11 @@ public class SpamReportRepository {
             long reporterUserId,
             String reporterUsername,
             String reporterFullName,
+            String reporterEmail,
             long reportedUserId,
             String reportedUsername,
             String reportedFullName,
+            String reportedEmail,
             boolean reportedUserLocked,
             boolean reportedUserSoftDeleted,
             Long directMessageId,
@@ -60,6 +62,34 @@ public class SpamReportRepository {
             String resolvedByUsername,
             String resolvedAtVn
     ) {
+        public AdminSpamReportRow(
+                long reportId,
+                String createdAtVn,
+                long reporterUserId,
+                String reporterUsername,
+                String reporterFullName,
+                long reportedUserId,
+                String reportedUsername,
+                String reportedFullName,
+                boolean reportedUserLocked,
+                boolean reportedUserSoftDeleted,
+                Long directMessageId,
+                String messageSentAtVn,
+                String reason,
+                String messageSnapshot,
+                String status,
+                String resolvedByUsername,
+                String resolvedAtVn
+        ) {
+            this(
+                    reportId, createdAtVn,
+                    reporterUserId, reporterUsername, reporterFullName, "",
+                    reportedUserId, reportedUsername, reportedFullName, "",
+                    reportedUserLocked, reportedUserSoftDeleted,
+                    directMessageId, messageSentAtVn, reason, messageSnapshot,
+                    status, resolvedByUsername, resolvedAtVn
+            );
+        }
     }
 
     public record AdminSpamReportSummaryRow(
@@ -163,9 +193,11 @@ public class SpamReportRepository {
                     reporter.id AS reporter_user_id,
                     reporter.username AS reporter_username,
                     reporter.full_name AS reporter_full_name,
+                    reporter.email AS reporter_email,
                     reported.id AS reported_user_id,
                     reported.username AS reported_username,
                     reported.full_name AS reported_full_name,
+                    reported.email AS reported_email,
                     reported.is_locked AS reported_user_is_locked,
                     (reported.deleted_at IS NOT NULL) AS reported_user_soft_deleted,
                     sr.direct_message_id,
@@ -193,8 +225,10 @@ public class SpamReportRepository {
             params.add(toDate.plusDays(1).atStartOfDay(VN_ZONE).toOffsetDateTime());
         }
         if (reportedUsernameFilter != null && !reportedUsernameFilter.isBlank()) {
-            sql.append(" AND reported.username ILIKE '%' || ? || '%'");
-            params.add(reportedUsernameFilter.strip());
+            String trimmed = reportedUsernameFilter.strip();
+            sql.append(" AND (reported.username ILIKE '%' || ? || '%' OR reported.email ILIKE '%' || ? || '%')");
+            params.add(trimmed);
+            params.add(trimmed);
         }
 
         String normalizedSort = sortBy == null ? "TIME_DESC" : sortBy;
@@ -220,9 +254,11 @@ public class SpamReportRepository {
                     reporter.id AS reporter_user_id,
                     reporter.username AS reporter_username,
                     reporter.full_name AS reporter_full_name,
+                    reporter.email AS reporter_email,
                     reported.id AS reported_user_id,
                     reported.username AS reported_username,
                     reported.full_name AS reported_full_name,
+                    reported.email AS reported_email,
                     reported.is_locked AS reported_user_is_locked,
                     (reported.deleted_at IS NOT NULL) AS reported_user_soft_deleted,
                     sr.direct_message_id,
@@ -297,9 +333,11 @@ public class SpamReportRepository {
                 rs.getLong("reporter_user_id"),
                 rs.getString("reporter_username"),
                 rs.getString("reporter_full_name"),
+                rs.getString("reporter_email"),
                 rs.getLong("reported_user_id"),
                 rs.getString("reported_username"),
                 rs.getString("reported_full_name"),
+                rs.getString("reported_email"),
                 rs.getBoolean("reported_user_is_locked"),
                 rs.getBoolean("reported_user_soft_deleted"),
                 dmId,

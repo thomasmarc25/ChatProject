@@ -160,18 +160,23 @@ public class SpamReportDetailDialog extends JDialog {
         participantsGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
         participantsGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, 96));
 
+        String reporterEmailPart = (report.getReporterEmail() != null && !report.getReporterEmail().isBlank())
+                ? "Email: " + report.getReporterEmail()
+                : "ID người báo cáo: #" + report.getReporterUserId();
         JPanel reporterCard = createParticipantBox(
                 "NGƯỜI GỬI BÁO CÁO (REPORTER)",
                 report.getReporterFullName() + " (@" + report.getReporterUsername() + ")",
-                "ID người báo cáo: #" + report.getReporterUserId(),
+                reporterEmailPart,
                 AppTheme.PRIMARY,
                 AppTheme.PRIMARY_SOFT_BG
         );
 
         boolean currentlyLocked = reportedUser != null ? reportedUser.isLocked() : report.isReportedUserLocked();
-        String reportedStatusText = currentlyLocked
-                ? "Trạng thái TK: Đã khóa (is_locked = TRUE)"
-                : "Trạng thái TK: Hoạt động (is_locked = FALSE)";
+        String reportedEmail = (report.getReportedEmail() != null && !report.getReportedEmail().isBlank())
+                ? report.getReportedEmail()
+                : (reportedUser != null && reportedUser.getEmail() != null ? reportedUser.getEmail() : "");
+        String reportedStatusText = (reportedEmail.isBlank() ? "" : reportedEmail + " • ")
+                + (currentlyLocked ? "Đã khóa (LOCKED)" : "Hoạt động (ACTIVE)");
         JPanel reportedCard = createParticipantBox(
                 "TÀI KHOẢN BỊ BÁO CÁO (REPORTED USER)",
                 report.getReportedFullName() + " (@" + report.getReportedUsername() + ")",

@@ -286,8 +286,8 @@ public class MockUserRepository implements AdminRepository {
         this.spamReports = new ArrayList<>(List.of(
                 new SpamReportRecord(
                         1L,
-                        1L, "nguyenvanan", "Nguyễn Văn An",
-                        4L, "phamminhchau", "Phạm Minh Châu", true,
+                        1L, "nguyenvanan", "Nguyễn Văn An", "an.nguyen@chatsystem.vn",
+                        4L, "phamminhchau", "Phạm Minh Châu", "chau.pham@chatsystem.vn", true,
                         7L, LocalDateTime.of(2026, 3, 9, 22, 0, 0),
                         "Phát tán đường dẫn lừa đảo trúng thưởng",
                         "Nhận ngay khuyến mãi trúng thưởng 50 triệu tại link lạ!",
@@ -298,8 +298,8 @@ public class MockUserRepository implements AdminRepository {
                 ),
                 new SpamReportRecord(
                         2L,
-                        2L, "tranthibich", "Trần Thị Bích Ngọc",
-                        8L, "buithanhha", "Bùi Thanh Hà", true,
+                        2L, "tranthibich", "Trần Thị Bích Ngọc", "ngoc.tran@chatsystem.vn",
+                        8L, "buithanhha", "Bùi Thanh Hà", "ha.bui@chatsystem.vn", true,
                         8L, LocalDateTime.of(2026, 2, 21, 20, 0, 0),
                         "Gửi tin nhắn rác mời gọi đầu tư tài chính trái phép",
                         "Cơ hội đầu tư lợi nhuận 300% mỗi tuần, tham gia ngay!",
@@ -310,8 +310,8 @@ public class MockUserRepository implements AdminRepository {
                 ),
                 new SpamReportRecord(
                         3L,
-                        6L, "vuthithao", "Vũ Thị Phương Thảo",
-                        13L, "truongducthang", "Trương Đức Thắng", true,
+                        6L, "vuthithao", "Vũ Thị Phương Thảo", "thao.vu@chatsystem.vn",
+                        13L, "truongducthang", "Trương Đức Thắng", "thang.truong@chatsystem.vn", true,
                         9L, LocalDateTime.of(2026, 3, 27, 11, 0, 0),
                         "Spam quảng cáo bán hàng liên tục",
                         "Tin nhắn quảng cáo bán hàng tự động gửi hàng loạt.",
@@ -322,8 +322,8 @@ public class MockUserRepository implements AdminRepository {
                 ),
                 new SpamReportRecord(
                         4L,
-                        10L, "ngothuyduong", "Ngô Thùy Dương",
-                        17L, "doanduckien", "Đoàn Trung Kiên", false,
+                        10L, "ngothuyduong", "Ngô Thùy Dương", "duong.ngo@chatsystem.vn",
+                        17L, "doanduckien", "Đoàn Trung Kiên", "kien.doan@chatsystem.vn", false,
                         10L, LocalDateTime.of(2026, 4, 24, 19, 30, 0),
                         "Gửi liên kết lạ nghi ngờ mã độc",
                         "Click vào đường dẫn nhận quà tặng miễn phí ngay hôm nay!",
@@ -334,8 +334,8 @@ public class MockUserRepository implements AdminRepository {
                 ),
                 new SpamReportRecord(
                         5L,
-                        3L, "lehoangnam", "Lê Hoàng Nam",
-                        19L, "trinhhoanglong", "Trịnh Hoàng Long", false,
+                        3L, "lehoangnam", "Lê Hoàng Nam", "nam.le@chatsystem.vn",
+                        19L, "trinhhoanglong", "Trịnh Hoàng Long", "long.trinh@chatsystem.vn", false,
                         11L, LocalDateTime.of(2026, 5, 14, 8, 20, 0),
                         "Tin nhắn rác tuyển cộng tác viên không rõ nguồn gốc",
                         "Tuyển cộng tác viên việc nhẹ lương cao không cần kinh nghiệm.",

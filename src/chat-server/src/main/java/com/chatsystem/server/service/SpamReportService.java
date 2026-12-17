@@ -53,9 +53,11 @@ public class SpamReportService {
             long reporterUserId,
             String reporterUsername,
             String reporterFullName,
+            String reporterEmail,
             long reportedUserId,
             String reportedUsername,
             String reportedFullName,
+            String reportedEmail,
             boolean reportedUserLocked,
             boolean reportedUserSoftDeleted,
             Long directMessageId,
@@ -66,6 +68,34 @@ public class SpamReportService {
             String resolvedByUsername,
             String resolvedAtVn
     ) {
+        public AdminSpamReportItemDto(
+                long reportId,
+                String createdAtVn,
+                long reporterUserId,
+                String reporterUsername,
+                String reporterFullName,
+                long reportedUserId,
+                String reportedUsername,
+                String reportedFullName,
+                boolean reportedUserLocked,
+                boolean reportedUserSoftDeleted,
+                Long directMessageId,
+                String messageSentAtVn,
+                String reason,
+                String messageSnapshot,
+                String status,
+                String resolvedByUsername,
+                String resolvedAtVn
+        ) {
+            this(
+                    reportId, createdAtVn,
+                    reporterUserId, reporterUsername, reporterFullName, "",
+                    reportedUserId, reportedUsername, reportedFullName, "",
+                    reportedUserLocked, reportedUserSoftDeleted,
+                    directMessageId, messageSentAtVn, reason, messageSnapshot,
+                    status, resolvedByUsername, resolvedAtVn
+            );
+        }
     }
 
     public record AdminSpamReportListResultDto(
@@ -247,7 +277,7 @@ public class SpamReportService {
 
         String reportedFilter = rawReportedUsername == null
                 ? ""
-                : rawReportedUsername.strip().replace("@", "");
+                : rawReportedUsername.strip().replaceFirst("^@", "");
         String sortBy = normalizeAdminSortBy(rawSortBy);
 
         List<AdminSpamReportRow> rows = spamReportRepository.findAdminSpamReports(
@@ -379,9 +409,11 @@ public class SpamReportService {
                 row.reporterUserId(),
                 row.reporterUsername(),
                 row.reporterFullName(),
+                row.reporterEmail() != null ? row.reporterEmail() : "",
                 row.reportedUserId(),
                 row.reportedUsername(),
                 row.reportedFullName(),
+                row.reportedEmail() != null ? row.reportedEmail() : "",
                 row.reportedUserLocked(),
                 row.reportedUserSoftDeleted(),
                 row.directMessageId(),

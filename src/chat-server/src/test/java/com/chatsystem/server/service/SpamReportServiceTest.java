@@ -227,4 +227,33 @@ class SpamReportServiceTest {
         );
         assertEquals("FORBIDDEN", lockFailed.errorCode());
     }
+
+    @Test
+    void preservesEmailAddressAtSignWhenFilteringAdminSpamReportsByEmail() {
+        SpamReportRepository spamRepo = mock(SpamReportRepository.class);
+        UserAccountRepository accountRepo = mock(UserAccountRepository.class);
+
+        AdminSpamReportRow row = new AdminSpamReportRow(
+                9L, "2026-12-17T19:00:00",
+                10L, "ngothuyduong", "Ngô Thùy Dương", "duong.ngo@chatsystem.vn",
+                17L, "doanduckien", "Đoàn Trung Kiên", "kien.doan@chatsystem.vn",
+                false, false,
+                10L, "2026-12-17T18:55:00",
+                "Gửi liên kết lạ", "Click link",
+                "PENDING", null, null
+        );
+        when(spamRepo.findAdminSpamReports(null, null, "kien.doan@chatsystem.vn", "TIME_DESC"))
+                .thenReturn(List.of(row));
+        when(spamRepo.fetchAdminSpamReportSummary())
+                .thenReturn(new AdminSpamReportSummaryRow(5, 2, 3, 3));
+
+        SpamReportService service = new SpamReportService(spamRepo, accountRepo);
+        AdminSpamReportListResultDto res = service.listAdminSpamReports(
+                null, null, "kien.doan@chatsystem.vn", "TIME_DESC"
+        );
+        assertEquals(1, res.totalMatched());
+        assertEquals("kien.doan@chatsystem.vn", res.reports().get(0).reportedEmail());
+        assertEquals("duong.ngo@chatsystem.vn", res.reports().get(0).reporterEmail());
+        verify(spamRepo).findAdminSpamReports(null, null, "kien.doan@chatsystem.vn", "TIME_DESC");
+    }
 }

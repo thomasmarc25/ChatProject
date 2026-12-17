@@ -1013,6 +1013,9 @@ public class UserManagementPanel extends JPanel {
         JMenuItem changePasswordItem = createActionMenuItem("Đổi mật khẩu");
         changePasswordItem.addActionListener(e -> openPasswordUpdateDialog(user));
 
+        JMenuItem resetPasswordEmailItem = createActionMenuItem("Khởi tạo lại mật khẩu (gửi email)");
+        resetPasswordEmailItem.addActionListener(e -> openResetPasswordEmailDialog(user));
+
         JMenuItem loginHistoryItem = createActionMenuItem("Lịch sử đăng nhập");
         loginHistoryItem.addActionListener(e -> openUserLoginHistoryDialog(user));
 
@@ -1024,6 +1027,7 @@ public class UserManagementPanel extends JPanel {
         actionMenu.addSeparator();
         actionMenu.add(lockToggleItem);
         actionMenu.add(changePasswordItem);
+        actionMenu.add(resetPasswordEmailItem);
         actionMenu.addSeparator();
         actionMenu.add(loginHistoryItem);
         actionMenu.add(friendListItem);
@@ -1287,6 +1291,53 @@ public class UserManagementPanel extends JPanel {
             return;
         }
         createPasswordUpdateDialog(user).setVisible(true);
+    }
+
+    public ConfirmActionDialog createResetPasswordEmailDialog(User user) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        if (liveServerMode) {
+            return ConfirmActionDialog.createLiveResetPasswordEmailDialog(
+                    owner,
+                    user,
+                    () -> tcpClient.resetAdminUserPassword(user.getId()),
+                    summaryMessage -> {
+                        showActionFeedback(summaryMessage, false);
+                        refreshFromServer();
+                    }
+            );
+        }
+        String emailDisplay = (user != null && user.getEmail() != null && !user.getEmail().isBlank())
+                ? user.getEmail()
+                : "(chưa có email)";
+        return new ConfirmActionDialog(
+                owner,
+                "Khởi tạo lại mật khẩu (gửi email)",
+                "Khởi tạo mật khẩu ngẫu nhiên và gửi email?",
+                "Chế độ xem trước: hệ thống sẽ tạo mật khẩu ngẫu nhiên và gửi tới email " + emailDisplay
+                        + " khi kết nối máy chủ TCP có cấu hình SMTP.",
+                user,
+                "Tạo & Gửi email",
+                AppTheme.PRIMARY
+        );
+    }
+
+    private void openResetPasswordEmailDialog(User user) {
+        if (user == null) {
+            return;
+        }
+        if (liveServerMode) {
+            createResetPasswordEmailDialog(user).setVisible(true);
+            return;
+        }
+        ConfirmActionDialog dialog = createResetPasswordEmailDialog(user);
+        dialog.setVisible(true);
+        if (dialog.isConfirmed()) {
+            showActionFeedback(
+                    "Mô phỏng: đã khởi tạo mật khẩu mới và gửi tới " + user.getEmail()
+                            + " cho @" + user.getUsername() + ".",
+                    false
+            );
+        }
     }
 
     public UserLoginHistoryDialog createUserLoginHistoryDialog(User user) {

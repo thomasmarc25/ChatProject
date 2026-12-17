@@ -696,4 +696,99 @@ class AdminUserServiceTest {
         ProfileException badYear = assertThrows(ProfileException.class, () -> service.getYearlyActivityChart(1800));
         assertEquals("VALIDATION_ERROR", badYear.errorCode());
     }
+
+    @Test
+    void resetsTargetUserPasswordViaEmailAndRevokesSessionsOrPropagatesMailFailure() {
+        AdminUserRepository repo = mock(AdminUserRepository.class);
+        UserAccountRepository accountRepo = mock(UserAccountRepository.class);
+        AuthSessionManager sessionManager = mock(AuthSessionManager.class);
+        ForgotPasswordService forgotService = mock(ForgotPasswordService.class);
+
+        AuthUserRecord targetUser = new AuthUserRecord(
+                15L, "resetuser01", "oldhash", "Nguyễn Khôi Phục", "reset01@test.vn",
+                null, "2002-01-01", "MALE", "USER", false, "2026-01-01T09:00:00+07:00"
+        );
+        AuthUserRecord failMailUser = new AuthUserRecord(
+                16L, "mailfail01", "oldhash", "Trần Lỗi Mail", "fail01@test.vn",
+                null, "2002-01-01", "FEMALE", "USER", false, "2026-01-01T09:00:00+07:00"
+        );
+        AuthUserRecord adminAccount = new AuthUserRecord(
+                25L, "admin", "adminhash", "Quản Trị", "admin@test.vn",
+                null, "1998-01-01", "OTHER", "ADMIN", false, "2026-01-01T09:00:00+07:00"
+        );
+
+        when(accountRepo.findActiveById(15L)).thenReturn(Optional.of(targetUser));
+        when(accountRepo.findActiveById(16L)).thenReturn(Optional.of(failMailUser));
+        when(accountRepo.findActiveById(25L)).thenReturn(Optional.of(adminAccount));
+        when(accountRepo.findActiveById(999L)).thenReturn(Optional.empty());
+        org.mockito.Mockito.doThrow(new ForgotPasswordService.ForgotPasswordException(
+                "MAIL_DELIVERY_FAILED", "SMTP unreachable"
+        )).when(forgotService).resetPasswordForAdminTarget(failMailUser);
+
+        AdminUserService service = new AdminUserService(
+                repo, mock(PresenceService.class), accountRepo, mock(UserProfileService.class),
+                sessionManager, mock(AccountLockService.class), mock(PasswordHasher.class),
+                mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class),
+                forgotService
+        );
+
+        AdminUserService.PasswordResetResultDto ok = service.resetUserPasswordAndSendEmail(25L, 15L);
+        assertEquals(15L, ok.userId());
+        assertEquals("resetuser01", ok.username());
+        assertEquals("reset01@test.vn", ok.email());
+        assertTrue(ok.message().contains("reset01@test.vn"));
+        verify(forgotService).resetPasswordForAdminTarget(targetUser);
+        verify(sessionManager).invalidateAllForUser(15L);
+
+        ProfileException mailEx = assertThrows(
+                ProfileException.class,
+                () -> service.resetUserPasswordAndSendEmail(25L, 16L)
+        );
+        assertEquals("MAIL_DELIVERY_FAILED", mailEx.errorCode());
+        verify(sessionManager, never()).invalidateAllForUser(16L);
+
+        ProfileException adminEx = assertThrows(
+                ProfileException.class,
+                () -> service.resetUserPasswordAndSendEmail(25L, 25L)
+        );
+        assertEquals("FORBIDDEN", adminEx.errorCode());
+
+        ProfileException missingEx = assertThrows(
+                ProfileException.class,
+                () -> service.resetUserPasswordAndSendEmail(25L, 999L)
+        );
+        assertEquals("NOT_FOUND", missingEx.errorCode());
+    }
+
+    @Test
+    void listsNewRegistrationsSupportsEmailFilterAndEmailSorting() {
+        AdminUserRepository repo = mock(AdminUserRepository.class);
+        AdminUserRepository.AdminNewRegistrationRow rowA = new AdminUserRepository.AdminNewRegistrationRow(
+                1L, "usera", "Nguyễn A", "alpha@chatsystem.vn", "MALE", "USER", "2026-02-01T10:00:00", false, false
+        );
+        AdminUserRepository.AdminNewRegistrationRow rowZ = new AdminUserRepository.AdminNewRegistrationRow(
+                2L, "userz", "Nguyễn Z", "zeta@chatsystem.vn", "FEMALE", "USER", "2026-02-02T10:00:00", false, false
+        );
+        when(repo.findNewRegistrations(null, null, "alpha@chatsystem.vn", "EMAIL_ASC")).thenReturn(List.of(rowA));
+        when(repo.findNewRegistrations(null, null, "", "EMAIL_DESC")).thenReturn(List.of(rowZ, rowA));
+        when(repo.countAllUserRegistrations()).thenReturn(2);
+
+        AdminUserService service = new AdminUserService(
+                repo, mock(PresenceService.class), mock(UserAccountRepository.class),
+                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(AccountLockService.class), mock(PasswordHasher.class),
+                mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
+        );
+
+        AdminUserService.AdminNewRegistrationsResultDto filtered =
+                service.listNewRegistrations(null, null, "alpha@chatsystem.vn", "EMAIL_ASC");
+        assertEquals(1, filtered.totalMatched());
+        assertEquals("alpha@chatsystem.vn", filtered.records().get(0).email());
+
+        AdminUserService.AdminNewRegistrationsResultDto sortedDesc =
+                service.listNewRegistrations(null, null, "", "EMAIL_DESC");
+        assertEquals(2, sortedDesc.totalMatched());
+        assertEquals("zeta@chatsystem.vn", sortedDesc.records().get(0).email());
+        assertEquals("alpha@chatsystem.vn", sortedDesc.records().get(1).email());
+    }
 }

@@ -278,7 +278,8 @@ public class AdminUserRepository {
         }
         if (nameFilter != null && !nameFilter.isBlank()) {
             String trimmed = nameFilter.strip();
-            sql.append(" AND (u.full_name ILIKE '%' || ? || '%' OR u.username ILIKE '%' || ? || '%')");
+            sql.append(" AND (u.full_name ILIKE '%' || ? || '%' OR u.username ILIKE '%' || ? || '%' OR u.email ILIKE '%' || ? || '%')");
+            params.add(trimmed);
             params.add(trimmed);
             params.add(trimmed);
         }
@@ -287,6 +288,8 @@ public class AdminUserRepository {
         sql.append(switch (normalizedSort) {
             case "NAME_ASC" -> " ORDER BY u.full_name ASC, u.id ASC";
             case "NAME_DESC" -> " ORDER BY u.full_name DESC, u.id DESC";
+            case "EMAIL_ASC" -> " ORDER BY LOWER(u.email) ASC, u.id ASC";
+            case "EMAIL_DESC" -> " ORDER BY LOWER(u.email) DESC, u.id DESC";
             case "CREATED_DESC" -> " ORDER BY u.created_at DESC, u.id DESC";
             default -> " ORDER BY u.created_at ASC, u.id ASC";
         });

@@ -23,7 +23,9 @@ import com.chatsystem.server.repository.UserAccountRepository.UserDeletionRecord
 import com.chatsystem.server.security.AuthSessionManager;
 import com.chatsystem.server.security.PasswordHasher;
 import com.chatsystem.server.service.AccountLockService.AccountLockResultDto;
+import com.chatsystem.server.service.ForgotPasswordService.ForgotPasswordException;
 import com.chatsystem.server.service.UserProfileService.ProfileException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,6 +67,15 @@ public class AdminUserService {
             long userId,
             String username,
             String fullName,
+            String message
+    ) {
+    }
+
+    public record PasswordResetResultDto(
+            long userId,
+            String username,
+            String fullName,
+            String email,
             String message
     ) {
     }
@@ -248,6 +259,7 @@ public class AdminUserService {
     private final PasswordHasher passwordHasher;
     private final LoginHistoryRepository loginHistoryRepository;
     private final AdminChatGroupRepository adminChatGroupRepository;
+    private final ForgotPasswordService forgotPasswordService;
 
     public AdminUserService(
             AdminUserRepository adminUserRepository,
@@ -260,6 +272,33 @@ public class AdminUserService {
             LoginHistoryRepository loginHistoryRepository,
             AdminChatGroupRepository adminChatGroupRepository
     ) {
+        this(
+                adminUserRepository,
+                presenceService,
+                userAccountRepository,
+                userProfileService,
+                authSessionManager,
+                accountLockService,
+                passwordHasher,
+                loginHistoryRepository,
+                adminChatGroupRepository,
+                null
+        );
+    }
+
+    @Autowired
+    public AdminUserService(
+            AdminUserRepository adminUserRepository,
+            PresenceService presenceService,
+            UserAccountRepository userAccountRepository,
+            UserProfileService userProfileService,
+            AuthSessionManager authSessionManager,
+            AccountLockService accountLockService,
+            PasswordHasher passwordHasher,
+            LoginHistoryRepository loginHistoryRepository,
+            AdminChatGroupRepository adminChatGroupRepository,
+            ForgotPasswordService forgotPasswordService
+    ) {
         this.adminUserRepository = adminUserRepository;
         this.presenceService = presenceService;
         this.userAccountRepository = userAccountRepository;
@@ -269,6 +308,7 @@ public class AdminUserService {
         this.passwordHasher = passwordHasher;
         this.loginHistoryRepository = loginHistoryRepository;
         this.adminChatGroupRepository = adminChatGroupRepository;
+        this.forgotPasswordService = forgotPasswordService;
     }
 
     @Transactional(readOnly = true)
@@ -536,6 +576,51 @@ public class AdminUserService {
     }
 
     /**
+     * Admin 1.5 ({@code ADMIN_RESET_PASSWORD}): generates a random temporary password via
+     * {@link ForgotPasswordService}, persists its PBKDF2 hash, and emails it to the target
+     * active {@code USER}'s registered email address. If SMTP delivery fails or SMTP is not
+     * configured, the transaction rolls back so the previous password hash remains intact and
+     * active sessions are NOT revoked. Never logs or returns plaintext passwords.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public PasswordResetResultDto resetUserPasswordAndSendEmail(long actingAdminId, long targetUserId) {
+        if (targetUserId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Mã tài khoản cần khởi tạo lại mật khẩu không hợp lệ.");
+        }
+        AuthUserRecord target = userAccountRepository.findActiveById(targetUserId)
+                .orElseThrow(() -> new ProfileException(
+                        "NOT_FOUND",
+                        "Không tìm thấy tài khoản đang hoạt động (ID #" + targetUserId + ")."
+                ));
+        if (!"USER".equalsIgnoreCase(target.role())) {
+            throw new ProfileException(
+                    "FORBIDDEN",
+                    "Không được phép khởi tạo lại mật khẩu tài khoản quản trị viên (ADMIN) qua màn hình Quản lý người dùng."
+            );
+        }
+        if (forgotPasswordService == null) {
+            throw new ProfileException(
+                    "MAIL_NOT_CONFIGURED",
+                    "Dịch vụ gửi email khôi phục mật khẩu chưa được khởi tạo trên máy chủ."
+            );
+        }
+
+        try {
+            forgotPasswordService.resetPasswordForAdminTarget(target);
+        } catch (ForgotPasswordException ex) {
+            throw new ProfileException(ex.errorCode(), ex.getMessage());
+        }
+
+        if (authSessionManager != null) {
+            authSessionManager.invalidateAllForUser(targetUserId);
+        }
+
+        String message = "Đã khởi tạo mật khẩu ngẫu nhiên mới và gửi tới email " + target.email()
+                + " cho tài khoản @" + target.username() + " (ID #" + target.id() + ").";
+        return new PasswordResetResultDto(target.id(), target.username(), target.fullName(), target.email(), message);
+    }
+
+    /**
      * Queries real {@code login_history} records from PostgreSQL for either the system-wide
      * view ({@code targetUserId == null}, Query 3) or a single selected account
      * ({@code targetUserId != null}, Query 2A), preserving chronological sorting
@@ -746,7 +831,7 @@ public class AdminUserService {
         }
 
         String nameFilter = rawNameFilter == null ? "" : rawNameFilter.strip();
-        String sortBy = normalizeSortBy(rawSortBy);
+        String sortBy = normalizeNewRegistrationSortBy(rawSortBy);
 
         List<AdminNewRegistrationRow> rows = adminUserRepository.findNewRegistrations(
                 fromDate,
@@ -1164,6 +1249,21 @@ public class AdminUserService {
         return switch (upper) {
             case "NAME_ASC" -> "NAME_ASC";
             case "NAME_DESC" -> "NAME_DESC";
+            case "CREATED_DESC" -> "CREATED_DESC";
+            default -> "CREATED_ASC";
+        };
+    }
+
+    private static String normalizeNewRegistrationSortBy(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "CREATED_ASC";
+        }
+        String upper = raw.strip().toUpperCase(Locale.ROOT);
+        return switch (upper) {
+            case "NAME_ASC" -> "NAME_ASC";
+            case "NAME_DESC" -> "NAME_DESC";
+            case "EMAIL_ASC" -> "EMAIL_ASC";
+            case "EMAIL_DESC" -> "EMAIL_DESC";
             case "CREATED_DESC" -> "CREATED_DESC";
             default -> "CREATED_ASC";
         };

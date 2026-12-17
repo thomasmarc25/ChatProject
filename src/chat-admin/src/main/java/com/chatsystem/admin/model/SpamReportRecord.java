@@ -17,9 +17,11 @@ public class SpamReportRecord {
     private final long reporterUserId;
     private final String reporterUsername;
     private final String reporterFullName;
+    private final String reporterEmail;
     private final long reportedUserId;
     private final String reportedUsername;
     private final String reportedFullName;
+    private final String reportedEmail;
     private final boolean reportedUserLocked;
     private final long directMessageId;
     private final LocalDateTime messageSentAt;
@@ -48,13 +50,44 @@ public class SpamReportRecord {
             String resolvedByUsername,
             LocalDateTime resolvedAt
     ) {
+        this(
+                id,
+                reporterUserId, reporterUsername, reporterFullName, "",
+                reportedUserId, reportedUsername, reportedFullName, "",
+                reportedUserLocked, directMessageId, messageSentAt, reason, messageSnapshot,
+                status, createdAt, resolvedByUsername, resolvedAt
+        );
+    }
+
+    public SpamReportRecord(
+            long id,
+            long reporterUserId,
+            String reporterUsername,
+            String reporterFullName,
+            String reporterEmail,
+            long reportedUserId,
+            String reportedUsername,
+            String reportedFullName,
+            String reportedEmail,
+            boolean reportedUserLocked,
+            long directMessageId,
+            LocalDateTime messageSentAt,
+            String reason,
+            String messageSnapshot,
+            String status,
+            LocalDateTime createdAt,
+            String resolvedByUsername,
+            LocalDateTime resolvedAt
+    ) {
         this.id = id;
         this.reporterUserId = reporterUserId;
         this.reporterUsername = reporterUsername;
         this.reporterFullName = reporterFullName;
+        this.reporterEmail = reporterEmail != null ? reporterEmail : "";
         this.reportedUserId = reportedUserId;
         this.reportedUsername = reportedUsername;
         this.reportedFullName = reportedFullName;
+        this.reportedEmail = reportedEmail != null ? reportedEmail : "";
         this.reportedUserLocked = reportedUserLocked;
         this.directMessageId = directMessageId;
         this.messageSentAt = messageSentAt;
@@ -82,6 +115,10 @@ public class SpamReportRecord {
         return reporterFullName;
     }
 
+    public String getReporterEmail() {
+        return reporterEmail;
+    }
+
     public String getReporterDisplay() {
         return reporterFullName + " (@" + reporterUsername + ")";
     }
@@ -98,7 +135,14 @@ public class SpamReportRecord {
         return reportedFullName;
     }
 
+    public String getReportedEmail() {
+        return reportedEmail;
+    }
+
     public String getReportedDisplay() {
+        if (reportedEmail != null && !reportedEmail.isBlank()) {
+            return reportedFullName + " (@" + reportedUsername + " • " + reportedEmail + ")";
+        }
         return reportedFullName + " (@" + reportedUsername + ")";
     }
 
@@ -169,9 +213,11 @@ public class SpamReportRecord {
                 this.reporterUserId,
                 this.reporterUsername,
                 this.reporterFullName,
+                this.reporterEmail,
                 this.reportedUserId,
                 this.reportedUsername,
                 this.reportedFullName,
+                this.reportedEmail,
                 locked,
                 this.directMessageId,
                 this.messageSentAt,

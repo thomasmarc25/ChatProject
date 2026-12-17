@@ -779,6 +779,7 @@ public class TcpSocketServer implements SmartLifecycle {
             case "ADMIN_LOCK_USER" -> handleAdminSetUserLock(actingAdmin, root, Boolean.TRUE, "ADMIN_LOCK_USER_RESULT");
             case "ADMIN_UNLOCK_USER" -> handleAdminSetUserLock(actingAdmin, root, Boolean.FALSE, "ADMIN_UNLOCK_USER_RESULT");
             case "ADMIN_UPDATE_PASSWORD" -> handleAdminUpdatePassword(actingAdmin, root);
+            case "ADMIN_RESET_PASSWORD" -> handleAdminResetPassword(actingAdmin, root);
             case "ADMIN_LIST_LOGIN_HISTORY" -> handleAdminListLoginHistory(root);
             case "ADMIN_LIST_USER_FRIENDS" -> handleAdminListUserFriends(root);
             case "ADMIN_LIST_CHAT_GROUPS" -> handleAdminListChatGroups(root);
@@ -1005,6 +1006,9 @@ public class TcpSocketServer implements SmartLifecycle {
         String reportedUsername = root.has("reportedUsername") && !root.get("reportedUsername").isNull()
                 ? root.get("reportedUsername").asText("")
                 : "";
+        if (reportedUsername.isBlank() && root.has("reportedEmail") && !root.get("reportedEmail").isNull()) {
+            reportedUsername = root.get("reportedEmail").asText("");
+        }
         String sortBy = root.path("sortBy").asText("TIME_DESC");
 
         SpamReportService.AdminSpamReportListResultDto result = spamReportService.listAdminSpamReports(
@@ -1106,6 +1110,23 @@ public class TcpSocketServer implements SmartLifecycle {
         resp.put("systemTotalLogins", result.systemTotalLogins());
         resp.put("systemUniqueUsers", result.systemUniqueUsers());
         resp.put("systemOpenSessions", result.systemOpenSessions());
+        return resp;
+    }
+
+    private Map<String, Object> handleAdminResetPassword(RegisteredUserDto actingAdmin, JsonNode root) {
+        long userId = root.path("userId").asLong(-1L);
+        if (userId <= 0) {
+            throw new ProfileException("VALIDATION_ERROR", "Thiếu mã tài khoản hợp lệ cần khởi tạo lại mật khẩu.");
+        }
+        AdminUserService.PasswordResetResultDto result =
+                adminUserService.resetUserPasswordAndSendEmail(actingAdmin.id(), userId);
+
+        Map<String, Object> resp = okResponse("ADMIN_RESET_PASSWORD_RESULT");
+        resp.put("userId", result.userId());
+        resp.put("username", result.username());
+        resp.put("fullName", result.fullName());
+        resp.put("email", result.email());
+        resp.put("message", result.message());
         return resp;
     }
 

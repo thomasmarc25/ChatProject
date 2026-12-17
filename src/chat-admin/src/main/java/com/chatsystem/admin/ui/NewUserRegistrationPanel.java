@@ -69,7 +69,9 @@ public class NewUserRegistrationPanel extends JPanel {
             "Ngày tạo: Cũ nhất",
             "Ngày tạo: Mới nhất",
             "Họ tên: A–Z",
-            "Họ tên: Z–A"
+            "Họ tên: Z–A",
+            "Email: A–Z",
+            "Email: Z–A"
     };
 
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -317,7 +319,7 @@ public class NewUserRegistrationPanel extends JPanel {
         nameFilterField.setForeground(AppTheme.TEXT_PRIMARY);
         nameFilterField.setPreferredSize(new Dimension(190, AppTheme.CONTROL_HEIGHT));
         nameFilterField.setMinimumSize(new Dimension(120, AppTheme.CONTROL_HEIGHT));
-        nameFilterField.putClientProperty("JTextField.placeholderText", "Lọc theo họ tên hoặc username...");
+        nameFilterField.putClientProperty("JTextField.placeholderText", "Lọc theo họ tên, username hoặc email...");
         nameFilterField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
@@ -628,7 +630,8 @@ public class NewUserRegistrationPanel extends JPanel {
             if (!keyword.isEmpty()) {
                 boolean matchName = r.getFullName().toLowerCase(Locale.ROOT).contains(keyword);
                 boolean matchUser = r.getUsername().toLowerCase(Locale.ROOT).contains(keyword);
-                if (!matchName && !matchUser) {
+                boolean matchEmail = r.getEmail() != null && r.getEmail().toLowerCase(Locale.ROOT).contains(keyword);
+                if (!matchName && !matchUser && !matchEmail) {
                     continue;
                 }
             }
@@ -652,6 +655,15 @@ public class NewUserRegistrationPanel extends JPanel {
                 int c = viCollator.compare(b.getFullName(), a.getFullName());
                 return c != 0 ? c : Long.compare(a.getUserId(), b.getUserId());
             };
+            case "Email: A–Z" -> Comparator.comparing(
+                            (RegistrationRecord r) -> r.getEmail() == null ? "" : r.getEmail().toLowerCase(Locale.ROOT)
+                    )
+                    .thenComparingLong(RegistrationRecord::getUserId);
+            case "Email: Z–A" -> Comparator.comparing(
+                            (RegistrationRecord r) -> r.getEmail() == null ? "" : r.getEmail().toLowerCase(Locale.ROOT),
+                            Comparator.reverseOrder()
+                    )
+                    .thenComparing(Comparator.comparingLong(RegistrationRecord::getUserId).reversed());
             case "Ngày tạo: Mới nhất" -> Comparator.comparing(RegistrationRecord::getCreatedAt).reversed()
                     .thenComparing(Comparator.comparingLong(RegistrationRecord::getUserId).reversed());
             default -> Comparator.comparing(RegistrationRecord::getCreatedAt)
@@ -789,6 +801,8 @@ public class NewUserRegistrationPanel extends JPanel {
             case "Ngày tạo: Mới nhất" -> "CREATED_DESC";
             case "Họ tên: A–Z" -> "NAME_ASC";
             case "Họ tên: Z–A" -> "NAME_DESC";
+            case "Email: A–Z" -> "EMAIL_ASC";
+            case "Email: Z–A" -> "EMAIL_DESC";
             default -> "CREATED_ASC";
         };
     }
