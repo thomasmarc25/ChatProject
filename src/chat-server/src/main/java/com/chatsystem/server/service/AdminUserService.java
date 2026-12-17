@@ -278,7 +278,7 @@ public class AdminUserService {
                 presenceService,
                 userAccountRepository,
                 userProfileService,
-                authSessionManager,
+                authService,
                 accountLockService,
                 passwordHasher,
                 loginHistoryRepository,
@@ -293,7 +293,7 @@ public class AdminUserService {
             PresenceService presenceService,
             UserAccountRepository userAccountRepository,
             UserProfileService userProfileService,
-            AuthSessionManager authSessionManager,
+            AuthService authService,
             AccountLockService accountLockService,
             PasswordHasher passwordHasher,
             LoginHistoryRepository loginHistoryRepository,
@@ -623,8 +623,8 @@ public class AdminUserService {
             throw new ProfileException(ex.errorCode(), ex.getMessage());
         }
 
-        if (authSessionManager != null) {
-            authSessionManager.invalidateAllForUser(targetUserId);
+        if (authService != null) {
+            authService.revokeUserSessions(targetUserId);
         }
 
         String message = "Đã khởi tạo mật khẩu ngẫu nhiên mới và gửi tới email " + target.email()

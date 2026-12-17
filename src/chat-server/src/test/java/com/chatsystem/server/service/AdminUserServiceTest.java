@@ -737,7 +737,7 @@ class AdminUserServiceTest {
     void resetsTargetUserPasswordViaEmailAndRevokesSessionsOrPropagatesMailFailure() {
         AdminUserRepository repo = mock(AdminUserRepository.class);
         UserAccountRepository accountRepo = mock(UserAccountRepository.class);
-        AuthSessionManager sessionManager = mock(AuthSessionManager.class);
+        AuthService authService = mock(AuthService.class);
         ForgotPasswordService forgotService = mock(ForgotPasswordService.class);
 
         AuthUserRecord targetUser = new AuthUserRecord(
@@ -763,7 +763,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, mock(PresenceService.class), accountRepo, mock(UserProfileService.class),
-                sessionManager, mock(AccountLockService.class), mock(PasswordHasher.class),
+                authService, mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class),
                 forgotService
         );
@@ -774,14 +774,14 @@ class AdminUserServiceTest {
         assertEquals("reset01@test.vn", ok.email());
         assertTrue(ok.message().contains("reset01@test.vn"));
         verify(forgotService).resetPasswordForAdminTarget(targetUser);
-        verify(sessionManager).invalidateAllForUser(15L);
+        verify(authService).revokeUserSessions(15L);
 
         ProfileException mailEx = assertThrows(
                 ProfileException.class,
                 () -> service.resetUserPasswordAndSendEmail(25L, 16L)
         );
         assertEquals("MAIL_DELIVERY_FAILED", mailEx.errorCode());
-        verify(sessionManager, never()).invalidateAllForUser(16L);
+        verify(authService, never()).revokeUserSessions(16L);
 
         ProfileException adminEx = assertThrows(
                 ProfileException.class,
@@ -811,7 +811,7 @@ class AdminUserServiceTest {
 
         AdminUserService service = new AdminUserService(
                 repo, mock(PresenceService.class), mock(UserAccountRepository.class),
-                mock(UserProfileService.class), mock(AuthSessionManager.class),
+                mock(UserProfileService.class), mock(AuthService.class),
                 mock(AccountLockService.class), mock(PasswordHasher.class),
                 mock(LoginHistoryRepository.class), mock(AdminChatGroupRepository.class)
         );
